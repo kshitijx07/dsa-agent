@@ -69,11 +69,12 @@ resource "aws_eks_node_group" "nodes" {
 
   scaling_config {
     desired_size = 2
-    max_size     = 10
-    min_size     = 2
+    max_size     = 5
+    min_size     = 1
   }
 
-  instance_types = ["t3.medium"]
+  # AWS Free Tier Eligible instance type
+  instance_types = ["t3.micro"]
 
   depends_on = [
     aws_iam_role_policy_attachment.worker_node_policy,

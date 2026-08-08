@@ -1,6 +1,6 @@
 resource "aws_wafv2_web_acl" "cloudfront_waf" {
   name        = "dsa-swarm-waf-${var.environment}"
-  description = "AWS WAFv2 Layer 7 protection & rate limiting for CloudFront"
+  description = "AWS WAFv2 Layer 7 protection and rate limiting for CloudFront"
   scope       = "CLOUDFRONT"
 
   default_action {
