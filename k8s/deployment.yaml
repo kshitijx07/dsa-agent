@@ -26,6 +26,9 @@ spec:
           ports:
             - containerPort: 3001
               name: http
+          envFrom:
+            - secretRef:
+                name: dsa-swarm-secrets
           env:
             - name: NODE_ENV
               value: "production"
@@ -39,11 +42,11 @@ spec:
               value: "kshitij"
           resources:
             requests:
-              cpu: "250m"
-              memory: "512Mi"
+              cpu: "100m"
+              memory: "128Mi"
             limits:
-              cpu: "1000m"
-              memory: "1536Mi"
+              cpu: "500m"
+              memory: "384Mi"
           livenessProbe:
             httpGet:
               path: /api/stats

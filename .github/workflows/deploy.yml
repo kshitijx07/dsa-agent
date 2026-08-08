@@ -69,7 +69,7 @@ jobs:
       - name: Deploy Frontend React SPA to Amazon S3 & Invalidate CloudFront
         run: |
           aws s3 sync dist/ s3://dsa-swarm-static-prod-293693563278/ --delete
-          aws cloudfront create-invalidation --distribution-id ${{ secrets.CLOUDFRONT_DIST_ID }} --paths "/*" || true
+          aws cloudfront create-invalidation --distribution-id E10V31ZIUBLQ3J --paths "/*" || true
 
       - name: Update Amazon EKS Kubeconfig & Rollout Pod Deployment
         run: |
