@@ -21,7 +21,7 @@ class Gemini768Embeddings extends Embeddings {
     this.model = fields.modelName || 'gemini-embedding-001';
   }
 
-  async _embedWithRetry(text, retries = 5) {
+  async _embedWithRetry(text, retries = 3) {
     for (let attempt = 1; attempt <= retries; attempt++) {
       try {
         const res = await this.ai.models.embedContent({
@@ -34,7 +34,7 @@ class Gemini768Embeddings extends Embeddings {
         }
       } catch (err) {
         if (attempt === retries) throw err;
-        await new Promise(r => setTimeout(r, 1000 * attempt));
+        await new Promise(r => setTimeout(r, 500 * attempt));
       }
     }
   }
@@ -65,18 +65,44 @@ export const SwarmState = Annotation.Root({
   traceId: Annotation({ reducer: (x, y) => (y ?? x), default: () => "trace-" + Date.now() }),
 });
 
+// Helper for calling Gemini 2.5 Flash with fast retry backoff & clean rate-limit handling
+async function generateContentWithFallback(contents, config) {
+  const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
+  let lastError;
+
+  for (const model of models) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents,
+          config
+        });
+        return response;
+      } catch (err) {
+        lastError = err;
+        const isRateLimit = (err.status === 429 || (err.message && (err.message.includes("429") || err.message.includes("RESOURCE_EXHAUSTED"))));
+        if (isRateLimit && attempt < 2) {
+          console.warn(`[Gemini Rate Limit] Model ${model} hit 429 (Attempt ${attempt}/2). Retrying in 2s...`);
+          await new Promise(r => setTimeout(r, 2000));
+        } else {
+          break; // Move to next fallback model
+        }
+      }
+    }
+  }
+  throw lastError;
+}
+
 // Node 1: Supervisor Router Agent
 async function supervisorNode(state) {
   const { userQuery, traceId } = state;
   const startTime = Date.now();
   try {
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: [{ role: 'user', parts: [{ text: `Analyze user intent and choose route: "RETRIEVE", "ANALYZE_CODE", or "BOTH". Respond ONLY with one string.\n\nUser Question: ${userQuery}` }] }],
-      config: {
-        systemInstruction: "You are a Supervisor Agent routing queries. Respond strictly with RETRIEVE, ANALYZE_CODE, or BOTH.",
-      },
-    });
+    const response = await generateContentWithFallback(
+      [{ role: 'user', parts: [{ text: `Analyze user intent and choose route: "RETRIEVE", "ANALYZE_CODE", or "BOTH". Respond ONLY with one string.\n\nUser Question: ${userQuery}` }] }],
+      { systemInstruction: "You are a Supervisor Agent routing queries. Respond strictly with RETRIEVE, ANALYZE_CODE, or BOTH." }
+    );
 
     const route = response.text?.trim().toUpperCase() || "BOTH";
     const validRoute = ["RETRIEVE", "ANALYZE_CODE", "BOTH"].includes(route) ? route : "BOTH";
@@ -93,6 +119,7 @@ async function supervisorNode(state) {
 
     return { nextRoute: validRoute, cumulativeTokens: tokens };
   } catch (err) {
+    console.error("Supervisor Agent error:", err.message || err);
     return { nextRoute: "BOTH", cumulativeTokens: 50 };
   }
 }
@@ -135,6 +162,7 @@ async function retrieverAgentNode(state) {
 
     return { retrievedContext: sanitizedContext };
   } catch (error) {
+    console.error("Retriever Agent error:", error.message || error);
     return { retrievedContext: "" };
   }
 }
@@ -150,17 +178,16 @@ async function codeAnalyzerAgentNode(state) {
   }
 
   try {
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: [{ role: 'user', parts: [{ text: userQuery }] }],
-      config: {
+    const response = await generateContentWithFallback(
+      [{ role: 'user', parts: [{ text: userQuery }] }],
+      {
         systemInstruction: `You are an expert Algorithm & Complexity Engineer. Provide:
 1. Optimal Data Structure Choice.
 2. Big-O Time Complexity Analysis.
 3. Big-O Auxiliary Space Complexity.
-4. Production Code Solution with Edge Case handling.`,
-      },
-    });
+4. Production Code Solution with Edge Case handling.`
+      }
+    );
 
     const output = sanitizeText(response.text || "");
     const tokens = response.usageMetadata?.totalTokenCount || 200;
@@ -176,6 +203,7 @@ async function codeAnalyzerAgentNode(state) {
 
     return { codeAnalysis: output, cumulativeTokens: tokens };
   } catch (error) {
+    console.error("CodeAnalyzer Agent error:", error.message || error);
     return { codeAnalysis: "" };
   }
 }
@@ -192,17 +220,16 @@ async function synthesizerAgentNode(state) {
   try {
     const prompt = `User Query: ${userQuery}\n\nDocument Context (PDF):\n${retrievedContext || 'N/A'}\n\nAlgorithm Analysis:\n${codeAnalysis || 'N/A'}`;
 
-    const currentHistory = [...(history || []), { role: 'user', parts: [{ text: prompt }] }];
+    const currentHistory = [{ role: 'user', parts: [{ text: prompt }] }];
 
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: currentHistory,
-      config: {
+    const response = await generateContentWithFallback(
+      currentHistory,
+      {
         systemInstruction: `You are a Senior Data Structure & Algorithm Expert.
 Synthesize document context and algorithmic analysis into a clean response.
-Provide clear code formatting and complexity summaries.`,
-      },
-    });
+Provide clear code formatting and complexity summaries.`
+      }
+    );
 
     const answer = sanitizeText(response.text || "Could not generate final response.");
     const tokens = response.usageMetadata?.totalTokenCount || 300;
@@ -224,7 +251,12 @@ Provide clear code formatting and complexity summaries.`,
 
     return { finalAnswer: answer, history: updatedHistory, cumulativeTokens: tokens };
   } catch (error) {
-    return { finalAnswer: "An error occurred while compiling the response." };
+    console.error("Synthesizer Agent error:", error.message || error);
+    const errMsg = error.message || String(error);
+    if (errMsg.includes("429") || errMsg.includes("RESOURCE_EXHAUSTED")) {
+      return { finalAnswer: "⏱️ **Gemini 2.5 Flash Rate Limit Reached (Free Tier)**\n\nGoogle Gemini API Free Tier allows 15 requests/minute. Please wait ~15-30 seconds before sending your next question." };
+    }
+    return { finalAnswer: `An error occurred while compiling the response: ${errMsg}` };
   }
 }
 

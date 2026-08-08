@@ -5,10 +5,6 @@ on:
     branches:
       - main
 
-permissions:
-  id-token: write
-  contents: read
-
 jobs:
   build-scan-deploy:
     name: Build, Scan & Deploy to AWS EKS & S3
@@ -30,10 +26,11 @@ jobs:
       - name: Build React SPA Bundle
         run: npm run build
 
-      - name: Authenticate to AWS via OIDC (No Static Keys)
+      - name: Authenticate to AWS
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::293693563278:role/dsa-github-actions-role-prod
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: us-east-1
 
       - name: Login to Amazon ECR
