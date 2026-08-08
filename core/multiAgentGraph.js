@@ -65,10 +65,15 @@ export const SwarmState = Annotation.Root({
   traceId: Annotation({ reducer: (x, y) => (y ?? x), default: () => "trace-" + Date.now() }),
 });
 
-// Helper for calling Gemini 2.5 Flash with fast retry backoff & clean rate-limit handling
+// Helper for calling Gemini 2.5 Flash with fast retry backoff & maxOutputTokens for speed
 async function generateContentWithFallback(contents, config) {
   const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
   let lastError;
+
+  const mergedConfig = {
+    maxOutputTokens: 1200,
+    ...config
+  };
 
   for (const model of models) {
     for (let attempt = 1; attempt <= 2; attempt++) {
@@ -76,15 +81,15 @@ async function generateContentWithFallback(contents, config) {
         const response = await ai.models.generateContent({
           model,
           contents,
-          config
+          config: mergedConfig
         });
         return response;
       } catch (err) {
         lastError = err;
         const isRateLimit = (err.status === 429 || (err.message && (err.message.includes("429") || err.message.includes("RESOURCE_EXHAUSTED"))));
         if (isRateLimit && attempt < 2) {
-          console.warn(`[Gemini Rate Limit] Model ${model} hit 429 (Attempt ${attempt}/2). Retrying in 2s...`);
-          await new Promise(r => setTimeout(r, 2000));
+          console.warn(`[Gemini Rate Limit] Model ${model} hit 429 (Attempt ${attempt}/2). Retrying in 1s...`);
+          await new Promise(r => setTimeout(r, 1000));
         } else {
           break; // Move to next fallback model
         }
@@ -101,7 +106,7 @@ async function supervisorNode(state) {
   try {
     const response = await generateContentWithFallback(
       [{ role: 'user', parts: [{ text: `Analyze user intent and choose route: "RETRIEVE", "ANALYZE_CODE", or "BOTH". Respond ONLY with one string.\n\nUser Question: ${userQuery}` }] }],
-      { systemInstruction: "You are a Supervisor Agent routing queries. Respond strictly with RETRIEVE, ANALYZE_CODE, or BOTH." }
+      { systemInstruction: "You are a Supervisor Agent routing queries. Respond strictly with RETRIEVE, ANALYZE_CODE, or BOTH.", maxOutputTokens: 10 }
     );
 
     const route = response.text?.trim().toUpperCase() || "BOTH";
@@ -139,7 +144,7 @@ async function retrieverAgentNode(state) {
     const pineconeIndex = pinecone.Index(process.env.PINECONE_INDEX_NAME);
 
     const searchResults = await pineconeIndex.query({
-      topK: 8,
+      topK: 6,
       vector: queryVector,
       includeMetadata: true,
     });
@@ -181,11 +186,11 @@ async function codeAnalyzerAgentNode(state) {
     const response = await generateContentWithFallback(
       [{ role: 'user', parts: [{ text: userQuery }] }],
       {
-        systemInstruction: `You are an expert Algorithm & Complexity Engineer. Provide:
+        systemInstruction: `You are an expert Algorithm & Complexity Engineer. Be crisp and concise:
 1. Optimal Data Structure Choice.
-2. Big-O Time Complexity Analysis.
-3. Big-O Auxiliary Space Complexity.
-4. Production Code Solution with Edge Case handling.`
+2. Big-O Time & Space Complexity.
+3. Clean Code Solution in Python/C++.`,
+        maxOutputTokens: 1000,
       }
     );
 
@@ -218,7 +223,7 @@ async function synthesizerAgentNode(state) {
   }
 
   try {
-    const prompt = `User Query: ${userQuery}\n\nDocument Context (PDF):\n${retrievedContext || 'N/A'}\n\nAlgorithm Analysis:\n${codeAnalysis || 'N/A'}`;
+    const prompt = `User Query: ${userQuery}\n\nDocument Context:\n${retrievedContext || 'N/A'}\n\nAlgorithm Analysis:\n${codeAnalysis || 'N/A'}`;
 
     const currentHistory = [{ role: 'user', parts: [{ text: prompt }] }];
 
@@ -226,8 +231,8 @@ async function synthesizerAgentNode(state) {
       currentHistory,
       {
         systemInstruction: `You are a Senior Data Structure & Algorithm Expert.
-Synthesize document context and algorithmic analysis into a clean response.
-Provide clear code formatting and complexity summaries.`
+Synthesize document context and algorithmic analysis into a clear, direct, well-formatted response. Keep it concise so it renders instantly.`,
+        maxOutputTokens: 1500,
       }
     );
 
