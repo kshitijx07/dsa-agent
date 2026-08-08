@@ -13,37 +13,60 @@ Live Web Application: **[https://d391yr0wq8hp0p.cloudfront.net](https://d391yr0w
 
 ---
 
-## 🏛️ End-to-End System Architecture
+## 🏛️ Exact Production System Architecture
 
 ```mermaid
 flowchart TD
     subgraph ClientLayer ["🌐 Client & Edge Network"]
-        User["User Browser / Client"]
+        User["User Browser"]
         CF["AWS CloudFront CDN\n(d391yr0wq8hp0p.cloudfront.net)"]
-        ALB["AWS Application Load Balancer\n(dsa-api-alb-prod)"]
     end
 
-    subgraph KubernetesCluster ["☁️ AWS EKS Cluster (dsa-swarm-eks-prod)"]
-        subgraph NodeGroup ["Node: t3.micro (Free-Tier Eligible)"]
-            Pod1["EKS Pod: dsa-swarm-api-1\n(Express Backend + LangGraph)"]
-            Pod2["EKS Pod: dsa-swarm-api-2\n(Express Backend + LangGraph)"]
+    subgraph AWSVPC ["☁️ AWS Virtual Private Cloud (VPC 10.0.0.0/16)"]
+        subgraph PublicSubnet ["Public Subnet"]
+            ALB["AWS Application Load Balancer\n(dsa-api-alb-prod)"]
         end
+
+        subgraph PrivateSubnet ["Private Subnet"]
+            subgraph EKSCluster ["Amazon EKS Cluster (dsa-swarm-eks-prod)"]
+                subgraph Deployment ["Kubernetes Deployment (dsa-swarm-api)"]
+                    API["Express Backend API\n(Port 3001)"]
+                    
+                    subgraph Swarm ["LangGraph Multi-Agent Swarm"]
+                        Sup["Supervisor Router"]
+                        Ret["Retriever Node"]
+                        Code["CodeAnalyzer Node"]
+                        Syn["Synthesizer Node"]
+                    end
+                end
+            end
+        end
+
         Secret["Kubernetes Secret\n(dsa-swarm-secrets)"]
     end
 
-    subgraph ExternalServices ["🧠 AI Infrastructure & Database"]
+    subgraph ExternalIntegrations ["🧠 External AI Services & Data"]
         Pinecone["Pinecone Vector Database\n(768-dim Index: kshitij)"]
-        GeminiPool["Google Gemini 2.5 Flash Pool\n(4x Rotated Keys • 60 RPM)"]
+        GeminiPool["Google Gemini 2.5 Flash API\n(4-Key Rotation Pool • 60 RPM)"]
+    end
+
+    subgraph CICD ["🚀 CI/CD Pipeline"]
+        GH["GitHub Repository"]
+        GHA["GitHub Actions"]
+        ECR["Amazon ECR Repository\n(dsa-swarm-app)"]
     end
 
     User -->|HTTPS Request| CF
-    CF -->|Origin Forwarding| ALB
-    ALB -->|Target Group Port 3001| Pod1
-    ALB -->|Target Group Port 3001| Pod2
-    Secret -.->|Inject Env Variables| Pod1
-    Secret -.->|Inject Env Variables| Pod2
-    Pod1 & Pod2 <-->|Vector Cosine Search| Pinecone
-    Pod1 & Pod2 <-->|Generative Swarm Reasoning| GeminiPool
+    CF -->|Origin Request| ALB
+    ALB -->|Target Group Port 3001| API
+    API --> Swarm
+    Secret -.->|Inject Env Variables| API
+    Ret <-->|Vector Cosine Search| Pinecone
+    Sup & Code & Syn <-->|Rotated Gemini API Calls| GeminiPool
+    
+    GH -->|Code Trigger| GHA
+    GHA -->|Build & Push Docker Image| ECR
+    ECR -->|kubectl rollout restart| Deployment
 ```
 
 ---
@@ -83,7 +106,7 @@ sequenceDiagram
 
 ### 1. 4-Key API Rotation Pool (60 RPM Free Tier Quota)
 - Google AI Studio limits free API keys to **15 Requests Per Minute (RPM)**. Because each multi-agent query makes 3 sequential Gemini calls, a single key exhausts after 4-5 queries.
-- **Solution**: Built an automated round-robin rotation pool in `core/multiAgentGraph.js`. `GEMINI_API_KEY` accepts multiple comma-separated keys, boosting total capacity to **60 RPM (2,000 Requests/Day)**.
+- **Solution**: Built an automated round-robin rotation pool in `core/multiAgentGraph.js`. `GEMINI_API_KEY` accepts 4 comma-separated keys, boosting total capacity to **60 RPM (2,000 Requests/Day)**.
 
 ### 2. Low-Latency Response Capping (< 6s End-to-End)
 - AWS CloudFront enforces a **30-second origin timeout**. Unconstrained LLM responses previously took >40s, triggering HTTP 504 errors.
