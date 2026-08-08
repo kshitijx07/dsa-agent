@@ -2,7 +2,7 @@ import * as dotenv from 'dotenv';
 dotenv.config();
 import express from 'express';
 import cors from 'cors';
-import { multiAgentSwarmApp } from './multi-agent-graph.js';
+import { multiAgentSwarmApp } from '../core/multiAgentGraph.js';
 import { Pinecone } from '@pinecone-database/pinecone';
 import { GoogleGenAI } from '@google/genai';
 import { Embeddings } from '@langchain/core/embeddings';

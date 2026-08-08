@@ -1,7 +1,7 @@
 import * as dotenv from 'dotenv';
 dotenv.config();
 import readlineSync from 'readline-sync';
-import { multiAgentSwarmApp } from './multi-agent-graph.js';
+import { multiAgentSwarmApp } from './multiAgentGraph.js';
 
 let conversationHistory = [];
 

@@ -35,9 +35,9 @@ export class Gemini768Embeddings extends Embeddings {
           if (match && match[1]) {
             waitTime = Math.ceil(parseFloat(match[1])) * 1000 + 2000;
           }
-          console.warn(`\n⏳ Gemini API Rate limit hit (100 RPM limit). Pausing for ${Math.round(waitTime / 1000)}s to reset quota...`);
+          console.warn(`\n⏳ Gemini API Rate limit hit. Pausing for ${Math.round(waitTime / 1000)}s to reset quota...`);
           await new Promise(r => setTimeout(r, waitTime));
-          attempt--; // Do not count quota wait as an attempt
+          attempt--;
           continue;
         }
 
@@ -59,7 +59,6 @@ export class Gemini768Embeddings extends Embeddings {
       
       console.log(`Embedded ${Math.min(i + BATCH_SIZE, texts.length)} / ${texts.length} chunks...`);
       if (i + BATCH_SIZE < texts.length) {
-        // 3 second pause between batches of 5 ensures we stay smoothly under the 100 RPM free limit
         await new Promise(r => setTimeout(r, 3000));
       }
     }
@@ -73,7 +72,7 @@ export class Gemini768Embeddings extends Embeddings {
 
 async function indexDocument() {
   try {
-    const PDF_PATH = './dsa.pdf';
+    const PDF_PATH = './docs/dsa.pdf';
     console.log(`Loading PDF from ${PDF_PATH}...`);
     const pdfLoader = new PDFLoader(PDF_PATH);
     const rawDocs = await pdfLoader.load();
@@ -111,7 +110,7 @@ async function indexDocument() {
   } catch (error) {
     if (error.code === 'ENOENT') {
       console.error("\n❌ PDF File Not Found:");
-      console.error("Please place your 'dsa.pdf' file inside the project directory before running 'npm run index'.\n");
+      console.error("Please place your 'dsa.pdf' file inside './docs/dsa.pdf' before running 'npm run index'.\n");
     } else {
       console.error("\n❌ Error during document indexing:", error.message || error);
     }

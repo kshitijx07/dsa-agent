@@ -1,53 +1,105 @@
-# Multi-Agent LangGraph Swarm & MCP Server for DSA
+# 🤖 DSA Multi-Agent LangGraph Swarm & MCP Server
 
-A production-grade **Multi-Agent LangGraph System** and **Model Context Protocol (MCP) Server** for Data Structures & Algorithms, powered by Pinecone Vector DB and Google Gemini (`gemini-2.5-flash` & `gemini-embedding-001`).
-
----
-
-## 🤖 Multi-Agent Graph Architecture (`multi-agent-graph.js`)
-
-```
-                  ┌────────────────────┐
-                  │  Supervisor Agent  │ (Routes Intent)
-                  └─────────┬──────────┘
-                            │
-        ┌───────────────────┴───────────────────┐
-        ▼                                       ▼
-┌───────────────┐                       ┌───────────────┐
-│ Retriever     │                       │ Code Analyzer │
-│ Agent         │                       │ Agent         │
-│ (Pinecone RAG)│                       │ (Big-O, Code) │
-└───────┬───────┘                       └───────┬───────┘
-        │                                       │
-        └───────────────────┬───────────────────┘
-                            ▼
-                  ┌────────────────────┐
-                  │ Synthesizer Agent  │ (Compiles Final Answer)
-                  └─────────┬──────────┘
-                            ▼
-                         [ END ]
-```
+A production-grade **Multi-Agent RAG Swarm & Model Context Protocol (MCP) Server** built with **LangGraph**, **Pinecone (768-dim vector store)**, **Google Gemini 2.5 Flash**, **Express API Backend**, and a **React 19 + Tailwind CSS** frontend.
 
 ---
 
-## 🔌 Model Context Protocol (MCP) Server (`mcp-server.js`)
+## 📁 Clean Directory Structure
 
-Exposes two standard MCP tools over `stdio` transport for integration with IDEs (Claude Desktop, Cursor, VSCode, Antigravity):
+```
+dsa-agent/
+├── backend/                 # Backend Server & MCP Tools
+│   ├── server.js            # Express API Backend (Port 3001)
+│   └── mcp-server.js        # Model Context Protocol (MCP) Stdio Server
+├── core/                    # LangGraph Swarm & RAG Core Engine
+│   ├── indexer.js           # PDF loading & Pinecone 768-dim vector indexer
+│   ├── multiAgentGraph.js   # LangGraph Supervisor & Worker Nodes
+│   └── cliQuery.js          # Terminal CLI interactive chat
+├── docs/                    # Source PDF Documents
+│   └── dsa.pdf              # Knowledge base document
+├── src/                     # React 19 + Tailwind CSS Frontend Application
+│   ├── assets/              # App styles & assets
+│   ├── components/          # Reusable UI components
+│   │   ├── Header.jsx       # Top navigation header
+│   │   ├── GeminiChatView.jsx # Main Gemini AI Chat view
+│   │   ├── PinterestCard.jsx  # Pinterest Masonry feed card
+│   │   ├── AgentGraphVisualizer.jsx # Interactive agent workflow graph
+│   │   ├── McpToolTester.jsx  # Interactive MCP tool execution panel
+│   │   └── Pinecone3DCanvas.jsx # 3D Vector Radar Canvas background
+│   ├── App.jsx              # Main App layout & tabs state
+│   └── main.jsx             # React entry point
+├── dist/                    # Production bundle output
+├── index.html               # Frontend HTML root
+├── vite.config.js           # Vite configuration & dev proxy
+├── package.json             # NPM dependencies & scripts
+├── .env.example             # Environment variables template
+└── README.md                # Project documentation
+```
 
-1. **`query_dsa_knowledge_base`**: Performs 768-dimensional semantic similarity vector search against Pinecone index `kshitij`.
-2. **`analyze_algorithm_complexity`**: Evaluates Big-O Time/Space complexity, edge cases, and optimizations for code snippets.
+---
 
-### How to Connect MCP Server to Claude Desktop / Cursor / VSCode
-Add to your `mcp_config.json`:
+## ⚡ Quick Start
+
+### 1. Install Dependencies
+```bash
+npm install
+```
+
+### 2. Configure Environment Variables
+Copy `.env.example` to `.env` and fill in your keys:
+```env
+GEMINI_API_KEY=your_gemini_api_key
+PINECONE_API_KEY=your_pinecone_api_key
+PINECONE_INDEX_NAME=kshitij
+GEMINI_MODEL=gemini-2.5-flash
+GEMINI_EMBEDDING_MODEL=gemini-embedding-001
+```
+
+### 3. Run Document Indexing (Pinecone 768-dim)
+```bash
+npm run index
+```
+
+### 4. Start Development Servers
+Start the Express API Backend:
+```bash
+npm run server
+```
+Start the React Frontend Dev Server:
+```bash
+npm run dev
+```
+
+Open **`http://localhost:3000`** in your browser!
+
+---
+
+## 🛠️ Available NPM Scripts
+
+| Command | Description |
+|---|---|
+| `npm run dev` | Start Vite React dev server (`http://localhost:3000`) |
+| `npm run server` | Start Express API backend (`http://localhost:3001`) |
+| `npm run mcp` | Start Model Context Protocol (MCP) Stdio Server |
+| `npm run index` | Load `./docs/dsa.pdf`, generate 768-dim embeddings & upsert to Pinecone |
+| `npm run chat` | Run interactive terminal CLI chat session |
+| `npm run build` | Build production React web app bundle |
+
+---
+
+## 📦 Model Context Protocol (MCP) Integration
+
+To use the MCP Server in Claude Desktop or Antigravity IDE:
+
 ```json
 {
   "mcpServers": {
     "dsa-pinecone-rag": {
       "command": "node",
-      "args": ["c:/Users/kshit/Desktop/langhgraph/mcp-server.js"],
+      "args": ["c:/Users/kshit/Desktop/langhgraph/backend/mcp-server.js"],
       "env": {
-        "GEMINI_API_KEY": "your_gemini_api_key",
-        "PINECONE_API_KEY": "your_pinecone_api_key",
+        "GEMINI_API_KEY": "YOUR_KEY",
+        "PINECONE_API_KEY": "YOUR_KEY",
         "PINECONE_INDEX_NAME": "kshitij"
       }
     }
@@ -57,27 +109,5 @@ Add to your `mcp_config.json`:
 
 ---
 
-## 📁 File Structure
-- [`multi-agent-graph.js`](file:///c:/Users/kshit/Desktop/langhgraph/multi-agent-graph.js): LangGraph `StateGraph` defining Supervisor, Retriever, Code Analyzer, and Synthesizer agent nodes.
-- [`mcp-server.js`](file:///c:/Users/kshit/Desktop/langhgraph/mcp-server.js): Official MCP Server using `@modelcontextprotocol/sdk`.
-- [`query.js`](file:///c:/Users/kshit/Desktop/langhgraph/query.js): Interactive CLI chat interface invoking the Multi-Agent Swarm.
-- [`index.js`](file:///c:/Users/kshit/Desktop/langhgraph/index.js): PDF document loading & 768-dim Pinecone vector indexing.
-
----
-
-## 🚀 Commands
-
-### 1. Document Indexing (Phase 1)
-```bash
-npm run index
-```
-
-### 2. Multi-Agent CLI Chat (Phase 2)
-```bash
-npm run chat
-```
-
-### 3. Launch MCP Server
-```bash
-npm run mcp
-```
+## 📜 License
+MIT License
