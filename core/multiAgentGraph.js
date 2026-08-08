@@ -7,24 +7,37 @@ import { GoogleGenAI } from "@google/genai";
 import { sanitizeText } from '../backend/middleware/sanitizer.js';
 import { logAgentAction } from './utils/logger.js';
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 const EMBEDDING_MODEL = process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
 const MAX_TOKEN_BUDGET = 8000;
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+// Support multi-key rotation to bypass 15 RPM free tier limits
+const apiKeys = (process.env.GEMINI_API_KEY || "").split(",").map(k => k.trim()).filter(Boolean);
+let currentKeyIndex = 0;
+
+function getGoogleGenAIClient() {
+  const key = apiKeys[currentKeyIndex % apiKeys.length] || process.env.GEMINI_API_KEY;
+  return new GoogleGenAI({ apiKey: key });
+}
+
+function rotateApiKey() {
+  if (apiKeys.length > 1) {
+    currentKeyIndex = (currentKeyIndex + 1) % apiKeys.length;
+    console.log(`🔄 Rotated Gemini API key to index ${currentKeyIndex}`);
+  }
+}
 
 // Custom Embeddings class to output 768-dimension vectors with retries
 class Gemini768Embeddings extends Embeddings {
   constructor(fields) {
     super(fields);
-    this.ai = new GoogleGenAI({ apiKey: fields.apiKey });
     this.model = fields.modelName || 'gemini-embedding-001';
   }
 
   async _embedWithRetry(text, retries = 3) {
     for (let attempt = 1; attempt <= retries; attempt++) {
       try {
-        const res = await this.ai.models.embedContent({
+        const ai = getGoogleGenAIClient();
+        const res = await ai.models.embedContent({
           model: this.model,
           contents: text,
           config: { outputDimensionality: 768 }
@@ -33,6 +46,7 @@ class Gemini768Embeddings extends Embeddings {
           return res.embeddings[0].values;
         }
       } catch (err) {
+        rotateApiKey();
         if (attempt === retries) throw err;
         await new Promise(r => setTimeout(r, 500 * attempt));
       }
@@ -65,7 +79,7 @@ export const SwarmState = Annotation.Root({
   traceId: Annotation({ reducer: (x, y) => (y ?? x), default: () => "trace-" + Date.now() }),
 });
 
-// Helper for calling Gemini 2.5 Flash with fast retry backoff & maxOutputTokens for speed
+// Helper for calling Gemini 2.5 Flash with fast retry backoff & key rotation
 async function generateContentWithFallback(contents, config) {
   const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
   let lastError;
@@ -75,24 +89,25 @@ async function generateContentWithFallback(contents, config) {
     ...config
   };
 
-  for (const model of models) {
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      try {
-        const response = await ai.models.generateContent({
-          model,
-          contents,
-          config: mergedConfig
-        });
-        return response;
-      } catch (err) {
-        lastError = err;
-        const isRateLimit = (err.status === 429 || (err.message && (err.message.includes("429") || err.message.includes("RESOURCE_EXHAUSTED"))));
-        if (isRateLimit && attempt < 2) {
-          console.warn(`[Gemini Rate Limit] Model ${model} hit 429 (Attempt ${attempt}/2). Retrying in 1s...`);
-          await new Promise(r => setTimeout(r, 1000));
-        } else {
-          break; // Move to next fallback model
-        }
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const model = models[(attempt - 1) % models.length];
+    try {
+      const ai = getGoogleGenAIClient();
+      const response = await ai.models.generateContent({
+        model,
+        contents,
+        config: mergedConfig
+      });
+      return response;
+    } catch (err) {
+      lastError = err;
+      const isRateLimit = (err.status === 429 || (err.message && (err.message.includes("429") || err.message.includes("RESOURCE_EXHAUSTED"))));
+      if (isRateLimit) {
+        rotateApiKey();
+        console.warn(`[Gemini Rate Limit] 429 on attempt ${attempt}/3. Retrying in 1.5s...`);
+        await new Promise(r => setTimeout(r, 1500));
+      } else {
+        break;
       }
     }
   }
@@ -135,7 +150,6 @@ async function retrieverAgentNode(state) {
   const startTime = Date.now();
   try {
     const embeddings = new Gemini768Embeddings({
-      apiKey: process.env.GEMINI_API_KEY,
       modelName: EMBEDDING_MODEL,
     });
 
@@ -177,7 +191,6 @@ async function codeAnalyzerAgentNode(state) {
   const { userQuery, traceId, cumulativeTokens } = state;
   const startTime = Date.now();
 
-  // Safety Hard Cap check
   if (cumulativeTokens > MAX_TOKEN_BUDGET) {
     return { codeAnalysis: "⚠️ Per-request token cap reached. Terminating early for cost control." };
   }

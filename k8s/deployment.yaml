@@ -21,7 +21,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: dsa-swarm-api
-          image: 293693563278.dkr.ecr.us-east-1.amazonaws.com/dsa-swarm-app:v8
+          image: 293693563278.dkr.ecr.us-east-1.amazonaws.com/dsa-swarm-app:v9
           imagePullPolicy: Always
           ports:
             - containerPort: 3001
