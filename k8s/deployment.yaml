@@ -1,0 +1,58 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dsa-swarm-api
+  labels:
+    app: dsa-swarm-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: dsa-swarm-api
+  template:
+    metadata:
+      labels:
+        app: dsa-swarm-api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: dsa-swarm-api
+          image: 293693563278.dkr.ecr.us-east-1.amazonaws.com/dsa-swarm-app:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 3001
+              name: http
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: PORT
+              value: "3001"
+            - name: GEMINI_MODEL
+              value: "gemini-2.5-flash"
+            - name: GEMINI_EMBEDDING_MODEL
+              value: "gemini-embedding-001"
+            - name: PINECONE_INDEX_NAME
+              value: "kshitij"
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1536Mi"
+          livenessProbe:
+            httpGet:
+              path: /api/stats
+              port: 3001
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /api/stats
+              port: 3001
+            initialDelaySeconds: 5
+            periodSeconds: 5

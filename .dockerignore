@@ -1,0 +1,14 @@
+node_modules
+.env
+.env.*
+.git
+.gitignore
+README.md
+Dockerfile
+.dockerignore
+dist
+*.log
+.DS_Store
+terraform
+.github
+tests

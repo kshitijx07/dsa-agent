@@ -7,6 +7,7 @@ import { Embeddings } from '@langchain/core/embeddings';
 import { GoogleGenAI } from '@google/genai';
 import { Pinecone } from '@pinecone-database/pinecone';
 import { PineconeStore } from '@langchain/pinecone';
+import { redactPII } from './utils/piiRedactor.js';
 
 // Custom Embeddings class to output 768-dimension vectors with rate-limit auto-cooldown
 export class Gemini768Embeddings extends Embeddings {
@@ -78,20 +79,37 @@ async function indexDocument() {
     const rawDocs = await pdfLoader.load();
     console.log("PDF loaded successfully.");
 
+    // Scrub PII before text splitting & embedding
+    const sanitizedDocs = rawDocs.map(doc => {
+      doc.pageContent = redactPII(doc.pageContent);
+      return doc;
+    });
+
     // Chunking
     const textSplitter = new RecursiveCharacterTextSplitter({
       chunkSize: 1000,
       chunkOverlap: 200,
     });
-    const chunkedDocs = await textSplitter.splitDocuments(rawDocs);
+    const chunkedDocs = await textSplitter.splitDocuments(sanitizedDocs);
     console.log(`Chunking Completed: ${chunkedDocs.length} chunks created.`);
+
+    // Attach embedding model metadata to chunk payloads
+    const nowIso = new Date().toISOString();
+    chunkedDocs.forEach(doc => {
+      doc.metadata = {
+        ...doc.metadata,
+        embedding_model: process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-001',
+        embedding_dim: 768,
+        indexed_at: nowIso,
+      };
+    });
 
     // Vector Embedding model (768 Dimensions)
     const embeddings = new Gemini768Embeddings({
       apiKey: process.env.GEMINI_API_KEY,
       modelName: process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-001',
     });
-    console.log("Embedding model configured (768 dimensions with rate-limit auto-cooldown).");
+    console.log("Embedding model configured (768 dimensions with PII redaction & metadata tagging).");
 
     // Initialize Pinecone Client
     const pinecone = new Pinecone({
@@ -106,7 +124,7 @@ async function indexDocument() {
       maxConcurrency: 3,
     });
 
-    console.log("\n🎉 Data Stored successfully into Pinecone!");
+    console.log("\n🎉 Data Stored successfully into Pinecone with PII redaction & model metadata tagging!");
   } catch (error) {
     if (error.code === 'ENOENT') {
       console.error("\n❌ PDF File Not Found:");

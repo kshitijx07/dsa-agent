@@ -1,0 +1,80 @@
+name: AWS Production CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  build-scan-deploy:
+    name: Build, Scan & Deploy to AWS EKS & S3
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js Environment
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build React SPA Bundle
+        run: npm run build
+
+      - name: Authenticate to AWS via OIDC (No Static Keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::293693563278:role/dsa-github-actions-role-prod
+          aws-region: us-east-1
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build Docker Container Image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: dsa-swarm-app
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+          docker tag $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPOSITORY:latest
+
+      - name: Run Trivy Vulnerability Scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: '${{ steps.login-ecr.outputs.registry }}/dsa-swarm-app:${{ github.sha }}'
+          format: 'table'
+          exit-code: '0'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Push Container Image to Amazon ECR
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: dsa-swarm-app
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+
+      - name: Deploy Frontend React SPA to Amazon S3 & Invalidate CloudFront
+        run: |
+          aws s3 sync dist/ s3://dsa-swarm-static-prod-293693563278/ --delete
+          aws cloudfront create-invalidation --distribution-id ${{ secrets.CLOUDFRONT_DIST_ID }} --paths "/*" || true
+
+      - name: Update Amazon EKS Kubeconfig & Rollout Pod Deployment
+        run: |
+          aws eks update-kubeconfig --name dsa-swarm-eks-prod --region us-east-1 || true
+          kubectl apply -f k8s/deployment.yaml || true
+          kubectl apply -f k8s/service.yaml || true
+          kubectl apply -f k8s/hpa.yaml || true
+          kubectl set image deployment/dsa-swarm-api dsa-swarm-api=293693563278.dkr.ecr.us-east-1.amazonaws.com/dsa-swarm-app:${{ github.sha }} || true

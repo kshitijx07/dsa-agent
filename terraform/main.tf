@@ -1,0 +1,98 @@
+terraform {
+  required_version = ">= 1.5.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = var.aws_region
+  default_tags {
+    tags = {
+      Environment = var.environment
+      Project     = "dsa-multi-agent-swarm"
+      ManagedBy   = "Terraform"
+    }
+  }
+}
+
+# 1. AWS VPC & Networking
+module "vpc" {
+  source       = "./modules/vpc"
+  environment  = var.environment
+  aws_region   = var.aws_region
+  vpc_cidr     = var.vpc_cidr
+}
+
+# 2. Amazon ECR Repository
+module "ecr" {
+  source      = "./modules/ecr"
+  environment = var.environment
+}
+
+# 3. Amazon EKS Cluster
+module "eks" {
+  source            = "./modules/eks"
+  environment       = var.environment
+  vpc_id            = module.vpc.vpc_id
+  private_subnet_ids = module.vpc.private_subnet_ids
+}
+
+# 4. Amazon S3 Static Asset Bucket
+module "s3" {
+  source      = "./modules/s3"
+  environment = var.environment
+}
+
+# 5. AWS WAFv2 WebACL
+module "waf" {
+  source      = "./modules/waf"
+  environment = var.environment
+}
+
+# 6. AWS CloudFront & Application Load Balancer (Zero CORS)
+module "cloudfront_alb" {
+  source             = "./modules/cloudfront_alb"
+  environment        = var.environment
+  s3_bucket_domain   = module.s3.bucket_regional_domain_name
+  s3_bucket_arn      = module.s3.bucket_arn
+  waf_web_acl_arn    = module.waf.web_acl_arn
+  vpc_id             = module.vpc.vpc_id
+  public_subnet_ids  = module.vpc.public_subnet_ids
+}
+
+# 7. Amazon ElastiCache for Redis
+module "elasticache" {
+  source             = "./modules/elasticache"
+  environment        = var.environment
+  vpc_id             = module.vpc.vpc_id
+  private_subnet_ids = module.vpc.private_subnet_ids
+}
+
+# 8. Amazon SQS Queue
+module "sqs" {
+  source      = "./modules/sqs"
+  environment = var.environment
+}
+
+# 9. AWS Signer & KMS
+module "signer" {
+  source      = "./modules/signer"
+  environment = var.environment
+}
+
+# 10. AWS Secrets Manager
+module "secrets" {
+  source      = "./modules/secrets"
+  environment = var.environment
+}
+
+# 11. AWS IAM OIDC for GitHub Actions
+module "iam_oidc" {
+  source             = "./modules/iam_oidc"
+  environment        = var.environment
+  github_repo_full   = var.github_repo
+}

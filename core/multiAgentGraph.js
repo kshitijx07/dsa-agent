@@ -4,9 +4,13 @@ import { Annotation, StateGraph, START, END } from "@langchain/langgraph";
 import { Embeddings } from '@langchain/core/embeddings';
 import { Pinecone } from '@pinecone-database/pinecone';
 import { GoogleGenAI } from "@google/genai";
+import { sanitizeText } from '../backend/middleware/sanitizer.js';
+import { logAgentAction } from './utils/logger.js';
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 const EMBEDDING_MODEL = process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
+const MAX_TOKEN_BUDGET = 8000;
+
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 // Custom Embeddings class to output 768-dimension vectors with retries
@@ -49,7 +53,7 @@ class Gemini768Embeddings extends Embeddings {
   }
 }
 
-// 1. Define Multi-Agent Swarm State Schema
+// 1. Define Multi-Agent Swarm State Schema with Token & Trace Tracking
 export const SwarmState = Annotation.Root({
   userQuery: Annotation({ reducer: (x, y) => (y ?? x), default: () => "" }),
   history: Annotation({ reducer: (x, y) => (y ?? x), default: () => [] }),
@@ -57,32 +61,46 @@ export const SwarmState = Annotation.Root({
   retrievedContext: Annotation({ reducer: (x, y) => (y ?? x), default: () => "" }),
   codeAnalysis: Annotation({ reducer: (x, y) => (y ?? x), default: () => "" }),
   finalAnswer: Annotation({ reducer: (x, y) => (y ?? x), default: () => "" }),
+  cumulativeTokens: Annotation({ reducer: (x, y) => (x || 0) + (y || 0), default: () => 0 }),
+  traceId: Annotation({ reducer: (x, y) => (y ?? x), default: () => "trace-" + Date.now() }),
 });
 
 // Node 1: Supervisor Router Agent
 async function supervisorNode(state) {
-  const { userQuery } = state;
+  const { userQuery, traceId } = state;
+  const startTime = Date.now();
   try {
     const response = await ai.models.generateContent({
       model: GEMINI_MODEL,
-      contents: [{ role: 'user', parts: [{ text: `Analyze the user's intent and choose the best route: "RETRIEVE", "ANALYZE_CODE", or "BOTH". Respond with ONLY one of these three strings.\n\nUser Question: ${userQuery}` }] }],
+      contents: [{ role: 'user', parts: [{ text: `Analyze user intent and choose route: "RETRIEVE", "ANALYZE_CODE", or "BOTH". Respond ONLY with one string.\n\nUser Question: ${userQuery}` }] }],
       config: {
-        systemInstruction: "You are a Supervisor Agent routing queries to worker agents. Respond strictly with RETRIEVE, ANALYZE_CODE, or BOTH.",
+        systemInstruction: "You are a Supervisor Agent routing queries. Respond strictly with RETRIEVE, ANALYZE_CODE, or BOTH.",
       },
     });
 
     const route = response.text?.trim().toUpperCase() || "BOTH";
     const validRoute = ["RETRIEVE", "ANALYZE_CODE", "BOTH"].includes(route) ? route : "BOTH";
-    return { nextRoute: validRoute };
+    const tokens = response.usageMetadata?.totalTokenCount || 50;
+
+    logAgentAction({
+      traceId,
+      agent: 'Supervisor',
+      tool: 'RouteDecision',
+      input: userQuery,
+      output: validRoute,
+      durationMs: Date.now() - startTime,
+    });
+
+    return { nextRoute: validRoute, cumulativeTokens: tokens };
   } catch (err) {
-    return { nextRoute: "BOTH" };
+    return { nextRoute: "BOTH", cumulativeTokens: 50 };
   }
 }
 
 // Node 2: Retriever Agent (Pinecone RAG)
 async function retrieverAgentNode(state) {
-  const { userQuery } = state;
-  console.log("🔍 [Agent: Retriever] Querying Pinecone vector store...");
+  const { userQuery, traceId } = state;
+  const startTime = Date.now();
   try {
     const embeddings = new Gemini768Embeddings({
       apiKey: process.env.GEMINI_API_KEY,
@@ -104,42 +122,73 @@ async function retrieverAgentNode(state) {
       .filter(Boolean)
       .join("\n\n---\n\n");
 
-    return { retrievedContext: context };
+    const sanitizedContext = sanitizeText(context);
+
+    logAgentAction({
+      traceId,
+      agent: 'Retriever',
+      tool: 'PineconeQuery',
+      input: userQuery,
+      output: `Retrieved ${searchResults.matches?.length || 0} document matches`,
+      durationMs: Date.now() - startTime,
+    });
+
+    return { retrievedContext: sanitizedContext };
   } catch (error) {
-    console.error("❌ [Agent: Retriever] Error:", error.message || error);
     return { retrievedContext: "" };
   }
 }
 
 // Node 3: Code & Complexity Analyzer Agent
 async function codeAnalyzerAgentNode(state) {
-  const { userQuery } = state;
-  console.log("⚡ [Agent: Code Analyzer] Analyzing time/space complexity & algorithm design...");
+  const { userQuery, traceId, cumulativeTokens } = state;
+  const startTime = Date.now();
+
+  // Safety Hard Cap check
+  if (cumulativeTokens > MAX_TOKEN_BUDGET) {
+    return { codeAnalysis: "⚠️ Per-request token cap reached. Terminating early for cost control." };
+  }
+
   try {
     const response = await ai.models.generateContent({
       model: GEMINI_MODEL,
       contents: [{ role: 'user', parts: [{ text: userQuery }] }],
       config: {
-        systemInstruction: `You are an expert Algorithm & Complexity Engineer.
-Provide:
+        systemInstruction: `You are an expert Algorithm & Complexity Engineer. Provide:
 1. Optimal Data Structure Choice.
 2. Big-O Time Complexity Analysis.
 3. Big-O Auxiliary Space Complexity.
-4. Production-Ready Code Solution with Edge Case handling.`,
+4. Production Code Solution with Edge Case handling.`,
       },
     });
 
-    return { codeAnalysis: response.text || "" };
+    const output = sanitizeText(response.text || "");
+    const tokens = response.usageMetadata?.totalTokenCount || 200;
+
+    logAgentAction({
+      traceId,
+      agent: 'CodeAnalyzer',
+      tool: 'GeminiComplexityAnalysis',
+      input: userQuery,
+      output: output.substring(0, 100) + "...",
+      durationMs: Date.now() - startTime,
+    });
+
+    return { codeAnalysis: output, cumulativeTokens: tokens };
   } catch (error) {
-    console.error("❌ [Agent: Code Analyzer] Error:", error.message || error);
     return { codeAnalysis: "" };
   }
 }
 
 // Node 4: Synthesizer Agent
 async function synthesizerAgentNode(state) {
-  const { userQuery, retrievedContext, codeAnalysis, history } = state;
-  console.log("🎨 [Agent: Synthesizer] Compiling final answer from worker agents...");
+  const { userQuery, retrievedContext, codeAnalysis, history, traceId, cumulativeTokens } = state;
+  const startTime = Date.now();
+
+  if (cumulativeTokens > MAX_TOKEN_BUDGET) {
+    return { finalAnswer: "⚠️ Request reached maximum token budget cap (8000 tokens)." };
+  }
+
   try {
     const prompt = `User Query: ${userQuery}\n\nDocument Context (PDF):\n${retrievedContext || 'N/A'}\n\nAlgorithm Analysis:\n${codeAnalysis || 'N/A'}`;
 
@@ -150,23 +199,32 @@ async function synthesizerAgentNode(state) {
       contents: currentHistory,
       config: {
         systemInstruction: `You are a Senior Data Structure & Algorithm Expert.
-Synthesize the provided document context and algorithmic analysis into a clean, educational, and complete response.
-If document context is provided, ground theoretical explanations in it.
+Synthesize document context and algorithmic analysis into a clean response.
 Provide clear code formatting and complexity summaries.`,
       },
     });
 
-    const answer = response.text || "Could not generate final response.";
+    const answer = sanitizeText(response.text || "Could not generate final response.");
+    const tokens = response.usageMetadata?.totalTokenCount || 300;
+
     const updatedHistory = [
       ...(history || []),
       { role: 'user', parts: [{ text: userQuery }] },
       { role: 'model', parts: [{ text: answer }] }
     ];
 
-    return { finalAnswer: answer, history: updatedHistory };
+    logAgentAction({
+      traceId,
+      agent: 'Synthesizer',
+      tool: 'FinalSynthesis',
+      input: userQuery,
+      output: answer.substring(0, 100) + "...",
+      durationMs: Date.now() - startTime,
+    });
+
+    return { finalAnswer: answer, history: updatedHistory, cumulativeTokens: tokens };
   } catch (error) {
-    console.error("❌ [Agent: Synthesizer] Error:", error.message || error);
-    return { finalAnswer: "An error occurred while compiling the final response." };
+    return { finalAnswer: "An error occurred while compiling the response." };
   }
 }
 
@@ -178,7 +236,7 @@ function routeDecision(state) {
   return "bothBranch";
 }
 
-// Build Multi-Agent LangGraph Workflow
+// Build Multi-Agent LangGraph Workflow with Recursion Limit 15
 const workflow = new StateGraph(SwarmState)
   .addNode("supervisor", supervisorNode)
   .addNode("retriever", retrieverAgentNode)
@@ -194,4 +252,6 @@ const workflow = new StateGraph(SwarmState)
   .addEdge("codeAnalyzer", "synthesizer")
   .addEdge("synthesizer", END);
 
-export const multiAgentSwarmApp = workflow.compile();
+export const multiAgentSwarmApp = workflow.compile({
+  recursionLimit: 15,
+});

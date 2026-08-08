@@ -6,12 +6,27 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { Pinecone } from '@pinecone-database/pinecone';
 import { GoogleGenAI } from "@google/genai";
 import { Embeddings } from '@langchain/core/embeddings';
+import { z } from 'zod';
+import { sanitizeText } from './middleware/sanitizer.js';
+import { logAgentAction } from '../core/utils/logger.js';
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 const EMBEDDING_MODEL = process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
+const ALLOWED_TOOLS = ["query_dsa_knowledge_base", "analyze_algorithm_complexity"];
+
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
-// Custom Embeddings class to output 768-dimension vectors for MCP tool
+// Zod Validation Schemas
+const QueryToolSchema = z.object({
+  query: z.string().min(1).max(1000),
+  topK: z.number().optional().default(5),
+});
+
+const AnalyzeToolSchema = z.object({
+  codeOrDescription: z.string().min(1).max(5000),
+});
+
+// Custom Embeddings class
 class Gemini768Embeddings extends Embeddings {
   constructor(fields) {
     super(fields);
@@ -100,24 +115,46 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   };
 });
 
-// Handle Tool Call Execution
+// Handle Tool Call Execution with Allowlist, Zod Schema Validation, and Audit Logging
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: args } = request.params;
+  const traceId = "mcp-" + Date.now();
+  const startTime = Date.now();
 
+  // 1. Tool Allowlist Check
+  if (!ALLOWED_TOOLS.includes(name)) {
+    logAgentAction({
+      traceId,
+      agent: 'MCP_Server',
+      tool: name,
+      input: args,
+      output: 'FORBIDDEN_TOOL_REJECTED',
+      durationMs: Date.now() - startTime,
+      status: 'FORBIDDEN',
+    });
+    return {
+      isError: true,
+      content: [{ type: "text", text: `Error: Tool '${name}' is not permitted by MCP Safety Policy.` }],
+    };
+  }
+
+  // 2. Query Knowledge Base Tool
   if (name === "query_dsa_knowledge_base") {
-    const { query, topK = 5 } = args;
     try {
+      const parsedArgs = QueryToolSchema.parse(args);
+      const cleanQuery = sanitizeText(parsedArgs.query);
+
       const embeddings = new Gemini768Embeddings({
         apiKey: process.env.GEMINI_API_KEY,
         modelName: EMBEDDING_MODEL,
       });
 
-      const queryVector = await embeddings.embedQuery(query);
+      const queryVector = await embeddings.embedQuery(cleanQuery);
       const pinecone = new Pinecone({ apiKey: process.env.PINECONE_API_KEY });
       const pineconeIndex = pinecone.Index(process.env.PINECONE_INDEX_NAME);
 
       const searchResults = await pineconeIndex.query({
-        topK: Number(topK),
+        topK: Number(parsedArgs.topK),
         vector: queryVector,
         includeMetadata: true,
       });
@@ -125,8 +162,17 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const matches = (searchResults.matches || []).map((m, idx) => ({
         rank: idx + 1,
         score: m.score,
-        content: m.metadata?.text || "",
+        content: sanitizeText(m.metadata?.text || ""),
       }));
+
+      logAgentAction({
+        traceId,
+        agent: 'MCP_Server',
+        tool: name,
+        input: cleanQuery,
+        output: `Retrieved ${matches.length} matches`,
+        durationMs: Date.now() - startTime,
+      });
 
       return {
         content: [
@@ -139,20 +185,23 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     } catch (err) {
       return {
         isError: true,
-        content: [{ type: "text", text: `MCP Tool Error querying Pinecone: ${err.message}` }],
+        content: [{ type: "text", text: `MCP Schema / Execution Error: ${err.message}` }],
       };
     }
   }
 
+  // 3. Analyze Algorithm Complexity Tool
   if (name === "analyze_algorithm_complexity") {
-    const { codeOrDescription } = args;
     try {
+      const parsedArgs = AnalyzeToolSchema.parse(args);
+      const cleanInput = sanitizeText(parsedArgs.codeOrDescription);
+
       const response = await ai.models.generateContent({
         model: GEMINI_MODEL,
         contents: [
           {
             role: "user",
-            parts: [{ text: `Analyze this algorithm/code:\n\n${codeOrDescription}` }]
+            parts: [{ text: `Analyze this algorithm/code:\n\n${cleanInput}` }]
           }
         ],
         config: {
@@ -164,18 +213,29 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         },
       });
 
+      const output = sanitizeText(response.text || "Could not generate analysis.");
+
+      logAgentAction({
+        traceId,
+        agent: 'MCP_Server',
+        tool: name,
+        input: cleanInput.substring(0, 100) + "...",
+        output: output.substring(0, 100) + "...",
+        durationMs: Date.now() - startTime,
+      });
+
       return {
         content: [
           {
             type: "text",
-            text: response.text || "Could not generate analysis.",
+            text: output,
           },
         ],
       };
     } catch (err) {
       return {
         isError: true,
-        content: [{ type: "text", text: `MCP Tool Error analyzing complexity: ${err.message}` }],
+        content: [{ type: "text", text: `MCP Schema / Execution Error: ${err.message}` }],
       };
     }
   }
@@ -187,7 +247,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 async function runMcpServer() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.log("🚀 DSA Pinecone RAG MCP Server running on stdio transport!");
+  console.log("🚀 DSA Pinecone RAG MCP Server running on stdio transport (with Zod safety schemas & allowlist)!");
 }
 
 runMcpServer().catch((err) => {
