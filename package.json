@@ -14,7 +14,7 @@
     "chat": "node core/cliQuery.js"
   },
   "dependencies": {
-    "@google/genai": "^0.1.1",
+    "@google/genai": "^0.2.0",
     "@langchain/community": "^0.3.36",
     "@langchain/core": "^0.3.40",
     "@langchain/langgraph": "^0.2.46",
