@@ -133,15 +133,10 @@ export default function ProblemSolverWorkspace() {
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 text-white">
       <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-3xl p-6 shadow-xl">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-xl font-bold flex items-center gap-2">
-              <Code2 className="w-5 h-5 text-blue-400" />
-              DSA Problem-Solving & Debugging Workspace
-            </h2>
-            <p className="text-xs text-zinc-400 mt-1">
-              Multi-language editor (Python, JS, C++, Java) with progressive hints, complexity analysis, and isolated sandbox validation.
-            </p>
-          </div>
+          <h2 className="text-base font-semibold flex items-center gap-2">
+            <Code2 className="w-4 h-4 text-blue-400" />
+            Code Workspace
+          </h2>
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={selectedProblemKey}

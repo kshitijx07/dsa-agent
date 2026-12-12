@@ -82,14 +82,9 @@ export default function KnowledgeExplorer({ cards = [], stats = {}, user = null,
       {/* pgvector Stats + Hybrid Search Bar */}
       <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-3xl p-6 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <Database className="w-5 h-5 text-blue-400" />
-            <div>
-              <h2 className="text-lg font-bold">PostgreSQL + pgvector Hybrid Knowledge Base</h2>
-              <p className="text-xs font-mono text-zinc-400">
-                Backend: {stats.backend || 'pgvector'} • {stats.totalRecordCount || 0} chunks • {stats.documentsCount || 0} docs • {stats.problemsCount || 0} problems
-              </p>
-            </div>
+          <div className="flex items-center gap-2.5">
+            <Database className="w-4 h-4 text-blue-400" />
+            <h2 className="text-base font-semibold">Knowledge Search</h2>
           </div>
           <div className="flex items-center gap-2">
             <select
@@ -137,12 +132,9 @@ export default function KnowledgeExplorer({ cards = [], stats = {}, user = null,
       <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-3xl p-6 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-bold flex items-center gap-2">
-              <Layers className="w-4 h-4 text-indigo-400" /> Source Connectors & Ingestion Queue ({stats.queueMode || 'postgresql-local'})
+            <h3 className="text-sm font-semibold flex items-center gap-2">
+              <Layers className="w-4 h-4 text-indigo-400" /> Sync Sources
             </h3>
-            <p className="text-[11px] text-zinc-400">
-              Queue incremental ingestion from PDF, Markdown, Codeforces Public API, or authorized URL datasets.
-            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select

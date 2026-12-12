@@ -35,13 +35,8 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
       <div className="w-full max-w-md rounded-3xl bg-[#0e1017] border border-zinc-800 shadow-2xl overflow-hidden text-white">
         <div className="px-6 py-5 border-b border-zinc-800 flex items-center justify-between bg-gradient-to-r from-blue-950/50 via-zinc-900 to-indigo-950/50">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center">
-              <ShieldCheck className="w-5 h-5 text-blue-400" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold">{mode === 'login' ? 'Sign In' : 'Create Account'}</h2>
-              <p className="text-[11px] text-zinc-400">JWT + Role-Based Access Control (RBAC)</p>
-            </div>
+            <ShieldCheck className="w-4 h-4 text-blue-400" />
+            <h2 className="text-sm font-semibold">{mode === 'login' ? 'Sign in' : 'Create account'}</h2>
           </div>
           <button
             type="button"
@@ -141,12 +136,6 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
               />
             </div>
           </div>
-
-          {mode === 'register' && (
-            <p className="text-[11px] text-zinc-400 bg-zinc-900/70 border border-zinc-800 rounded-xl p-2.5">
-              First account registered in an empty workspace is provisioned as <span className="text-amber-300 font-semibold">admin</span>; additional accounts receive least-privilege <span className="text-blue-300 font-semibold">user</span> role.
-            </p>
-          )}
 
           <button
             type="submit"

@@ -4,9 +4,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import GeminiChatView from './components/GeminiChatView';
 import ProblemSolverWorkspace from './components/ProblemSolverWorkspace';
 import KnowledgeExplorer from './components/KnowledgeExplorer';
-import AgentGraphVisualizer from './components/AgentGraphVisualizer';
 import McpToolTester from './components/McpToolTester';
-import Pinecone3DCanvas from './components/Pinecone3DCanvas';
 import AuthModal from './components/AuthModal';
 import { authFetch, getStoredUser, getStoredToken, clearAuthSession, logoutRequest } from './utils/apiClient';
 import { X } from 'lucide-react';
@@ -108,8 +106,7 @@ export default function App() {
   };
 
   return (
-    <div className="relative min-h-screen bg-[#07080d] text-white font-sans antialiased">
-      <Pinecone3DCanvas />
+    <div className="min-h-screen bg-[#131314] text-zinc-100 font-sans antialiased">
       <Header
         darkMode={darkMode}
         setDarkMode={setDarkMode}
@@ -141,7 +138,6 @@ export default function App() {
               onAskTopic={(title) => launchInChat(`Explain ${title} with complexity and example code.`)}
             />
           )}
-          {activeTab === 'graph' && <AgentGraphVisualizer onRunSimulatedQuery={launchInChat} />}
           {activeTab === 'mcp' && <McpToolTester />}
         </ErrorBoundary>
       </main>

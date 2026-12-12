@@ -67,14 +67,9 @@ export default function McpToolTester() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 text-white">
-      <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-3xl p-6 flex items-center gap-3">
-        <Cpu className="w-6 h-6 text-blue-400" />
-        <div>
-          <h2 className="text-xl font-bold">MCP Tool Harness (7 Zod-Validated Tools)</h2>
-          <p className="text-xs text-zinc-400">
-            REST API & <code className="font-mono text-blue-300">backend/mcp-server.js</code> share the same <code className="font-mono text-blue-300">services/dsaService.js</code> backend.
-          </p>
-        </div>
+      <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-3xl p-5 flex items-center gap-3">
+        <Cpu className="w-5 h-5 text-blue-400" />
+        <h2 className="text-base font-semibold">MCP Tools</h2>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
