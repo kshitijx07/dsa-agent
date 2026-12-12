@@ -336,15 +336,15 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                 <BrandLogo size={52} className="shadow-lg shadow-emerald-500/15" />
               </div>
 
-              <span className="mb-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                <Snowflake className="w-3 h-3 text-sky-500 dark:text-sky-300" />
-                Winter Edition
+              <span className="mb-2 inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-[11px] font-medium text-[var(--accent)]">
+                <Snowflake className="w-3 h-3" />
+                Aqua Splash Edition
               </span>
 
-              <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-zinc-900 dark:text-white">
+              <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--text-primary)]">
                 {firstName ? `Welcome back, ${firstName}` : 'Algorithmic clarity.'}
               </h1>
-              <p className="mt-2.5 text-sm text-zinc-500 dark:text-zinc-400 max-w-md">
+              <p className="mt-2.5 text-sm text-[var(--text-secondary)] max-w-md">
                 Ask conceptual questions, inspect Big-O complexity, or explore progressive hints.
               </p>
 
@@ -354,7 +354,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                     key={item.label}
                     type="button"
                     onClick={() => handleSendMessage(null, item.query)}
-                    className="px-4 py-2 rounded-full bg-white dark:bg-[#0f161d] hover:border-emerald-500/50 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 shadow-2xs transition-all"
+                    className="px-4 py-2 rounded-full bg-[var(--bg-surface)] hover:border-[var(--accent)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] shadow-2xs transition-all"
                   >
                     {item.label}
                   </button>
@@ -367,7 +367,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                 <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                   {m.role === 'user' ? (
                     <div className="max-w-[82%] space-y-2">
-                      <div className="px-5 py-3 rounded-3xl bg-zinc-900 dark:bg-[#1e222d] text-sm text-white dark:text-zinc-100 leading-relaxed whitespace-pre-wrap shadow-xs">
+                      <div className="px-5 py-3 rounded-3xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap shadow-2xs">
                         {m.content}
                       </div>
                       {m.code && (
@@ -440,7 +440,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
         <div className="px-4 sm:px-6 pb-5 pt-2">
           <form
             onSubmit={handleSendMessage}
-            className="max-w-3xl mx-auto rounded-3xl bg-white dark:bg-[#13151b] border border-zinc-200 dark:border-zinc-800/90 focus-within:border-sky-500/60 px-4 py-3 transition-all shadow-sm dark:shadow-lg"
+            className="max-w-3xl mx-auto rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[var(--accent)] px-4 py-3 transition-all shadow-sm dark:shadow-lg"
           >
             {showCodeBox && (
               <textarea
@@ -503,7 +503,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
               <button
                 type="submit"
                 disabled={isStreaming || !inputQuery.trim()}
-                className="w-8 h-8 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-black hover:opacity-90 disabled:opacity-30 flex items-center justify-center transition-opacity shrink-0"
+                className="w-8 h-8 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] hover:opacity-90 disabled:opacity-30 flex items-center justify-center transition-opacity shrink-0"
                 title="Send"
               >
                 <ArrowUp className="w-4 h-4" />

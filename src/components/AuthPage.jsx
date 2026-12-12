@@ -79,7 +79,7 @@ export default function AuthPage({
 
         <form
           onSubmit={handleSubmit}
-          className="rounded-3xl bg-white dark:bg-[#13151b] border border-zinc-200/80 dark:border-zinc-800/80 p-6 space-y-4 shadow-sm dark:shadow-none"
+          className="rounded-3xl surface-card p-6 space-y-4 shadow-sm dark:shadow-none"
         >
           {error && (
             <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-300 flex items-center gap-2">
@@ -160,7 +160,7 @@ export default function AuthPage({
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-black hover:opacity-90 disabled:opacity-50 text-sm font-semibold flex items-center justify-center gap-2 transition-opacity"
+            className="w-full py-2.5 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] hover:opacity-90 disabled:opacity-50 text-sm font-semibold flex items-center justify-center gap-2 transition-opacity"
           >
             {loading && <RefreshCw className="w-4 h-4 animate-spin" />}
             {mode === 'login' ? 'Sign in' : 'Create account'}

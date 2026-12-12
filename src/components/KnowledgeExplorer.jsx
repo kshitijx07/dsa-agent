@@ -243,25 +243,25 @@ export default function KnowledgeExplorer({
                 setPlatformTab('codeforces');
                 setCfError('');
               }}
-              className={`px-3 py-1 rounded-full font-medium transition-colors ${
-                platformTab === 'codeforces'
-                  ? 'bg-white dark:bg-[#1c2936] text-zinc-900 dark:text-white shadow-2xs'
-                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
-              }`}
-            >
-              Codeforces (Live API)
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPlatformTab('leetcode');
-                setCfError('');
-              }}
-              className={`px-3 py-1 rounded-full font-medium transition-colors ${
-                platformTab === 'leetcode'
-                  ? 'bg-white dark:bg-[#1c2936] text-zinc-900 dark:text-white shadow-2xs'
-                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
-              }`}
+                className={`px-3 py-1 rounded-full font-medium transition-colors ${
+                  platformTab === 'codeforces'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Codeforces (Live API)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlatformTab('leetcode');
+                  setCfError('');
+                }}
+                className={`px-3 py-1 rounded-full font-medium transition-colors ${
+                  platformTab === 'leetcode'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
             >
               LeetCode URL Import
             </button>
@@ -313,7 +313,7 @@ export default function KnowledgeExplorer({
                 type="button"
                 onClick={() => loadLiveCodeforces()}
                 disabled={cfLoading}
-                className="px-4 py-1.5 rounded-full bg-emerald-700 dark:bg-emerald-500 text-white dark:text-slate-950 text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
+                className="px-4 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${cfLoading ? 'animate-spin' : ''}`} />
                 Fetch Live
@@ -357,7 +357,7 @@ export default function KnowledgeExplorer({
                         type="button"
                         onClick={() => handleImportAndSolve(p)}
                         disabled={importingKey === p.problemKey}
-                        className="px-2.5 py-1 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-black text-[11px] font-medium flex items-center gap-1 hover:opacity-90"
+                        className="px-2.5 py-1 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-[11px] font-semibold flex items-center gap-1 hover:opacity-90"
                       >
                         <Code2 className="w-3 h-3" />
                         {importingKey === p.problemKey ? 'Opening...' : 'Solve'}
@@ -439,7 +439,7 @@ export default function KnowledgeExplorer({
               <button
                 type="submit"
                 disabled={lcSubmitting}
-                className="px-5 py-2.5 rounded-full bg-emerald-700 dark:bg-emerald-500 text-white dark:text-slate-950 text-xs font-semibold self-end hover:opacity-90"
+                className="px-5 py-2.5 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold self-end hover:opacity-90"
               >
                 {lcSubmitting ? 'Importing...' : 'Add & Solve'}
               </button>
@@ -476,7 +476,7 @@ export default function KnowledgeExplorer({
             <button
               type="button"
               onClick={handleHybridSearch}
-              className="px-4 py-2 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-black text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
+              className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
             >
               <Search className="w-3.5 h-3.5" /> Search
             </button>
@@ -542,7 +542,7 @@ export default function KnowledgeExplorer({
               type="button"
               onClick={handleTriggerSync}
               disabled={syncLoading}
-              className="px-3.5 py-1.5 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-black text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
+              className="px-3.5 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${syncLoading ? 'animate-spin' : ''}`} />
               Queue Sync

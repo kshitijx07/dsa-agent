@@ -93,6 +93,14 @@ export default function App() {
       return true;
     }
   });
+  const [palette, setPalette] = useState(() => {
+    try {
+      const saved = localStorage.getItem('dsa_palette');
+      return ['crisp', 'coastal', 'earthy'].includes(saved) ? saved : 'crisp';
+    } catch {
+      return 'crisp';
+    }
+  });
   const [activeTab, setActiveTabState] = useState(() =>
     typeof window !== 'undefined' ? resolveTabFromPath(window.location.pathname) : 'chat'
   );
@@ -144,6 +152,15 @@ export default function App() {
       window.removeEventListener('auth:unauthorized', onUnauthorized);
     };
   });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-palette', palette);
+    try {
+      localStorage.setItem('dsa_palette', palette);
+    } catch {
+      // ignore
+    }
+  }, [palette]);
 
   useEffect(() => {
     try {
@@ -218,6 +235,8 @@ export default function App() {
         setDarkMode={setDarkMode}
         snowEnabled={snowEnabled}
         setSnowEnabled={setSnowEnabled}
+        palette={palette}
+        setPalette={setPalette}
         activeTab={activeTab}
         setActiveTab={navigateTo}
         stats={stats}

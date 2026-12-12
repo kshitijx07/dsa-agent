@@ -14,17 +14,17 @@ export default function PinterestCard({ card, onSelectCard, onAnalyzeCode, onAsk
   return (
     <div
       onClick={() => onSelectCard(card)}
-      className="masonry-item group bg-white dark:bg-[#13151b] hover:border-sky-500/40 border border-zinc-200/90 dark:border-zinc-800/90 rounded-2xl p-5 shadow-2xs hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col justify-between"
+      className="masonry-item group surface-card hover:border-[var(--accent)] rounded-2xl p-5 shadow-2xs hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col justify-between"
     >
       <div>
         <div className="flex items-center justify-between gap-2 mb-3">
-          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-sky-500/10 text-sky-600 dark:text-sky-300 border border-sky-500/20">
+          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/25">
             {card.category}
           </span>
-          <span className="text-[10px] font-mono text-zinc-400">{card.chunkCount} chunks</span>
+          <span className="text-[10px] font-mono text-[var(--text-muted)]">{card.chunkCount} chunks</span>
         </div>
 
-        <h3 className="text-base font-semibold tracking-tight text-zinc-900 dark:text-white mb-1.5 group-hover:text-sky-600 dark:group-hover:text-sky-400 transition-colors">
+        <h3 className="text-base font-semibold tracking-tight text-[var(--text-primary)] mb-1.5 group-hover:text-[var(--accent)] transition-colors">
           {card.title}
         </h3>
 
@@ -75,7 +75,7 @@ export default function PinterestCard({ card, onSelectCard, onAnalyzeCode, onAsk
               e.stopPropagation();
               onAskAboutTopic?.(card.title);
             }}
-            className="flex-1 flex items-center justify-center gap-1 py-1.5 px-3 rounded-xl text-[11px] font-medium bg-zinc-900 dark:bg-white text-white dark:text-black hover:opacity-90 transition-opacity"
+            className="flex-1 flex items-center justify-center gap-1 py-1.5 px-3 rounded-xl text-[11px] font-semibold bg-[var(--accent)] text-[var(--accent-contrast)] hover:opacity-90 transition-opacity"
           >
             <Sparkles className="w-3 h-3" /> Ask
           </button>

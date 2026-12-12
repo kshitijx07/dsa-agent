@@ -185,13 +185,13 @@ export default function ProblemSolverWorkspace({
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-zinc-900 dark:text-zinc-100">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-[var(--text-primary)]">
       <div className="surface-card rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
         <div className="flex flex-wrap items-center gap-2.5 text-sm font-semibold">
-          <Code2 className="w-4 h-4 text-sky-500" />
+          <Code2 className="w-4 h-4 text-[var(--accent)]" />
           <span>Workspace</span>
           {selectedProblemMeta?.source_platform && (
-            <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[10px] font-mono uppercase">
+            <span className="px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[10px] font-mono uppercase">
               {selectedProblemMeta.source_platform}
             </span>
           )}
@@ -200,7 +200,7 @@ export default function ProblemSolverWorkspace({
               href={selectedProblemMeta.source_url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[11px] font-normal text-sky-600 dark:text-sky-400 hover:underline"
+              className="inline-flex items-center gap-1 text-[11px] font-normal text-[var(--accent)] hover:underline"
             >
               Open problem <ExternalLink className="w-3 h-3" />
             </a>
@@ -305,7 +305,7 @@ export default function ProblemSolverWorkspace({
                   type="button"
                   onClick={handleSolveWithSwarm}
                   disabled={Boolean(loadingAction)}
-                  className="px-3.5 py-1.5 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-black text-xs font-semibold flex items-center gap-1 hover:opacity-90"
+                  className="px-3.5 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold flex items-center gap-1 hover:opacity-90"
                 >
                   {loadingAction === 'solve' ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />

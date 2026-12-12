@@ -70,9 +70,9 @@ export default function McpToolTester({ user = null, onOpenAuth = null }) {
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-zinc-900 dark:text-zinc-100">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-[var(--text-primary)]">
       <div className="surface-card rounded-2xl px-5 py-4 flex items-center gap-2.5 shadow-2xs">
-        <Cpu className="w-4 h-4 text-sky-500" />
+        <Cpu className="w-4 h-4 text-[var(--accent)]" />
         <h2 className="text-sm font-semibold">MCP Tools</h2>
       </div>
 
@@ -85,8 +85,8 @@ export default function McpToolTester({ user = null, onOpenAuth = null }) {
               onClick={() => setSelectedTool(t.id)}
               className={`w-full text-left px-4 py-3 rounded-2xl border transition-all ${
                 selectedTool === t.id
-                  ? 'border-sky-500/60 bg-sky-500/10'
-                  : 'surface-card hover:border-zinc-400/50 dark:hover:border-zinc-700'
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                  : 'surface-card hover:border-[var(--accent)]/40'
               }`}
             >
               <div className="text-xs font-mono font-semibold">{t.label}</div>
@@ -119,7 +119,7 @@ export default function McpToolTester({ user = null, onOpenAuth = null }) {
                 type="button"
                 onClick={runTool}
                 disabled={loading}
-                className="ml-auto px-4 py-1.5 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-black text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
+                className="ml-auto px-4 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
               >
                 {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
                 Run
