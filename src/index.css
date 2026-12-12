@@ -1,23 +1,24 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Light Mode: Background #F7F8F6 | Surface #D0CEC5 | Primary Aqua #80C9CB */
+/* Light Mode – Aqua Minimal: Background #F7F8F6 | Muted Surface/Border #D0CEC5 | Primary #80C9CB */
 :root {
   --primary: #80C9CB;
   --primary-ink: #162122;
   --primary-link: #29777A;
   --bg-canvas: #F7F8F6;
-  --bg-surface: #D0CEC5;
-  --bg-elevated: #E6E6E0;
-  --bg-hover: #C4C2B8;
-  --border-subtle: rgba(24, 32, 33, 0.14);
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #ECEBE6;
+  --bg-muted-surface: #D0CEC5;
+  --bg-hover: #D0CEC5;
+  --border-subtle: #D0CEC5;
   --text-primary: #182021;
-  --text-secondary: #424E50;
-  --text-muted: #5C6769;
-  --code-bg: #232B2C;
+  --text-secondary: #535D5E;
+  --text-muted: #707A7B;
+  --code-bg: #1C2223;
 }
 
-/* Dark Mode: Background #1C2223 | Surface #303A3B | Primary Aqua #80C9CB */
+/* Dark Mode – Aqua Splash: Background #1C2223 | Surface #303A3B | Primary #80C9CB */
 .dark {
   --primary: #80C9CB;
   --primary-ink: #131B1C;
@@ -25,8 +26,9 @@
   --bg-canvas: #1C2223;
   --bg-surface: #303A3B;
   --bg-elevated: #252D2E;
+  --bg-muted-surface: #303A3B;
   --bg-hover: #3B4748;
-  --border-subtle: rgba(238, 242, 242, 0.12);
+  --border-subtle: rgba(238, 242, 242, 0.14);
   --text-primary: #EEF2F2;
   --text-secondary: #BCC7C8;
   --text-muted: #8FA0A2;

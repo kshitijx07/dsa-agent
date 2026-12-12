@@ -30,7 +30,7 @@ export default function Header({
           <span>DSA Studio</span>
         </button>
 
-        <nav className="flex items-center gap-1 bg-[var(--bg-surface)] p-1 rounded-full border border-[var(--border-subtle)]">
+        <nav className="flex items-center gap-1 bg-[var(--bg-muted-surface)]/45 dark:bg-[var(--bg-surface)] p-1 rounded-full border border-[var(--border-subtle)]">
           {navItems.map((item) => (
             <button
               key={item.id}
