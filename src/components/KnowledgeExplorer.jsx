@@ -80,14 +80,14 @@ export default function KnowledgeExplorer({
       });
       setSyncFeedback({
         type: 'success',
-        message: `Queued ingestion job (${data.job?.job_type || 'incremental'}) via ${stats.queueMode || 'postgresql-local'}.`,
+        message: `Queued (${data.job?.job_type || 'incremental'}) via ${stats.queueMode || 'postgresql-local'}.`,
       });
       loadJobs();
       onRefreshStats?.();
     } catch (err) {
       setSyncFeedback({
         type: 'error',
-        message: err.message || 'Admin permission required to queue ingestion jobs.',
+        message: err.message || 'Admin permission required.',
         needsAuth: err.status === 401,
       });
     } finally {
@@ -103,34 +103,36 @@ export default function KnowledgeExplorer({
   );
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 text-white">
-      {/* pgvector Stats + Hybrid Search Bar */}
-      <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-3xl p-6 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <Database className="w-4 h-4 text-blue-400" />
-            <h2 className="text-base font-semibold">Knowledge Search</h2>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-zinc-900 dark:text-zinc-100">
+      {/* Search Bar */}
+      <div className="surface-card rounded-2xl p-5 space-y-4 shadow-2xs">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-sm font-semibold">
+            <Database className="w-4 h-4 text-sky-500" />
+            <span>Knowledge</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <select
               value={hybridMode}
               onChange={(e) => setHybridMode(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-mono text-zinc-200"
+              className="px-3 py-2 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium focus:outline-none"
             >
-              <option value="hybrid">Hybrid (pgvector + FTS RRF)</option>
-              <option value="dense">Dense Cosine Only</option>
-              <option value="lexical">Lexical tsvector Only</option>
+              <option value="hybrid">Hybrid</option>
+              <option value="dense">Dense</option>
+              <option value="lexical">Lexical</option>
             </select>
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search indexed DSA concepts or filter cards..."
-              className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white w-64"
+              onKeyDown={(e) => e.key === 'Enter' && handleHybridSearch()}
+              placeholder="Search concepts or filter cards..."
+              className="px-4 py-2 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs w-64 focus:outline-none focus:border-sky-500"
             />
             <button
+              type="button"
               onClick={handleHybridSearch}
-              className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold flex items-center gap-1.5"
+              className="px-4 py-2 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-black text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
             >
               <Search className="w-3.5 h-3.5" /> Search
             </button>
@@ -138,56 +140,57 @@ export default function KnowledgeExplorer({
         </div>
 
         {searchError && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-300">
             {searchError}
           </div>
         )}
 
         {searchResults.length > 0 && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
             {searchResults.map((hit) => (
-              <div key={hit.id || hit.rank} className="p-3.5 rounded-2xl bg-zinc-950 border border-zinc-800 space-y-1.5">
-                <div className="flex items-center justify-between text-[10px] font-mono text-blue-400">
+              <div
+                key={hit.id || hit.rank}
+                className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-1"
+              >
+                <div className="flex items-center justify-between text-[10px] font-mono text-sky-600 dark:text-sky-400">
                   <span>[{hit.citationId}]</span>
-                  <span>RRF: {Number(hit.finalScore || hit.rrfScore || 0).toFixed(4)}</span>
+                  <span>{Number(hit.finalScore || hit.rrfScore || 0).toFixed(4)}</span>
                 </div>
-                <div className="text-xs font-semibold text-white">{hit.title} {hit.heading ? `— ${hit.heading}` : ''}</div>
-                <p className="text-[11px] text-zinc-400 line-clamp-3">{hit.content}</p>
+                <div className="text-xs font-semibold">{hit.title} {hit.heading ? `— ${hit.heading}` : ''}</div>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 line-clamp-3">{hit.content}</p>
               </div>
             ))}
           </div>
         )}
       </div>
 
-      {/* Ingestion Connector Admin */}
-      <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-3xl p-6 space-y-4">
+      {/* Source Sync */}
+      <div className="surface-card rounded-2xl p-5 space-y-3 shadow-2xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold flex items-center gap-2">
-              <Layers className="w-4 h-4 text-indigo-400" /> Sync Sources
-            </h3>
-          </div>
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-2">
+            <Layers className="w-3.5 h-3.5 text-sky-500" /> Sync Sources
+          </h3>
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={sourceType}
               onChange={(e) => handleSourceTypeChange(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs"
+              className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs focus:outline-none"
             >
-              <option value="codeforces">Codeforces Official API</option>
-              <option value="pdf">Seed PDF (docs/dsa.pdf)</option>
-              <option value="markdown">Markdown Notes</option>
+              <option value="codeforces">Codeforces API</option>
+              <option value="pdf">Seed PDF</option>
+              <option value="markdown">Markdown</option>
               <option value="url">Authorized URL</option>
             </select>
             <input
               type="text"
               value={sourceUri}
               onChange={(e) => setSourceUri(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs w-64"
+              className="px-3.5 py-1.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs w-60 focus:outline-none focus:border-sky-500"
             />
             <button
               type="button"
               onClick={loadJobs}
-              className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-300"
+              className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs font-medium"
             >
               Refresh
             </button>
@@ -195,7 +198,7 @@ export default function KnowledgeExplorer({
               type="button"
               onClick={handleTriggerSync}
               disabled={syncLoading}
-              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold flex items-center gap-1.5"
+              className="px-3.5 py-1.5 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-black text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${syncLoading ? 'animate-spin' : ''}`} />
               Queue Sync
@@ -207,28 +210,28 @@ export default function KnowledgeExplorer({
           <div
             className={`p-3 rounded-xl text-xs flex items-center justify-between gap-2 border ${
               syncFeedback.type === 'error'
-                ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
-                : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                ? 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300'
+                : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
             }`}
           >
             <span className="flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 shrink-0" />
               {syncFeedback.message}
-              {user && user.role !== 'admin' ? ' (Current role: user — Admin required)' : ''}
+              {user && user.role !== 'admin' ? ' (Admin required)' : ''}
             </span>
             {syncFeedback.needsAuth && onOpenAuth && (
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => onOpenAuth('login')}
-                  className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-500"
+                  className="px-2.5 py-1 rounded-full bg-rose-600 text-white font-semibold hover:bg-rose-500"
                 >
                   Sign in
                 </button>
                 <button
                   type="button"
                   onClick={() => onOpenAuth('signup')}
-                  className="px-2.5 py-1 rounded-lg bg-zinc-800 text-zinc-200 font-semibold hover:bg-zinc-700"
+                  className="px-2.5 py-1 rounded-full bg-zinc-800 text-zinc-200 font-semibold hover:bg-zinc-700"
                 >
                   Sign up
                 </button>
@@ -238,11 +241,14 @@ export default function KnowledgeExplorer({
         )}
 
         {jobs.length > 0 && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
             {jobs.slice(0, 6).map((j) => (
-              <div key={j.id} className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-[11px] font-mono flex items-center justify-between">
+              <div
+                key={j.id}
+                className="px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] font-mono flex items-center justify-between"
+              >
                 <span className="truncate">{j.source_key || j.job_type}</span>
-                <span className="inline-flex items-center gap-1 text-emerald-400">
+                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 className="w-3 h-3" /> {j.status}
                 </span>
               </div>
@@ -251,7 +257,7 @@ export default function KnowledgeExplorer({
         )}
       </div>
 
-      {/* Preserved Pinterest DSA Knowledge Cards */}
+      {/* Knowledge Cards */}
       <div className="masonry-grid">
         {filteredCards.map((card) => (
           <PinterestCard

@@ -76,7 +76,14 @@ function resolveTabFromPath(pathname) {
 }
 
 export default function App() {
-  const [darkMode, setDarkMode] = useState(true);
+  const [darkMode, setDarkMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem('dsa_theme');
+      return saved ? saved === 'dark' : true;
+    } catch {
+      return true;
+    }
+  });
   const [activeTab, setActiveTabState] = useState(() =>
     typeof window !== 'undefined' ? resolveTabFromPath(window.location.pathname) : 'chat'
   );
@@ -131,6 +138,11 @@ export default function App() {
   useEffect(() => {
     if (darkMode) document.documentElement.classList.add('dark');
     else document.documentElement.classList.remove('dark');
+    try {
+      localStorage.setItem('dsa_theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // ignore
+    }
   }, [darkMode]);
 
   const refreshStats = () => {
@@ -176,7 +188,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#131314] text-zinc-100 font-sans antialiased">
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans antialiased transition-colors duration-200">
       <Header
         darkMode={darkMode}
         setDarkMode={setDarkMode}
@@ -233,11 +245,11 @@ export default function App() {
       </main>
 
       {selectedCard && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="max-w-xl w-full rounded-3xl bg-[#0e1017] border border-zinc-800 p-6 space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="max-w-xl w-full rounded-3xl surface-card p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">{selectedCard.title}</h3>
-              <button onClick={() => setSelectedCard(null)} className="p-1.5 rounded-lg hover:bg-zinc-800">
+              <button onClick={() => setSelectedCard(null)} className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)]">
                 <X className="w-4 h-4" />
               </button>
             </div>

@@ -1,7 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   ArrowUp,
-  Sparkles,
   Plus,
   PanelLeft,
   Code2,
@@ -84,7 +83,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
         });
         await loadConversations();
       } catch {
-        // non-fatal fallback to lazy creation on first message
+        // non-fatal
       }
     }
   };
@@ -238,38 +237,38 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
   const firstName = user?.name ? user.name.split(' ')[0] : '';
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] bg-[#131314] text-zinc-100 overflow-hidden">
-      {/* Collapsible History Drawer Synced with PostgreSQL */}
+    <div className="flex h-[calc(100vh-3.5rem)] bg-[var(--bg-canvas)] text-[var(--text-primary)] overflow-hidden transition-colors duration-200">
+      {/* Collapsible History Drawer */}
       {sidebarOpen && (
-        <aside className="w-64 shrink-0 bg-[#0e0f10] border-r border-zinc-800/70 flex flex-col">
+        <aside className="w-64 shrink-0 bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] flex flex-col">
           <div className="p-3">
             <button
               type="button"
               onClick={handleNewChat}
-              className="w-full py-2.5 px-3.5 rounded-full bg-[#1e1f20] hover:bg-[#282a2c] text-xs font-medium text-zinc-200 flex items-center gap-2 transition-colors"
+              className="w-full py-2.5 px-3.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs font-medium text-zinc-800 dark:text-zinc-200 flex items-center gap-2 transition-colors"
             >
-              <Plus className="w-4 h-4 text-zinc-400" />
-              New chat
+              <Plus className="w-4 h-4 text-zinc-500" />
+              New thread
             </button>
           </div>
 
           <div className="flex-1 overflow-y-auto px-2 pb-4 space-y-0.5">
             {!user ? (
-              <div className="p-3 m-1 rounded-2xl bg-[#1e1f20]/70 text-xs text-zinc-400 space-y-2">
-                <p>Sign in to save your chats.</p>
+              <div className="p-3 m-1 rounded-2xl bg-[var(--bg-elevated)] text-xs text-zinc-500 dark:text-zinc-400 space-y-2">
+                <p>Sign in to save threads.</p>
                 {onOpenAuth && (
                   <div className="flex items-center gap-3">
                     <button
                       type="button"
                       onClick={() => onOpenAuth('login')}
-                      className="text-blue-400 hover:underline font-medium"
+                      className="text-sky-600 dark:text-sky-400 hover:underline font-medium"
                     >
                       Sign in
                     </button>
                     <button
                       type="button"
                       onClick={() => onOpenAuth('signup')}
-                      className="text-zinc-300 hover:underline font-medium"
+                      className="text-zinc-700 dark:text-zinc-300 hover:underline font-medium"
                     >
                       Sign up
                     </button>
@@ -277,7 +276,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                 )}
               </div>
             ) : conversations.length === 0 ? (
-              <p className="px-3 py-4 text-xs text-zinc-500">No recent chats</p>
+              <p className="px-3 py-4 text-xs text-zinc-500">No saved threads</p>
             ) : (
               conversations.map((c) => (
                 <div
@@ -285,16 +284,16 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                   onClick={() => handleLoadThread(c.id)}
                   className={`group flex items-center justify-between gap-1 px-3 py-2 rounded-full text-xs cursor-pointer transition-colors ${
                     c.id === threadId
-                      ? 'bg-[#282a2c] text-white font-medium'
-                      : 'text-zinc-400 hover:bg-[#1e1f20] hover:text-zinc-200'
+                      ? 'bg-[var(--bg-hover)] text-zinc-900 dark:text-white font-medium'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:bg-[var(--bg-elevated)] hover:text-zinc-900 dark:hover:text-zinc-200'
                   }`}
                 >
-                  <span className="truncate">{c.title || 'New chat'}</span>
+                  <span className="truncate">{c.title || 'New thread'}</span>
                   <button
                     type="button"
                     onClick={(e) => handleDeleteThread(e, c.id)}
-                    title="Delete chat"
-                    className="p-1 rounded-full opacity-0 group-hover:opacity-100 text-zinc-500 hover:text-rose-400 transition-opacity shrink-0"
+                    title="Delete thread"
+                    className="p-1 rounded-full opacity-0 group-hover:opacity-100 text-zinc-400 hover:text-rose-500 transition-opacity shrink-0"
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>
@@ -305,14 +304,14 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
         </aside>
       )}
 
-      {/* Centered Gemini-Style Main Column */}
+      {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 relative">
         <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setSidebarOpen(!sidebarOpen)}
-            title="Toggle history"
-            className="p-2 rounded-full text-zinc-400 hover:text-white hover:bg-[#1e1f20] transition-colors"
+            title="Toggle threads"
+            className="p-2 rounded-full text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-[var(--bg-elevated)] transition-colors"
           >
             <PanelLeft className="w-4 h-4" />
           </button>
@@ -320,8 +319,8 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
             <button
               type="button"
               onClick={handleNewChat}
-              title="New chat"
-              className="p-2 rounded-full text-zinc-400 hover:text-white hover:bg-[#1e1f20] transition-colors"
+              title="New thread"
+              className="p-2 rounded-full text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-[var(--bg-elevated)] transition-colors"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -331,20 +330,24 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
         <div className="flex-1 overflow-y-auto px-4 sm:px-6">
           {messages.length === 0 ? (
             <div className="h-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center pb-12">
-              <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight bg-gradient-to-r from-blue-400 via-indigo-300 to-purple-300 bg-clip-text text-transparent">
-                {firstName ? `Hello, ${firstName}` : 'Hello'}
+              <div className="mb-5 w-10 h-10 rounded-2xl bg-gradient-to-tr from-sky-500 to-teal-400 shadow-lg shadow-sky-500/20 flex items-center justify-center">
+                <span className="w-4 h-4 rounded-sm bg-white/95 rotate-45" />
+              </div>
+
+              <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-zinc-900 dark:text-white">
+                {firstName ? `Welcome back, ${firstName}` : 'Algorithmic clarity.'}
               </h1>
-              <p className="mt-3 text-base text-zinc-400">
-                What algorithm, complexity check, or DSA problem can I help with?
+              <p className="mt-2.5 text-sm text-zinc-500 dark:text-zinc-400 max-w-md">
+                Ask conceptual questions, inspect Big-O complexity, or explore progressive hints.
               </p>
 
-              <div className="mt-8 flex flex-wrap items-center justify-center gap-2">
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-2">
                 {QUICK_PROMPTS.map((item) => (
                   <button
                     key={item.label}
                     type="button"
                     onClick={() => handleSendMessage(null, item.query)}
-                    className="px-4 py-2 rounded-full bg-[#1e1f20] hover:bg-[#282a2c] border border-zinc-800/80 text-xs text-zinc-300 transition-colors"
+                    className="px-4 py-2 rounded-full bg-white dark:bg-[#13151b] hover:border-sky-500/50 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 shadow-2xs transition-all"
                   >
                     {item.label}
                   </button>
@@ -357,22 +360,22 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                 <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                   {m.role === 'user' ? (
                     <div className="max-w-[82%] space-y-2">
-                      <div className="px-5 py-3 rounded-3xl bg-[#282a2c] text-sm text-zinc-100 leading-relaxed whitespace-pre-wrap">
+                      <div className="px-5 py-3 rounded-3xl bg-zinc-900 dark:bg-[#1e222d] text-sm text-white dark:text-zinc-100 leading-relaxed whitespace-pre-wrap shadow-xs">
                         {m.content}
                       </div>
                       {m.code && (
-                        <pre className="p-3 rounded-2xl bg-[#1e1f20] border border-zinc-800 text-xs font-mono text-emerald-300 overflow-x-auto">
+                        <pre className="p-3 rounded-2xl bg-slate-900 border border-zinc-800 text-xs font-mono text-emerald-300 overflow-x-auto">
                           {m.code}
                         </pre>
                       )}
                     </div>
                   ) : (
                     <div className="flex items-start gap-3.5 max-w-full w-full">
-                      <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 bg-blue-500/10">
+                      <div className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 mt-0.5 bg-sky-500/10 border border-sky-500/20">
                         {m.blocked ? (
-                          <ShieldAlert className="w-4 h-4 text-rose-400" />
+                          <ShieldAlert className="w-3.5 h-3.5 text-rose-500" />
                         ) : (
-                          <Sparkles className="w-4 h-4 text-blue-400" />
+                          <span className="w-2 h-2 rounded-xs bg-sky-500 rotate-45" />
                         )}
                       </div>
 
@@ -384,7 +387,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                             <button
                               type="button"
                               onClick={() => setExpandedSourcesIdx(expandedSourcesIdx === idx ? null : idx)}
-                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors"
+                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300 transition-colors"
                             >
                               {m.citations.length} {m.citations.length === 1 ? 'source' : 'sources'}
                               {expandedSourcesIdx === idx ? (
@@ -399,7 +402,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                                 {m.citations.slice(0, 5).map((c) => (
                                   <span
                                     key={c.citationId}
-                                    className="px-2.5 py-1 rounded-lg bg-[#1e1f20] border border-zinc-800 text-[11px] text-zinc-400"
+                                    className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] text-zinc-600 dark:text-zinc-400"
                                   >
                                     {c.heading || c.title || c.citationId}
                                   </span>
@@ -416,10 +419,10 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
 
               {isStreaming && (
                 <div className="flex items-center gap-3.5">
-                  <div className="w-7 h-7 rounded-full flex items-center justify-center bg-blue-500/10">
-                    <Sparkles className="w-4 h-4 text-blue-400 animate-pulse" />
+                  <div className="w-6 h-6 rounded-lg flex items-center justify-center bg-sky-500/10 border border-sky-500/20">
+                    <span className="w-2 h-2 rounded-xs bg-sky-500 rotate-45 animate-pulse" />
                   </div>
-                  <span className="text-sm text-zinc-400 animate-pulse">Thinking...</span>
+                  <span className="text-sm text-zinc-500 dark:text-zinc-400 animate-pulse">Thinking...</span>
                 </div>
               )}
 
@@ -428,11 +431,11 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
           )}
         </div>
 
-        {/* Minimal Pill Input Bar */}
+        {/* Floating Minimal Composer */}
         <div className="px-4 sm:px-6 pb-5 pt-2">
           <form
             onSubmit={handleSendMessage}
-            className="max-w-3xl mx-auto rounded-3xl bg-[#1e1f20] border border-zinc-800/80 focus-within:border-zinc-600 px-4 py-3 transition-colors shadow-lg"
+            className="max-w-3xl mx-auto rounded-3xl bg-white dark:bg-[#13151b] border border-zinc-200 dark:border-zinc-800/90 focus-within:border-sky-500/60 px-4 py-3 transition-all shadow-sm dark:shadow-lg"
           >
             {showCodeBox && (
               <textarea
@@ -440,7 +443,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                 onChange={(e) => setSubmittedCode(e.target.value)}
                 rows={4}
                 placeholder={`Paste ${language} code...`}
-                className="w-full mb-2.5 p-3 rounded-2xl bg-[#131314] border border-zinc-800 font-mono text-xs text-emerald-300 focus:outline-none focus:border-zinc-700"
+                className="w-full mb-2.5 p-3 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] font-mono text-xs text-emerald-700 dark:text-emerald-300 focus:outline-none focus:border-sky-500"
               />
             )}
 
@@ -448,8 +451,8 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
               type="text"
               value={inputQuery}
               onChange={(e) => setInputQuery(e.target.value)}
-              placeholder="Ask DSA Assistant..."
-              className="w-full bg-transparent text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none px-1 py-1"
+              placeholder="Ask anything about algorithms, complexity, or code..."
+              className="w-full bg-transparent text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none px-1 py-1"
             />
 
             <div className="mt-2.5 flex items-center justify-between gap-2">
@@ -457,7 +460,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                 <select
                   value={language}
                   onChange={(e) => handleLanguageChange(e.target.value)}
-                  className="px-2.5 py-1 rounded-full bg-[#282a2c] text-[11px] text-zinc-300 focus:outline-none cursor-pointer"
+                  className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] text-[11px] font-medium text-zinc-700 dark:text-zinc-300 focus:outline-none cursor-pointer"
                 >
                   <option value="python">Python</option>
                   <option value="cpp">C++</option>
@@ -468,8 +471,10 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                 <button
                   type="button"
                   onClick={handleHintModeToggle}
-                  className={`px-2.5 py-1 rounded-full text-[11px] flex items-center gap-1 transition-colors ${
-                    hintMode ? 'bg-amber-500/20 text-amber-300' : 'text-zinc-400 hover:bg-[#282a2c] hover:text-zinc-200'
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 transition-colors ${
+                    hintMode
+                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                      : 'text-zinc-500 dark:text-zinc-400 hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
                   <Lightbulb className="w-3 h-3" />
@@ -479,8 +484,10 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                 <button
                   type="button"
                   onClick={() => setShowCodeBox(!showCodeBox)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] flex items-center gap-1 transition-colors ${
-                    showCodeBox ? 'bg-blue-500/20 text-blue-300' : 'text-zinc-400 hover:bg-[#282a2c] hover:text-zinc-200'
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 transition-colors ${
+                    showCodeBox
+                      ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                      : 'text-zinc-500 dark:text-zinc-400 hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
                   <Code2 className="w-3 h-3" />
@@ -491,7 +498,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
               <button
                 type="submit"
                 disabled={isStreaming || !inputQuery.trim()}
-                className="w-8 h-8 rounded-full bg-white text-black hover:bg-zinc-200 disabled:bg-zinc-700 disabled:text-zinc-400 flex items-center justify-center transition-colors shrink-0"
+                className="w-8 h-8 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-black hover:opacity-90 disabled:opacity-30 flex items-center justify-center transition-opacity shrink-0"
                 title="Send"
               >
                 <ArrowUp className="w-4 h-4" />

@@ -3,13 +3,13 @@ import { Cpu, Play, RefreshCw } from 'lucide-react';
 import { authFetch } from '../utils/apiClient';
 
 const TOOLS = [
-  { id: 'query_dsa_knowledge_base', label: 'query_dsa_knowledge_base', desc: 'Hybrid pgvector + FTS + RRF search' },
-  { id: 'search_dsa_problems', label: 'search_dsa_problems', desc: 'Search seeded & imported problems' },
-  { id: 'get_problem_context', label: 'get_problem_context', desc: 'Problem statement + related RAG chunks' },
-  { id: 'analyze_algorithm_complexity', label: 'analyze_algorithm_complexity', desc: 'Big-O & optimization analysis' },
-  { id: 'analyze_code', label: 'analyze_code', desc: 'Bug detection + complexity evaluation' },
-  { id: 'generate_progressive_hints', label: 'generate_progressive_hints', desc: 'Hint-first tiered guidance' },
-  { id: 'validate_solution', label: 'validate_solution', desc: 'Isolated sandbox / static validation' },
+  { id: 'query_dsa_knowledge_base', label: 'query_dsa_knowledge_base', desc: 'Hybrid semantic + lexical search' },
+  { id: 'search_dsa_problems', label: 'search_dsa_problems', desc: 'Search problem catalog' },
+  { id: 'get_problem_context', label: 'get_problem_context', desc: 'Statement + related RAG chunks' },
+  { id: 'analyze_algorithm_complexity', label: 'analyze_algorithm_complexity', desc: 'Big-O & optimization' },
+  { id: 'analyze_code', label: 'analyze_code', desc: 'Bug & complexity analysis' },
+  { id: 'generate_progressive_hints', label: 'generate_progressive_hints', desc: 'Hint-first guidance' },
+  { id: 'validate_solution', label: 'validate_solution', desc: 'Sandbox or static validation' },
 ];
 
 export default function McpToolTester({ user = null, onOpenAuth = null }) {
@@ -70,44 +70,45 @@ export default function McpToolTester({ user = null, onOpenAuth = null }) {
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 text-white">
-      <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-3xl p-5 flex items-center gap-3">
-        <Cpu className="w-5 h-5 text-blue-400" />
-        <h2 className="text-base font-semibold">MCP Tools</h2>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-zinc-900 dark:text-zinc-100">
+      <div className="surface-card rounded-2xl px-5 py-4 flex items-center gap-2.5 shadow-2xs">
+        <Cpu className="w-4 h-4 text-sky-500" />
+        <h2 className="text-sm font-semibold">MCP Tools</h2>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-5 space-y-3">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-5 space-y-2">
           {TOOLS.map((t) => (
             <button
               key={t.id}
+              type="button"
               onClick={() => setSelectedTool(t.id)}
-              className={`w-full text-left p-3.5 rounded-2xl border transition-all ${
+              className={`w-full text-left px-4 py-3 rounded-2xl border transition-all ${
                 selectedTool === t.id
-                  ? 'border-blue-500 bg-blue-950/25'
-                  : 'border-zinc-800 bg-[#0e1017]/90 hover:border-zinc-600'
+                  ? 'border-sky-500/60 bg-sky-500/10'
+                  : 'surface-card hover:border-zinc-400/50 dark:hover:border-zinc-700'
               }`}
             >
-              <div className="text-xs font-mono font-bold text-white">{t.label}</div>
-              <div className="text-[11px] text-zinc-400 mt-0.5">{t.desc}</div>
+              <div className="text-xs font-mono font-semibold">{t.label}</div>
+              <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">{t.desc}</div>
             </button>
           ))}
         </div>
 
         <div className="lg:col-span-7 space-y-4">
-          <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-2xl p-5 space-y-3">
-            <div className="flex flex-wrap gap-2">
+          <div className="surface-card rounded-2xl p-4 space-y-3 shadow-2xs">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 type="text"
                 value={problemKey}
                 onChange={(e) => setProblemKey(e.target.value)}
-                placeholder="problemKey (e.g. two-sum)"
-                className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono"
+                placeholder="problemKey (two-sum)"
+                className="px-3 py-1.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-mono focus:outline-none focus:border-sky-500"
               />
               <select
                 value={language}
                 onChange={(e) => setLanguage(e.target.value)}
-                className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono"
+                className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-mono focus:outline-none"
               >
                 <option value="python">python</option>
                 <option value="javascript">javascript</option>
@@ -115,12 +116,13 @@ export default function McpToolTester({ user = null, onOpenAuth = null }) {
                 <option value="java">java</option>
               </select>
               <button
+                type="button"
                 onClick={runTool}
                 disabled={loading}
-                className="ml-auto px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold flex items-center gap-1.5"
+                className="ml-auto px-4 py-1.5 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-black text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
               >
                 {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-                Execute Tool
+                Run
               </button>
             </div>
 
@@ -128,33 +130,33 @@ export default function McpToolTester({ user = null, onOpenAuth = null }) {
               rows={5}
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              className="w-full p-3 rounded-xl bg-zinc-950 border border-zinc-800 font-mono text-xs text-zinc-200"
+              className="w-full p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] font-mono text-xs focus:outline-none focus:border-sky-500"
             />
           </div>
 
-          <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-2xl p-5">
-            <div className="flex items-center justify-between text-xs font-mono text-zinc-400 mb-2">
-              <span>TOOL OUTPUT {user ? `(${user.role})` : ''}</span>
+          <div className="surface-card rounded-2xl p-4 shadow-2xs">
+            <div className="flex items-center justify-between text-xs font-mono text-zinc-500 mb-2">
+              <span>OUTPUT {user ? `(${user.role})` : ''}</span>
               <div className="flex items-center gap-2">
                 {httpStatus === 401 && onOpenAuth && (
                   <button
                     type="button"
                     onClick={() => onOpenAuth('login')}
-                    className="px-2 py-0.5 rounded bg-rose-600 text-white font-sans font-semibold hover:bg-rose-500"
+                    className="px-2.5 py-0.5 rounded-full bg-rose-600 text-white font-sans font-semibold hover:bg-rose-500"
                   >
                     Sign in
                   </button>
                 )}
                 {httpStatus !== null && (
-                  <span className={httpStatus < 400 ? 'text-emerald-400' : 'text-rose-400'}>
+                  <span className={httpStatus < 400 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}>
                     HTTP {httpStatus}
                   </span>
                 )}
                 {latency !== null && <span>{latency}ms</span>}
               </div>
             </div>
-            <pre className="text-xs font-mono text-emerald-300 whitespace-pre-wrap max-h-96 overflow-y-auto">
-              {result ? JSON.stringify(result, null, 2) : 'Run a tool to inspect structured JSON output.'}
+            <pre className="p-3 rounded-xl bg-slate-900 dark:bg-[#090b10] text-xs font-mono text-emerald-300 whitespace-pre-wrap max-h-96 overflow-y-auto">
+              {result ? JSON.stringify(result, null, 2) : 'Run a tool to inspect JSON output.'}
             </pre>
           </div>
         </div>

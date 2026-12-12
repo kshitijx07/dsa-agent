@@ -29,7 +29,7 @@ function renderInlineSegments(text) {
   return tokens.map((tok, i) => {
     if (tok.type === 'bold') {
       return (
-        <strong key={i} className="font-semibold text-white">
+        <strong key={i} className="font-semibold text-zinc-950 dark:text-white">
           {tok.value}
         </strong>
       );
@@ -38,7 +38,7 @@ function renderInlineSegments(text) {
       return (
         <code
           key={i}
-          className="px-1.5 py-0.5 rounded-md bg-zinc-800/90 border border-zinc-700/70 text-blue-300 font-mono text-[12px]"
+          className="px-1.5 py-0.5 rounded-md bg-zinc-200/75 dark:bg-zinc-800/90 border border-zinc-300/70 dark:border-zinc-700/70 text-sky-700 dark:text-sky-300 font-mono text-[12px]"
         >
           {tok.value}
         </code>
@@ -48,7 +48,7 @@ function renderInlineSegments(text) {
       return (
         <span
           key={i}
-          className="inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded bg-blue-500/15 border border-blue-500/30 text-[10px] font-mono text-blue-300 align-middle"
+          className="inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded bg-sky-500/10 border border-sky-500/25 text-[10px] font-mono text-sky-700 dark:text-sky-300 align-middle"
         >
           [{tok.value}]
         </span>
@@ -68,16 +68,16 @@ function CodeBlock({ language, code }) {
   };
 
   return (
-    <div className="my-3 rounded-xl overflow-hidden border border-zinc-800 bg-[#080a0f] shadow-inner">
-      <div className="flex items-center justify-between px-3.5 py-1.5 bg-zinc-900/90 border-b border-zinc-800">
-        <span className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-          <Terminal className="w-3 h-3 text-blue-400" />
+    <div className="my-3 rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-slate-900 dark:bg-[#090b10] shadow-xs">
+      <div className="flex items-center justify-between px-3.5 py-1.5 bg-slate-800/90 dark:bg-zinc-900/90 border-b border-slate-700/80 dark:border-zinc-800">
+        <span className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-zinc-300 dark:text-zinc-400">
+          <Terminal className="w-3 h-3 text-sky-400" />
           {language || 'code'}
         </span>
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex items-center gap-1 text-[10px] font-mono text-zinc-400 hover:text-white transition-colors"
+          className="inline-flex items-center gap-1 text-[10px] font-mono text-zinc-300 hover:text-white transition-colors"
         >
           {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
           {copied ? 'Copied' : 'Copy'}
@@ -109,7 +109,7 @@ export default function MarkdownRenderer({ content = '' }) {
   }
 
   return (
-    <div className="space-y-2 text-sm leading-relaxed text-zinc-200">
+    <div className="space-y-2 text-sm leading-relaxed text-zinc-700 dark:text-zinc-200">
       {parts.map((part, idx) => {
         if (part.type === 'codeblock') {
           return <CodeBlock key={idx} language={part.language} code={part.value} />;
@@ -124,21 +124,21 @@ export default function MarkdownRenderer({ content = '' }) {
 
               if (trimmed.startsWith('### ')) {
                 return (
-                  <h4 key={lineIdx} className="text-sm font-bold text-white pt-1.5">
+                  <h4 key={lineIdx} className="text-sm font-bold text-zinc-900 dark:text-white pt-1.5">
                     {renderInlineSegments(trimmed.slice(4))}
                   </h4>
                 );
               }
               if (trimmed.startsWith('## ')) {
                 return (
-                  <h3 key={lineIdx} className="text-base font-bold text-white pt-2">
+                  <h3 key={lineIdx} className="text-base font-bold text-zinc-900 dark:text-white pt-2">
                     {renderInlineSegments(trimmed.slice(3))}
                   </h3>
                 );
               }
               if (trimmed.startsWith('# ')) {
                 return (
-                  <h2 key={lineIdx} className="text-lg font-bold text-white pt-2">
+                  <h2 key={lineIdx} className="text-lg font-bold text-zinc-900 dark:text-white pt-2">
                     {renderInlineSegments(trimmed.slice(2))}
                   </h2>
                 );
@@ -147,7 +147,7 @@ export default function MarkdownRenderer({ content = '' }) {
                 return (
                   <blockquote
                     key={lineIdx}
-                    className="pl-3 border-l-2 border-amber-400/70 bg-amber-500/5 py-1 px-2.5 rounded-r-lg text-xs text-amber-200"
+                    className="pl-3 border-l-2 border-amber-500/70 bg-amber-500/10 py-1 px-2.5 rounded-r-lg text-xs text-amber-800 dark:text-amber-200"
                   >
                     {renderInlineSegments(trimmed.slice(2))}
                   </blockquote>
@@ -156,7 +156,7 @@ export default function MarkdownRenderer({ content = '' }) {
               if (/^[-*]\s+/.test(trimmed)) {
                 return (
                   <div key={lineIdx} className="flex items-start gap-2 pl-2">
-                    <span className="text-blue-400 mt-1.5 w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0" />
+                    <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-sky-500 shrink-0" />
                     <span>{renderInlineSegments(trimmed.replace(/^[-*]\s+/, ''))}</span>
                   </div>
                 );
@@ -165,7 +165,7 @@ export default function MarkdownRenderer({ content = '' }) {
               if (orderedMatch) {
                 return (
                   <div key={lineIdx} className="flex items-start gap-2 pl-2">
-                    <span className="text-xs font-mono text-indigo-400 font-bold mt-0.5 shrink-0">
+                    <span className="text-xs font-mono text-sky-600 dark:text-sky-400 font-bold mt-0.5 shrink-0">
                       {orderedMatch[1]}.
                     </span>
                     <span>{renderInlineSegments(orderedMatch[2])}</span>

@@ -171,70 +171,67 @@ export default function ProblemSolverWorkspace({ initialCode = '', user = null, 
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 text-white">
-      <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-3xl p-6 shadow-xl">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <h2 className="text-base font-semibold flex items-center gap-2">
-            <Code2 className="w-4 h-4 text-blue-400" />
-            Code Workspace
-          </h2>
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={selectedProblemKey}
-              onChange={(e) => handleSelectProblem(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs text-white"
-            >
-              {problems.length === 0 ? (
-                <option value="two-sum">Two Sum (Seed)</option>
-              ) : (
-                problems.map((p) => (
-                  <option key={p.problem_key} value={p.problem_key}>
-                    {p.title} ({p.difficulty})
-                  </option>
-                ))
-              )}
-              <option value="">Custom Problem</option>
-            </select>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-zinc-900 dark:text-zinc-100">
+      <div className="surface-card rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+        <div className="flex items-center gap-2.5 text-sm font-semibold">
+          <Code2 className="w-4 h-4 text-sky-500" />
+          <span>Workspace</span>
+        </div>
 
-            <select
-              value={language}
-              onChange={(e) => handleLanguageChange(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-mono text-blue-300"
-            >
-              <option value="python">Python 3</option>
-              <option value="javascript">JavaScript</option>
-              <option value="cpp">C++17</option>
-              <option value="java">Java 21</option>
-            </select>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={selectedProblemKey}
+            onChange={(e) => handleSelectProblem(e.target.value)}
+            className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium focus:outline-none"
+          >
+            {problems.length === 0 ? (
+              <option value="two-sum">Two Sum (Seed)</option>
+            ) : (
+              problems.map((p) => (
+                <option key={p.problem_key} value={p.problem_key}>
+                  {p.title} ({p.difficulty})
+                </option>
+              ))
+            )}
+            <option value="">Custom problem</option>
+          </select>
+
+          <select
+            value={language}
+            onChange={(e) => handleLanguageChange(e.target.value)}
+            className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-mono focus:outline-none"
+          >
+            <option value="python">Python 3</option>
+            <option value="javascript">JavaScript</option>
+            <option value="cpp">C++17</option>
+            <option value="java">Java 21</option>
+          </select>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-6 space-y-4">
-          <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-2xl p-4 space-y-2">
-            <label className="text-[11px] font-mono uppercase text-zinc-400">Problem Statement & Constraints</label>
+          <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
+            <label className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Problem</label>
             <textarea
-              rows={4}
+              rows={3}
               value={customStatement}
               onChange={(e) => setCustomStatement(e.target.value)}
-              className="w-full p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-200 focus:outline-none focus:border-blue-500"
+              className="w-full p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-sky-500"
             />
             {constraintsText && (
-              <div className="text-[11px] font-mono text-zinc-400 pt-1">
-                Constraints: {constraintsText}
-              </div>
+              <div className="text-[11px] font-mono text-zinc-500 pt-0.5">{constraintsText}</div>
             )}
           </div>
 
           {actionError && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center justify-between gap-2">
+            <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-300 flex items-center justify-between gap-2">
               <span>{actionError}</span>
               {needsAuth && onOpenAuth && (
                 <button
                   type="button"
                   onClick={() => onOpenAuth('login')}
-                  className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-500 shrink-0"
+                  className="px-2.5 py-1 rounded-full bg-rose-600 text-white font-semibold hover:bg-rose-500 shrink-0"
                 >
                   Sign in
                 </button>
@@ -242,41 +239,51 @@ export default function ProblemSolverWorkspace({ initialCode = '', user = null, 
             </div>
           )}
 
-          <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-2xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <label className="text-[11px] font-mono uppercase text-zinc-400">Solution / Debug Code ({language})</label>
-              <div className="flex flex-wrap gap-2">
+          <div className="surface-card rounded-2xl p-4 space-y-3 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                Code ({language})
+              </span>
+              <div className="flex flex-wrap gap-1.5">
                 <button
+                  type="button"
                   onClick={handleGetHints}
                   disabled={Boolean(loadingAction)}
-                  className="px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-semibold flex items-center gap-1.5 hover:bg-amber-500/25"
+                  className="px-3 py-1.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-300 border border-amber-500/25 text-xs font-medium flex items-center gap-1 hover:bg-amber-500/20"
                 >
                   <Lightbulb className="w-3.5 h-3.5" />
                   Hint ({Math.min(3, hintLevel)}/3)
                 </button>
                 <button
+                  type="button"
                   onClick={handleAnalyzeCode}
                   disabled={Boolean(loadingAction)}
-                  className="px-3 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-semibold flex items-center gap-1.5 hover:bg-zinc-700"
+                  className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs font-medium flex items-center gap-1"
                 >
-                  <Bug className="w-3.5 h-3.5" />
+                  <Bug className="w-3.5 h-3.5 text-sky-500" />
                   Analyze
                 </button>
                 <button
+                  type="button"
                   onClick={handleValidateSandbox}
                   disabled={Boolean(loadingAction)}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 hover:bg-emerald-500/25"
+                  className="px-3 py-1.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 text-xs font-medium flex items-center gap-1 hover:bg-emerald-500/20"
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
                   Validate
                 </button>
                 <button
+                  type="button"
                   onClick={handleSolveWithSwarm}
                   disabled={Boolean(loadingAction)}
-                  className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-blue-500"
+                  className="px-3.5 py-1.5 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-black text-xs font-semibold flex items-center gap-1 hover:opacity-90"
                 >
-                  {loadingAction === 'solve' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-                  Ask Swarm
+                  {loadingAction === 'solve' ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5" />
+                  )}
+                  Solve
                 </button>
               </div>
             </div>
@@ -285,18 +292,18 @@ export default function ProblemSolverWorkspace({ initialCode = '', user = null, 
               value={code}
               onChange={(e) => setCode(e.target.value)}
               spellCheck={false}
-              className="w-full p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 font-mono text-xs text-emerald-300 focus:outline-none focus:border-blue-500"
+              className="w-full p-3.5 rounded-xl bg-slate-900 dark:bg-[#090b10] border border-slate-800 font-mono text-xs text-emerald-300 focus:outline-none focus:border-sky-500"
             />
           </div>
         </div>
 
         <div className="lg:col-span-6 space-y-4">
           {hints.length > 0 && (
-            <div className="bg-amber-950/20 border border-amber-500/30 rounded-2xl p-4 space-y-2">
-              <h3 className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
-                <Lightbulb className="w-4 h-4" /> Progressive Hints
+            <div className="rounded-2xl bg-amber-500/10 border border-amber-500/25 p-4 space-y-2">
+              <h3 className="text-xs font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                <Lightbulb className="w-4 h-4" /> Hints
               </h3>
-              <ol className="list-decimal list-inside space-y-1.5 text-xs text-zinc-200">
+              <ol className="list-decimal list-inside space-y-1.5 text-xs text-zinc-700 dark:text-zinc-200">
                 {hints.map((h, i) => (
                   <li key={i}>{h}</li>
                 ))}
@@ -305,23 +312,26 @@ export default function ProblemSolverWorkspace({ initialCode = '', user = null, 
           )}
 
           {validation && (
-            <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-2xl p-4 space-y-2">
+            <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4" /> Execution & Validation Status
+                <h3 className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4" /> Validation
                 </h3>
-                <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 font-mono text-[10px]">
+                <span className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] font-mono text-[10px]">
                   {validation.executionStatus}
                 </span>
               </div>
-              {validation.message && <p className="text-xs text-zinc-400">{validation.message}</p>}
+              {validation.message && <p className="text-xs text-zinc-500 dark:text-zinc-400">{validation.message}</p>}
               {validation.results?.length > 0 && (
                 <div className="space-y-1.5">
                   {validation.results.map((r, i) => (
-                    <div key={i} className="text-xs font-mono px-2.5 py-1.5 rounded bg-zinc-950 border border-zinc-800 flex justify-between">
+                    <div
+                      key={i}
+                      className="text-xs font-mono px-2.5 py-1.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex justify-between"
+                    >
                       <span>{r.name}</span>
-                      <span className={r.passed ? 'text-emerald-400' : 'text-red-400'}>
-                        {r.passed ? 'PASS' : `FAIL (got ${JSON.stringify(r.actual)})`}
+                      <span className={r.passed ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}>
+                        {r.passed ? 'PASS' : `FAIL (${JSON.stringify(r.actual)})`}
                       </span>
                     </div>
                   ))}
@@ -331,29 +341,27 @@ export default function ProblemSolverWorkspace({ initialCode = '', user = null, 
           )}
 
           {analysis && (
-            <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-2xl p-4 space-y-3">
-              <h3 className="text-xs font-bold text-blue-300 flex items-center gap-1.5">
-                <Bug className="w-4 h-4" /> Structured Code & Complexity Analysis
+            <div className="surface-card rounded-2xl p-4 space-y-3 shadow-2xs">
+              <h3 className="text-xs font-semibold text-sky-600 dark:text-sky-300 flex items-center gap-1.5">
+                <Bug className="w-4 h-4" /> Complexity & Analysis
               </h3>
               <div className="flex flex-wrap gap-2 text-[11px] font-mono">
-                <span className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 flex items-center gap-1">
-                  <Clock className="w-3 h-3 text-blue-400" /> Time: {analysis.timeComplexity || 'N/A'}
+                <span className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] flex items-center gap-1">
+                  <Clock className="w-3 h-3 text-sky-500" /> {analysis.timeComplexity || 'N/A'}
                 </span>
-                <span className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 flex items-center gap-1">
-                  <HardDrive className="w-3 h-3 text-indigo-400" /> Space: {analysis.spaceComplexity || 'N/A'}
+                <span className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] flex items-center gap-1">
+                  <HardDrive className="w-3 h-3 text-teal-500" /> {analysis.spaceComplexity || 'N/A'}
                 </span>
               </div>
               {analysis.logicalBugs?.length > 0 && (
-                <div className="text-xs text-red-300 space-y-1">
-                  <div className="font-semibold">Potential Bugs:</div>
+                <div className="text-xs text-rose-600 dark:text-rose-300 space-y-1">
                   {analysis.logicalBugs.map((b, i) => (
                     <div key={i}>• {b}</div>
                   ))}
                 </div>
               )}
               {analysis.edgeCases?.length > 0 && (
-                <div className="text-xs text-zinc-300 space-y-1">
-                  <div className="font-semibold text-zinc-400">Edge Cases:</div>
+                <div className="text-xs text-zinc-600 dark:text-zinc-300 space-y-1">
                   {analysis.edgeCases.map((e, i) => (
                     <div key={i}>• {e}</div>
                   ))}
@@ -363,10 +371,10 @@ export default function ProblemSolverWorkspace({ initialCode = '', user = null, 
           )}
 
           {swarmOutput && (
-            <div className="bg-[#0e1017]/95 border border-blue-500/30 rounded-2xl p-4 space-y-2">
+            <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold text-blue-300 flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4" /> Multi-Agent Swarm Output ({swarmOutput.intent})
+                <h3 className="text-xs font-semibold text-sky-600 dark:text-sky-300 flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4" /> Solution
                 </h3>
                 <span className="text-[10px] font-mono text-zinc-400">{swarmOutput.durationMs}ms</span>
               </div>
@@ -377,8 +385,8 @@ export default function ProblemSolverWorkspace({ initialCode = '', user = null, 
           )}
 
           {!hints.length && !validation && !analysis && !swarmOutput && (
-            <div className="bg-[#0e1017]/60 border border-dashed border-zinc-800 rounded-2xl p-8 text-center text-xs text-zinc-500">
-              Select a problem, choose a language, and run Hints, Static Analysis, Sandbox Validation, or the full 7-node LangGraph Swarm.
+            <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] p-10 text-center text-xs text-zinc-400">
+              Select an action (`Hint`, `Analyze`, `Validate`, or `Solve`) to inspect results.
             </div>
           )}
         </div>
