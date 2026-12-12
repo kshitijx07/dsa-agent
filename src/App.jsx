@@ -100,6 +100,7 @@ export default function App() {
   const [selectedCard, setSelectedCard] = useState(null);
   const [chatSeedPrompt, setChatSeedPrompt] = useState('');
   const [workspaceSeedCode, setWorkspaceSeedCode] = useState('');
+  const [workspaceSeedProblemKey, setWorkspaceSeedProblemKey] = useState('');
   const [user, setUser] = useState(() => getStoredUser());
   const [stats, setStats] = useState({
     backend: 'pgvector',
@@ -204,6 +205,11 @@ export default function App() {
     navigateTo('workspace');
   };
 
+  const launchProblemInWorkspace = (problemKey) => {
+    if (problemKey) setWorkspaceSeedProblemKey(problemKey);
+    navigateTo('workspace');
+  };
+
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans antialiased transition-colors duration-200 relative">
       <SnowfallOverlay enabled={snowEnabled} darkMode={darkMode} />
@@ -244,6 +250,7 @@ export default function App() {
           {activeTab === 'workspace' && (
             <ProblemSolverWorkspace
               initialCode={workspaceSeedCode}
+              initialProblemKey={workspaceSeedProblemKey}
               user={user}
               onOpenAuth={openAuth}
             />
@@ -256,6 +263,7 @@ export default function App() {
               onOpenAuth={openAuth}
               onSelectCard={setSelectedCard}
               onAnalyzeCode={launchInWorkspace}
+              onOpenProblemInWorkspace={launchProblemInWorkspace}
               onRefreshStats={refreshStats}
               onAskTopic={(title) => launchInChat(`Explain ${title} with complexity and example code.`)}
             />

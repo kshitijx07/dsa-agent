@@ -10,6 +10,7 @@ import { createApp } from '../../backend/server.js';
 import { LLMHarness } from '../../prompts/llmHarness.js';
 import { AuthService } from '../../services/authService.js';
 import { createMultiAgentSwarm } from '../../core/multiAgentGraph.js';
+import { PlatformService, normalizeLeetCodeUrl } from '../../services/platformService.js';
 
 describe('Adversarial, Security & Failure-Mode Tests', () => {
   it('neutralizes prompt injection and XSS script tags', () => {
@@ -174,5 +175,34 @@ describe('Adversarial, Security & Failure-Mode Tests', () => {
     assert.equal(llmCalled, false);
     assert.equal(res.intentClassification.intent, 'GUARDRAIL_BLOCKED');
     assert.equal(res.guardrailReport.allowed, false);
+  });
+
+  it('PlatformService rejects LeetCode GraphQL endpoints and SSRF while parsing canonical problem URLs & Codeforces payloads', async () => {
+    assert.throws(() => normalizeLeetCodeUrl('https://leetcode.com/graphql'), /disallowed/);
+    assert.throws(() => normalizeLeetCodeUrl('http://127.0.0.1:8080/secret'), /Blocked non-public/);
+    const lc = normalizeLeetCodeUrl('https://leetcode.com/problems/trapping-rain-water/description/');
+    assert.equal(lc.slug, 'trapping-rain-water');
+    assert.equal(lc.derivedTitle, 'Trapping Rain Water');
+    assert.equal(lc.canonicalUrl, 'https://leetcode.com/problems/trapping-rain-water/');
+
+    const svc = new PlatformService({
+      fetchFn: async () => ({
+        ok: true,
+        async json() {
+          return {
+            status: 'OK',
+            result: {
+              problems: [{ contestId: 1900, index: 'A', name: 'Cover in Water', rating: 800, tags: ['greedy'] }],
+              problemStatistics: [{ contestId: 1900, index: 'A', solvedCount: 24500 }],
+            },
+          };
+        },
+      }),
+    });
+    const out = await svc.fetchCodeforcesProblems({ tag: 'greedy', limit: 5 });
+    assert.equal(out.problems.length, 1);
+    assert.equal(out.problems[0].problemKey, 'cf-1900a');
+    assert.equal(out.problems[0].difficulty, 'easy');
+    assert.equal(out.problems[0].solvedCount, 24500);
   });
 });

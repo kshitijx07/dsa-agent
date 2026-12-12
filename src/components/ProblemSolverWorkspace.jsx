@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Code2, Play, Lightbulb, ShieldCheck, Bug, Sparkles, Clock, HardDrive, RefreshCw } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Code2, Play, Lightbulb, ShieldCheck, Bug, Sparkles, Clock, HardDrive, RefreshCw, ExternalLink } from 'lucide-react';
 import { authFetch, apiJson } from '../utils/apiClient';
 import MarkdownRenderer from './MarkdownRenderer';
 
@@ -10,9 +10,15 @@ const DEFAULT_TEMPLATES = {
   java: `public class Main {\n    public static void main(String[] args) {\n        // Write Java 21 solution\n    }\n}\n`,
 };
 
-export default function ProblemSolverWorkspace({ initialCode = '', user = null, onOpenAuth = null }) {
+export default function ProblemSolverWorkspace({
+  initialCode = '',
+  initialProblemKey = '',
+  user = null,
+  onOpenAuth = null,
+}) {
   const [problems, setProblems] = useState([]);
-  const [selectedProblemKey, setSelectedProblemKey] = useState('two-sum');
+  const [selectedProblemKey, setSelectedProblemKey] = useState(initialProblemKey || 'two-sum');
+  const [selectedProblemMeta, setSelectedProblemMeta] = useState(null);
   const [customStatement, setCustomStatement] = useState(
     'Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target.'
   );
@@ -32,43 +38,51 @@ export default function ProblemSolverWorkspace({ initialCode = '', user = null, 
     if (initialCode) setCode(initialCode);
   }, [initialCode]);
 
+  const handleSelectProblem = useCallback(
+    async (key, listOverride = null) => {
+      setSelectedProblemKey(key);
+      setHintLevel(1);
+      setHints([]);
+      setValidation(null);
+      setActionError('');
+      if (!key) {
+        setConstraintsText('');
+        setSelectedProblemMeta(null);
+        return;
+      }
+      const sourceList = listOverride || problems;
+      const found = sourceList.find((p) => p.problem_key === key);
+      if (found) {
+        setCustomStatement(found.statement);
+        setConstraintsText(found.constraints_text || '');
+        setSelectedProblemMeta(found);
+      }
+      try {
+        const detail = await apiJson(`/api/v1/problems/${encodeURIComponent(key)}`);
+        if (detail?.problem) {
+          setSelectedProblemMeta(detail.problem);
+          if (detail.problem.statement) setCustomStatement(detail.problem.statement);
+          setConstraintsText(detail.problem.constraints_text || '');
+        }
+      } catch {
+        // keep local catalog data if offline
+      }
+    },
+    [problems]
+  );
+
   useEffect(() => {
-    authFetch('/api/v1/problems')
+    authFetch('/api/v1/problems?limit=50')
       .then((r) => (r.ok ? r.json() : { problems: [] }))
       .then((d) => {
         if (Array.isArray(d.problems) && d.problems.length > 0) {
           setProblems(d.problems);
-          setSelectedProblemKey(d.problems[0].problem_key);
-          setCustomStatement(d.problems[0].statement);
-          setConstraintsText(d.problems[0].constraints_text || '');
+          const preferredKey = initialProblemKey || d.problems[0].problem_key;
+          handleSelectProblem(preferredKey, d.problems);
         }
       })
       .catch(() => {});
-  }, []);
-
-  const handleSelectProblem = async (key) => {
-    setSelectedProblemKey(key);
-    setHintLevel(1);
-    setHints([]);
-    setValidation(null);
-    setActionError('');
-    if (!key) {
-      setConstraintsText('');
-      return;
-    }
-    const found = problems.find((p) => p.problem_key === key);
-    if (found) {
-      setCustomStatement(found.statement);
-      setConstraintsText(found.constraints_text || '');
-    }
-    try {
-      const detail = await apiJson(`/api/v1/problems/${encodeURIComponent(key)}`);
-      if (detail?.problem?.statement) setCustomStatement(detail.problem.statement);
-      if (detail?.problem?.constraints_text) setConstraintsText(detail.problem.constraints_text);
-    } catch {
-      // keep local catalog data if offline
-    }
-  };
+  }, [initialProblemKey]);
 
   const handleLanguageChange = (lang) => {
     setLanguage(lang);
@@ -173,9 +187,24 @@ export default function ProblemSolverWorkspace({ initialCode = '', user = null, 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-zinc-900 dark:text-zinc-100">
       <div className="surface-card rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
-        <div className="flex items-center gap-2.5 text-sm font-semibold">
+        <div className="flex flex-wrap items-center gap-2.5 text-sm font-semibold">
           <Code2 className="w-4 h-4 text-sky-500" />
           <span>Workspace</span>
+          {selectedProblemMeta?.source_platform && (
+            <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[10px] font-mono uppercase">
+              {selectedProblemMeta.source_platform}
+            </span>
+          )}
+          {selectedProblemMeta?.source_url && (
+            <a
+              href={selectedProblemMeta.source_url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-[11px] font-normal text-sky-600 dark:text-sky-400 hover:underline"
+            >
+              Open problem <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

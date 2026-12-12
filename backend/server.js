@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import config from '../config/index.js';
 import { dsaService } from '../services/dsaService.js';
 import { authService } from '../services/authService.js';
+import { platformService } from '../services/platformService.js';
 import { checkDatabaseHealth, closePool } from '../db/pool.js';
 import { requestSanitizerMiddleware } from './middleware/sanitizer.js';
 import { traceMiddleware, errorHandlerMiddleware } from './middleware/trace.js';
@@ -94,9 +95,23 @@ const UpdateConversationSchema = z.object({
   preferredLanguage: z.enum(['cpp', 'java', 'python', 'javascript']).optional(),
 });
 
+const PlatformImportSchema = z.object({
+  problemKey: z.string().max(120).optional(),
+  title: z.string().max(200).optional().default(''),
+  platform: z.enum(['codeforces', 'leetcode', 'curated', 'external_url']).optional().default('codeforces'),
+  sourceUrl: z.string().max(1000).nullable().optional().default(null),
+  difficulty: z.enum(['easy', 'medium', 'hard']).optional().default('medium'),
+  rating: z.coerce.number().int().min(400).max(4000).nullable().optional().default(null),
+  topics: z.array(z.string()).optional().default([]),
+  statement: z.string().max(8000).optional().default(''),
+  constraintsText: z.string().max(2000).optional().default(''),
+  hints: z.array(z.string()).optional().default([]),
+});
+
 export function createApp(service = dsaService, deps = {}) {
   const checkDb = deps.checkDatabaseHealth || checkDatabaseHealth;
   const authSvc = deps.authService || authService;
+  const platSvc = deps.platformService || platformService;
   const app = express();
 
   app.use(helmet({ contentSecurityPolicy: false }));
@@ -344,6 +359,46 @@ export function createApp(service = dsaService, deps = {}) {
       res.json(data);
     } catch (err) {
       err.statusCode = 404;
+      next(err);
+    }
+  });
+
+  // Live Coding Platform APIs (Official Codeforces Public REST API & Authorized URL Problem Import)
+  apiRouter.get('/platforms/codeforces/problems', async (req, res, next) => {
+    try {
+      const data = await platSvc.fetchCodeforcesProblems({
+        tag: String(req.query.tag || ''),
+        q: String(req.query.q || ''),
+        minRating: req.query.minRating ?? null,
+        maxRating: req.query.maxRating ?? null,
+        limit: Number(req.query.limit || 20),
+      });
+      res.json(data);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/platforms/codeforces/contests', async (req, res, next) => {
+    try {
+      const data = await platSvc.fetchCodeforcesContests({
+        limit: Number(req.query.limit || 8),
+      });
+      res.json(data);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/platforms/import', async (req, res, next) => {
+    try {
+      const payload = PlatformImportSchema.parse(req.body || {});
+      const problem = await platSvc.importProblemToCatalog({
+        ...payload,
+        userId: req.user?.id || 'anonymous',
+      });
+      res.status(201).json({ problem });
+    } catch (err) {
       next(err);
     }
   });

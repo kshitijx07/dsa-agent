@@ -135,3 +135,25 @@ export async function deleteConversationRequest(threadId) {
     method: 'DELETE',
   });
 }
+
+export async function fetchCodeforcesProblemsRequest({ tag = '', q = '', minRating = '', maxRating = '', limit = 16 } = {}) {
+  const params = new URLSearchParams();
+  if (tag) params.set('tag', tag);
+  if (q) params.set('q', q);
+  if (minRating !== '') params.set('minRating', String(minRating));
+  if (maxRating !== '') params.set('maxRating', String(maxRating));
+  params.set('limit', String(limit));
+  return apiJson(`/api/v1/platforms/codeforces/problems?${params.toString()}`);
+}
+
+export async function fetchCodeforcesContestsRequest(limit = 6) {
+  return apiJson(`/api/v1/platforms/codeforces/contests?limit=${limit}`);
+}
+
+export async function importPlatformProblemRequest(payload) {
+  return apiJson('/api/v1/platforms/import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
