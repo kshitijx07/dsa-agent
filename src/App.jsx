@@ -5,7 +5,7 @@ import GeminiChatView from './components/GeminiChatView';
 import ProblemSolverWorkspace from './components/ProblemSolverWorkspace';
 import KnowledgeExplorer from './components/KnowledgeExplorer';
 import McpToolTester from './components/McpToolTester';
-import AuthModal from './components/AuthModal';
+import AuthPage from './components/AuthPage';
 import { authFetch, getStoredUser, getStoredToken, clearAuthSession, logoutRequest } from './utils/apiClient';
 import { X } from 'lucide-react';
 
@@ -52,14 +52,39 @@ const SAMPLE_DSA_CARDS = [
   },
 ];
 
+const PATH_TO_TAB = {
+  '/': 'chat',
+  '/chat': 'chat',
+  '/workspace': 'workspace',
+  '/knowledge': 'feed',
+  '/tools': 'mcp',
+  '/login': 'login',
+  '/signup': 'signup',
+};
+
+const TAB_TO_PATH = {
+  chat: '/',
+  workspace: '/workspace',
+  feed: '/knowledge',
+  mcp: '/tools',
+  login: '/login',
+  signup: '/signup',
+};
+
+function resolveTabFromPath(pathname) {
+  return PATH_TO_TAB[String(pathname || '/').toLowerCase()] || 'chat';
+}
+
 export default function App() {
   const [darkMode, setDarkMode] = useState(true);
-  const [activeTab, setActiveTab] = useState('chat');
+  const [activeTab, setActiveTabState] = useState(() =>
+    typeof window !== 'undefined' ? resolveTabFromPath(window.location.pathname) : 'chat'
+  );
+  const [returnTab, setReturnTab] = useState('chat');
   const [selectedCard, setSelectedCard] = useState(null);
   const [chatSeedPrompt, setChatSeedPrompt] = useState('');
   const [workspaceSeedCode, setWorkspaceSeedCode] = useState('');
   const [user, setUser] = useState(() => getStoredUser());
-  const [authModalOpen, setAuthModalOpen] = useState(false);
   const [stats, setStats] = useState({
     backend: 'pgvector',
     dimension: 768,
@@ -67,6 +92,40 @@ export default function App() {
     documentsCount: 0,
     problemsCount: 5,
     sandboxMode: 'disabled',
+  });
+
+  const navigateTo = (nextTab) => {
+    setActiveTabState(nextTab);
+    if (typeof window !== 'undefined') {
+      const targetPath = TAB_TO_PATH[nextTab] || '/';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({ tab: nextTab }, '', targetPath);
+      }
+    }
+  };
+
+  const openAuth = (mode = 'login') => {
+    if (activeTab !== 'login' && activeTab !== 'signup') {
+      setReturnTab(activeTab);
+    }
+    navigateTo(mode === 'signup' ? 'signup' : 'login');
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onPopState = () => {
+      setActiveTabState(resolveTabFromPath(window.location.pathname));
+    };
+    const onUnauthorized = () => {
+      setUser(null);
+      openAuth('login');
+    };
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('auth:unauthorized', onUnauthorized);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('auth:unauthorized', onUnauthorized);
+    };
   });
 
   useEffect(() => {
@@ -108,12 +167,12 @@ export default function App() {
 
   const launchInChat = (prompt) => {
     setChatSeedPrompt(prompt);
-    setActiveTab('chat');
+    navigateTo('chat');
   };
 
   const launchInWorkspace = (snippet) => {
     setWorkspaceSeedCode(snippet || '');
-    setActiveTab('workspace');
+    navigateTo('workspace');
   };
 
   return (
@@ -122,47 +181,56 @@ export default function App() {
         darkMode={darkMode}
         setDarkMode={setDarkMode}
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={navigateTo}
         stats={stats}
         user={user}
-        onOpenAuth={() => setAuthModalOpen(true)}
+        onOpenAuth={openAuth}
         onLogout={handleLogout}
       />
 
-      <main className="relative z-10 pb-12">
+      <main className="relative z-10">
         <ErrorBoundary>
+          {(activeTab === 'login' || activeTab === 'signup') && (
+            <AuthPage
+              initialMode={activeTab}
+              onModeChange={(nextMode) => navigateTo(nextMode === 'signup' ? 'signup' : 'login')}
+              onAuthSuccess={(session) => {
+                setUser(session.user);
+                refreshStats();
+                navigateTo(returnTab && returnTab !== 'login' && returnTab !== 'signup' ? returnTab : 'chat');
+              }}
+              onCancel={() => navigateTo(returnTab && returnTab !== 'login' && returnTab !== 'signup' ? returnTab : 'chat')}
+            />
+          )}
           {activeTab === 'chat' && (
             <GeminiChatView
               initialPrompt={chatSeedPrompt}
               user={user}
-              onOpenAuth={() => setAuthModalOpen(true)}
+              onOpenAuth={openAuth}
             />
           )}
-          {activeTab === 'workspace' && <ProblemSolverWorkspace initialCode={workspaceSeedCode} />}
+          {activeTab === 'workspace' && (
+            <ProblemSolverWorkspace
+              initialCode={workspaceSeedCode}
+              user={user}
+              onOpenAuth={openAuth}
+            />
+          )}
           {activeTab === 'feed' && (
             <KnowledgeExplorer
               cards={SAMPLE_DSA_CARDS}
               stats={stats}
               user={user}
-              onOpenAuth={() => setAuthModalOpen(true)}
+              onOpenAuth={openAuth}
               onSelectCard={setSelectedCard}
               onAnalyzeCode={launchInWorkspace}
               onRefreshStats={refreshStats}
               onAskTopic={(title) => launchInChat(`Explain ${title} with complexity and example code.`)}
             />
           )}
-          {activeTab === 'mcp' && <McpToolTester />}
+          {activeTab === 'mcp' && <McpToolTester user={user} onOpenAuth={openAuth} />}
         </ErrorBoundary>
       </main>
-
-      <AuthModal
-        isOpen={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        onAuthSuccess={(session) => {
-          setUser(session.user);
-          refreshStats();
-        }}
-      />
 
       {selectedCard && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">

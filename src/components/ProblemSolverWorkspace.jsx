@@ -10,7 +10,7 @@ const DEFAULT_TEMPLATES = {
   java: `public class Main {\n    public static void main(String[] args) {\n        // Write Java 21 solution\n    }\n}\n`,
 };
 
-export default function ProblemSolverWorkspace({ initialCode = '' }) {
+export default function ProblemSolverWorkspace({ initialCode = '', user = null, onOpenAuth = null }) {
   const [problems, setProblems] = useState([]);
   const [selectedProblemKey, setSelectedProblemKey] = useState('two-sum');
   const [customStatement, setCustomStatement] = useState(
@@ -26,6 +26,7 @@ export default function ProblemSolverWorkspace({ initialCode = '' }) {
   const [swarmOutput, setSwarmOutput] = useState(null);
   const [loadingAction, setLoadingAction] = useState('');
   const [actionError, setActionError] = useState('');
+  const [needsAuth, setNeedsAuth] = useState(false);
 
   useEffect(() => {
     if (initialCode) setCode(initialCode);
@@ -74,9 +75,15 @@ export default function ProblemSolverWorkspace({ initialCode = '' }) {
     setCode(DEFAULT_TEMPLATES[lang] || '');
   };
 
+  const handleErr = (err) => {
+    setActionError(err.message);
+    setNeedsAuth(err.status === 401);
+  };
+
   const handleGetHints = async () => {
     setLoadingAction('hints');
     setActionError('');
+    setNeedsAuth(false);
     try {
       const data = await apiJson('/api/v1/hints', {
         method: 'POST',
@@ -91,7 +98,7 @@ export default function ProblemSolverWorkspace({ initialCode = '' }) {
       setHints(data.hints || []);
       setHintLevel((prev) => Math.min(3, prev + 1));
     } catch (err) {
-      setActionError(err.message);
+      handleErr(err);
     } finally {
       setLoadingAction('');
     }
@@ -100,6 +107,7 @@ export default function ProblemSolverWorkspace({ initialCode = '' }) {
   const handleAnalyzeCode = async () => {
     setLoadingAction('analyze');
     setActionError('');
+    setNeedsAuth(false);
     try {
       const data = await apiJson('/api/v1/mcp/analyze', {
         method: 'POST',
@@ -108,7 +116,7 @@ export default function ProblemSolverWorkspace({ initialCode = '' }) {
       });
       setAnalysis(data.analysis || data);
     } catch (err) {
-      setActionError(err.message);
+      handleErr(err);
     } finally {
       setLoadingAction('');
     }
@@ -117,6 +125,7 @@ export default function ProblemSolverWorkspace({ initialCode = '' }) {
   const handleValidateSandbox = async () => {
     setLoadingAction('validate');
     setActionError('');
+    setNeedsAuth(false);
     try {
       const data = await apiJson('/api/v1/validate', {
         method: 'POST',
@@ -130,7 +139,7 @@ export default function ProblemSolverWorkspace({ initialCode = '' }) {
       });
       setValidation(data);
     } catch (err) {
-      setActionError(err.message);
+      handleErr(err);
     } finally {
       setLoadingAction('');
     }
@@ -139,6 +148,7 @@ export default function ProblemSolverWorkspace({ initialCode = '' }) {
   const handleSolveWithSwarm = async () => {
     setLoadingAction('solve');
     setActionError('');
+    setNeedsAuth(false);
     try {
       const data = await apiJson('/api/v1/chat', {
         method: 'POST',
@@ -149,12 +159,12 @@ export default function ProblemSolverWorkspace({ initialCode = '' }) {
           language,
           problemKey: selectedProblemKey || null,
           executeCode: false,
-          threadId: `workspace-${selectedProblemKey || 'custom'}`,
+          threadId: `workspace-${user?.id || 'guest'}-${selectedProblemKey || 'custom'}`,
         }),
       });
       setSwarmOutput(data);
     } catch (err) {
-      setActionError(err.message);
+      handleErr(err);
     } finally {
       setLoadingAction('');
     }
@@ -218,8 +228,17 @@ export default function ProblemSolverWorkspace({ initialCode = '' }) {
           </div>
 
           {actionError && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
-              {actionError}
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center justify-between gap-2">
+              <span>{actionError}</span>
+              {needsAuth && onOpenAuth && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAuth('login')}
+                  className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-500 shrink-0"
+                >
+                  Sign in
+                </button>
+              )}
             </div>
           )}
 

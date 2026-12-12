@@ -68,13 +68,22 @@ export default function Header({
             </div>
           ) : (
             onOpenAuth && (
-              <button
-                type="button"
-                onClick={onOpenAuth}
-                className="px-3 py-1.5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 flex items-center gap-1.5"
-              >
-                <LogIn className="w-3.5 h-3.5" /> Sign in
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onOpenAuth('login')}
+                  className="px-3 py-1.5 rounded-full hover:bg-zinc-900 border border-zinc-800 text-xs font-medium text-zinc-200 flex items-center gap-1.5 transition-colors"
+                >
+                  <LogIn className="w-3.5 h-3.5" /> Sign in
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenAuth('signup')}
+                  className="px-3 py-1.5 rounded-full bg-white text-black hover:bg-zinc-200 text-xs font-semibold transition-colors"
+                >
+                  Sign up
+                </button>
+              </div>
             )
           )}
 

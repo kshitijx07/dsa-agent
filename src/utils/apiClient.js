@@ -45,11 +45,24 @@ export function buildAuthHeaders(extra = {}) {
 }
 
 export async function authFetch(url, options = {}) {
+  const token = getStoredToken();
   const headers = buildAuthHeaders(options.headers || {});
-  return fetch(url, {
+  const res = await fetch(url, {
     ...options,
     headers,
   });
+  if (
+    res.status === 401 &&
+    token &&
+    !String(url).includes('/auth/login') &&
+    !String(url).includes('/auth/register')
+  ) {
+    clearAuthSession();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('auth:unauthorized'));
+    }
+  }
+  return res;
 }
 
 export async function apiJson(url, options = {}) {

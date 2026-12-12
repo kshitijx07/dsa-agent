@@ -217,13 +217,22 @@ export default function KnowledgeExplorer({
               {user && user.role !== 'admin' ? ' (Current role: user — Admin required)' : ''}
             </span>
             {syncFeedback.needsAuth && onOpenAuth && (
-              <button
-                type="button"
-                onClick={onOpenAuth}
-                className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-500"
-              >
-                Sign In
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onOpenAuth('login')}
+                  className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-500"
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenAuth('signup')}
+                  className="px-2.5 py-1 rounded-lg bg-zinc-800 text-zinc-200 font-semibold hover:bg-zinc-700"
+                >
+                  Sign up
+                </button>
+              </div>
             )}
           </div>
         )}

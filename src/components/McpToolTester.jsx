@@ -12,7 +12,7 @@ const TOOLS = [
   { id: 'validate_solution', label: 'validate_solution', desc: 'Isolated sandbox / static validation' },
 ];
 
-export default function McpToolTester() {
+export default function McpToolTester({ user = null, onOpenAuth = null }) {
   const [selectedTool, setSelectedTool] = useState('query_dsa_knowledge_base');
   const [inputText, setInputText] = useState('Binary Search Tree time complexity');
   const [problemKey, setProblemKey] = useState('two-sum');
@@ -134,8 +134,17 @@ export default function McpToolTester() {
 
           <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-2xl p-5">
             <div className="flex items-center justify-between text-xs font-mono text-zinc-400 mb-2">
-              <span>TOOL OUTPUT</span>
+              <span>TOOL OUTPUT {user ? `(${user.role})` : ''}</span>
               <div className="flex items-center gap-2">
+                {httpStatus === 401 && onOpenAuth && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAuth('login')}
+                    className="px-2 py-0.5 rounded bg-rose-600 text-white font-sans font-semibold hover:bg-rose-500"
+                  >
+                    Sign in
+                  </button>
+                )}
                 {httpStatus !== null && (
                   <span className={httpStatus < 400 ? 'text-emerald-400' : 'text-rose-400'}>
                     HTTP {httpStatus}

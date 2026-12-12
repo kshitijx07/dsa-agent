@@ -258,13 +258,22 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
               <div className="p-3 m-1 rounded-2xl bg-[#1e1f20]/70 text-xs text-zinc-400 space-y-2">
                 <p>Sign in to save your chats.</p>
                 {onOpenAuth && (
-                  <button
-                    type="button"
-                    onClick={onOpenAuth}
-                    className="text-blue-400 hover:underline font-medium"
-                  >
-                    Sign in →
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => onOpenAuth('login')}
+                      className="text-blue-400 hover:underline font-medium"
+                    >
+                      Sign in
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenAuth('signup')}
+                      className="text-zinc-300 hover:underline font-medium"
+                    >
+                      Sign up
+                    </button>
+                  </div>
                 )}
               </div>
             ) : conversations.length === 0 ? (
