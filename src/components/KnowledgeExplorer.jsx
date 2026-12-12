@@ -227,12 +227,12 @@ export default function KnowledgeExplorer({
   );
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-zinc-900 dark:text-zinc-100">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-[var(--text-primary)]">
       {/* Live Coding Platforms Panel (Codeforces Official API + Legal LeetCode URL Import) */}
       <div className="surface-card rounded-2xl p-5 space-y-4 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Globe className="w-4 h-4 text-emerald-500" />
+            <Globe className="w-4 h-4 text-[var(--primary-link)]" />
             <span className="text-sm font-semibold">Live Problem Platforms</span>
           </div>
 
@@ -243,25 +243,25 @@ export default function KnowledgeExplorer({
                 setPlatformTab('codeforces');
                 setCfError('');
               }}
-                className={`px-3 py-1 rounded-full font-medium transition-colors ${
-                  platformTab === 'codeforces'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xs'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                Codeforces (Live API)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPlatformTab('leetcode');
-                  setCfError('');
-                }}
-                className={`px-3 py-1 rounded-full font-medium transition-colors ${
-                  platformTab === 'leetcode'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xs'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
+              className={`px-3 py-1 rounded-full font-medium transition-colors ${
+                platformTab === 'codeforces'
+                  ? 'bg-[#80C9CB] text-[#162122] font-semibold'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              Codeforces (Live API)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPlatformTab('leetcode');
+                setCfError('');
+              }}
+              className={`px-3 py-1 rounded-full font-medium transition-colors ${
+                platformTab === 'leetcode'
+                  ? 'bg-[#80C9CB] text-[#162122] font-semibold'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
             >
               LeetCode URL Import
             </button>
@@ -313,7 +313,7 @@ export default function KnowledgeExplorer({
                 type="button"
                 onClick={() => loadLiveCodeforces()}
                 disabled={cfLoading}
-                className="px-4 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
+                className="px-4 py-1.5 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${cfLoading ? 'animate-spin' : ''}`} />
                 Fetch Live
@@ -325,19 +325,19 @@ export default function KnowledgeExplorer({
                 {cfProblems.slice(0, 6).map((p) => (
                   <div
                     key={p.problemKey}
-                    className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex flex-col justify-between gap-2.5"
+                    className="p-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-col justify-between gap-2.5"
                   >
                     <div className="space-y-1">
                       <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                        <span className="px-2 py-0.5 rounded-full bg-[#80C9CB]/25 text-[var(--primary-link)] font-semibold">
                           {p.rating ? `Rating ${p.rating}` : p.difficulty}
                         </span>
-                        <span className="text-zinc-500">{p.solvedCount.toLocaleString()} solved</span>
+                        <span className="text-[var(--text-muted)]">{p.solvedCount.toLocaleString()} solved</span>
                       </div>
                       <div className="text-xs font-semibold line-clamp-1">{p.title}</div>
                       <div className="flex flex-wrap gap-1">
                         {(p.topics || []).slice(0, 3).map((tag) => (
-                          <span key={tag} className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[10px] text-zinc-500">
+                          <span key={tag} className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[10px] text-[var(--text-secondary)]">
                             {tag}
                           </span>
                         ))}
@@ -349,7 +349,7 @@ export default function KnowledgeExplorer({
                         href={p.sourceUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] text-sky-600 dark:text-sky-400 hover:underline"
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--primary-link)] hover:underline"
                       >
                         Problem <ExternalLink className="w-3 h-3" />
                       </a>
@@ -357,7 +357,7 @@ export default function KnowledgeExplorer({
                         type="button"
                         onClick={() => handleImportAndSolve(p)}
                         disabled={importingKey === p.problemKey}
-                        className="px-2.5 py-1 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-[11px] font-semibold flex items-center gap-1 hover:opacity-90"
+                        className="px-2.5 py-1 rounded-full bg-[#80C9CB] text-[#162122] text-[11px] font-semibold flex items-center gap-1 hover:opacity-90"
                       >
                         <Code2 className="w-3 h-3" />
                         {importingKey === p.problemKey ? 'Opening...' : 'Solve'}
@@ -370,8 +370,8 @@ export default function KnowledgeExplorer({
 
             {cfContests.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
-                <span className="inline-flex items-center gap-1 text-zinc-500 font-medium">
-                  <Calendar className="w-3.5 h-3.5 text-sky-500" /> Contests:
+                <span className="inline-flex items-center gap-1 text-[var(--text-secondary)] font-medium">
+                  <Calendar className="w-3.5 h-3.5 text-[var(--primary-link)]" /> Contests:
                 </span>
                 {cfContests.slice(0, 3).map((c) => (
                   <a
@@ -379,7 +379,7 @@ export default function KnowledgeExplorer({
                     href={c.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="px-2.5 py-1 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] hover:border-sky-500/50 truncate max-w-[260px]"
+                    className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[#80C9CB] truncate max-w-[260px]"
                   >
                     {c.phase === 'BEFORE' ? 'Upcoming: ' : ''}
                     {c.name}
@@ -439,7 +439,7 @@ export default function KnowledgeExplorer({
               <button
                 type="submit"
                 disabled={lcSubmitting}
-                className="px-5 py-2.5 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold self-end hover:opacity-90"
+                className="px-5 py-2.5 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold self-end hover:opacity-90"
               >
                 {lcSubmitting ? 'Importing...' : 'Add & Solve'}
               </button>
@@ -452,7 +452,7 @@ export default function KnowledgeExplorer({
       <div className="surface-card rounded-2xl p-5 space-y-4 shadow-2xs">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-sm font-semibold">
-            <Database className="w-4 h-4 text-sky-500" />
+            <Database className="w-4 h-4 text-[var(--primary-link)]" />
             <span>Knowledge</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -471,12 +471,12 @@ export default function KnowledgeExplorer({
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleHybridSearch()}
               placeholder="Search concepts or filter cards..."
-              className="px-4 py-2 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs w-64 focus:outline-none focus:border-sky-500"
+              className="px-4 py-2 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs w-64 focus:outline-none focus:border-[#80C9CB]"
             />
             <button
               type="button"
               onClick={handleHybridSearch}
-              className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
+              className="px-4 py-2 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
             >
               <Search className="w-3.5 h-3.5" /> Search
             </button>
@@ -542,7 +542,7 @@ export default function KnowledgeExplorer({
               type="button"
               onClick={handleTriggerSync}
               disabled={syncLoading}
-              className="px-3.5 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
+              className="px-3.5 py-1.5 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${syncLoading ? 'animate-spin' : ''}`} />
               Queue Sync

@@ -188,10 +188,10 @@ export default function ProblemSolverWorkspace({
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-[var(--text-primary)]">
       <div className="surface-card rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
         <div className="flex flex-wrap items-center gap-2.5 text-sm font-semibold">
-          <Code2 className="w-4 h-4 text-[var(--accent)]" />
+          <Code2 className="w-4 h-4 text-[var(--primary-link)]" />
           <span>Workspace</span>
           {selectedProblemMeta?.source_platform && (
-            <span className="px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[10px] font-mono uppercase">
+            <span className="px-2 py-0.5 rounded-full bg-[#80C9CB]/20 text-[var(--primary-link)] border border-[#80C9CB]/40 text-[10px] font-mono uppercase">
               {selectedProblemMeta.source_platform}
             </span>
           )}
@@ -200,7 +200,7 @@ export default function ProblemSolverWorkspace({
               href={selectedProblemMeta.source_url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[11px] font-normal text-[var(--accent)] hover:underline"
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--primary-link)] hover:underline"
             >
               Open problem <ExternalLink className="w-3 h-3" />
             </a>
@@ -241,15 +241,15 @@ export default function ProblemSolverWorkspace({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-6 space-y-4">
           <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
-            <label className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Problem</label>
+            <label className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">Problem</label>
             <textarea
               rows={3}
               value={customStatement}
               onChange={(e) => setCustomStatement(e.target.value)}
-              className="w-full p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-sky-500"
+              className="w-full p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#80C9CB]"
             />
             {constraintsText && (
-              <div className="text-[11px] font-mono text-zinc-500 pt-0.5">{constraintsText}</div>
+              <div className="text-[11px] font-mono text-[var(--text-secondary)] pt-0.5">{constraintsText}</div>
             )}
           </div>
 
@@ -270,7 +270,7 @@ export default function ProblemSolverWorkspace({
 
           <div className="surface-card rounded-2xl p-4 space-y-3 shadow-2xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
                 Code ({language})
               </span>
               <div className="flex flex-wrap gap-1.5">
@@ -278,34 +278,34 @@ export default function ProblemSolverWorkspace({
                   type="button"
                   onClick={handleGetHints}
                   disabled={Boolean(loadingAction)}
-                  className="px-3 py-1.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-300 border border-amber-500/25 text-xs font-medium flex items-center gap-1 hover:bg-amber-500/20"
+                  className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] text-xs font-medium flex items-center gap-1 transition-colors"
                 >
-                  <Lightbulb className="w-3.5 h-3.5" />
+                  <Lightbulb className="w-3.5 h-3.5 text-[var(--primary-link)]" />
                   Hint ({Math.min(3, hintLevel)}/3)
                 </button>
                 <button
                   type="button"
                   onClick={handleAnalyzeCode}
                   disabled={Boolean(loadingAction)}
-                  className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs font-medium flex items-center gap-1"
+                  className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] text-xs font-medium flex items-center gap-1 transition-colors"
                 >
-                  <Bug className="w-3.5 h-3.5 text-sky-500" />
+                  <Bug className="w-3.5 h-3.5 text-[var(--primary-link)]" />
                   Analyze
                 </button>
                 <button
                   type="button"
                   onClick={handleValidateSandbox}
                   disabled={Boolean(loadingAction)}
-                  className="px-3 py-1.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 text-xs font-medium flex items-center gap-1 hover:bg-emerald-500/20"
+                  className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] text-xs font-medium flex items-center gap-1 transition-colors"
                 >
-                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-[var(--primary-link)]" />
                   Validate
                 </button>
                 <button
                   type="button"
                   onClick={handleSolveWithSwarm}
                   disabled={Boolean(loadingAction)}
-                  className="px-3.5 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold flex items-center gap-1 hover:opacity-90"
+                  className="px-3.5 py-1.5 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold flex items-center gap-1 hover:opacity-90 transition-opacity"
                 >
                   {loadingAction === 'solve' ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -321,18 +321,18 @@ export default function ProblemSolverWorkspace({
               value={code}
               onChange={(e) => setCode(e.target.value)}
               spellCheck={false}
-              className="w-full p-3.5 rounded-xl bg-slate-900 dark:bg-[#090b10] border border-slate-800 font-mono text-xs text-emerald-300 focus:outline-none focus:border-sky-500"
+              className="w-full p-3.5 rounded-xl bg-[var(--code-bg)] border border-[var(--border-subtle)] font-mono text-xs text-[#EEF2F2] focus:outline-none focus:border-[#80C9CB]"
             />
           </div>
         </div>
 
         <div className="lg:col-span-6 space-y-4">
           {hints.length > 0 && (
-            <div className="rounded-2xl bg-amber-500/10 border border-amber-500/25 p-4 space-y-2">
-              <h3 className="text-xs font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+            <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
+              <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
                 <Lightbulb className="w-4 h-4" /> Hints
               </h3>
-              <ol className="list-decimal list-inside space-y-1.5 text-xs text-zinc-700 dark:text-zinc-200">
+              <ol className="list-decimal list-inside space-y-1.5 text-xs text-[var(--text-primary)]">
                 {hints.map((h, i) => (
                   <li key={i}>{h}</li>
                 ))}
@@ -343,23 +343,23 @@ export default function ProblemSolverWorkspace({
           {validation && (
             <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4" /> Validation
                 </h3>
                 <span className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] font-mono text-[10px]">
                   {validation.executionStatus}
                 </span>
               </div>
-              {validation.message && <p className="text-xs text-zinc-500 dark:text-zinc-400">{validation.message}</p>}
+              {validation.message && <p className="text-xs text-[var(--text-secondary)]">{validation.message}</p>}
               {validation.results?.length > 0 && (
                 <div className="space-y-1.5">
                   {validation.results.map((r, i) => (
                     <div
                       key={i}
-                      className="text-xs font-mono px-2.5 py-1.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex justify-between"
+                      className="text-xs font-mono px-2.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex justify-between"
                     >
                       <span>{r.name}</span>
-                      <span className={r.passed ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}>
+                      <span className={r.passed ? 'text-[var(--primary-link)] font-semibold' : 'text-rose-500'}>
                         {r.passed ? 'PASS' : `FAIL (${JSON.stringify(r.actual)})`}
                       </span>
                     </div>
@@ -371,26 +371,26 @@ export default function ProblemSolverWorkspace({
 
           {analysis && (
             <div className="surface-card rounded-2xl p-4 space-y-3 shadow-2xs">
-              <h3 className="text-xs font-semibold text-sky-600 dark:text-sky-300 flex items-center gap-1.5">
+              <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
                 <Bug className="w-4 h-4" /> Complexity & Analysis
               </h3>
               <div className="flex flex-wrap gap-2 text-[11px] font-mono">
                 <span className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] flex items-center gap-1">
-                  <Clock className="w-3 h-3 text-sky-500" /> {analysis.timeComplexity || 'N/A'}
+                  <Clock className="w-3 h-3 text-[var(--primary-link)]" /> {analysis.timeComplexity || 'N/A'}
                 </span>
                 <span className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] flex items-center gap-1">
-                  <HardDrive className="w-3 h-3 text-teal-500" /> {analysis.spaceComplexity || 'N/A'}
+                  <HardDrive className="w-3 h-3 text-[var(--primary-link)]" /> {analysis.spaceComplexity || 'N/A'}
                 </span>
               </div>
               {analysis.logicalBugs?.length > 0 && (
-                <div className="text-xs text-rose-600 dark:text-rose-300 space-y-1">
+                <div className="text-xs text-[var(--text-primary)] space-y-1">
                   {analysis.logicalBugs.map((b, i) => (
                     <div key={i}>• {b}</div>
                   ))}
                 </div>
               )}
               {analysis.edgeCases?.length > 0 && (
-                <div className="text-xs text-zinc-600 dark:text-zinc-300 space-y-1">
+                <div className="text-xs text-[var(--text-secondary)] space-y-1">
                   {analysis.edgeCases.map((e, i) => (
                     <div key={i}>• {e}</div>
                   ))}
@@ -402,10 +402,10 @@ export default function ProblemSolverWorkspace({
           {swarmOutput && (
             <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold text-sky-600 dark:text-sky-300 flex items-center gap-1.5">
+                <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4" /> Solution
                 </h3>
-                <span className="text-[10px] font-mono text-zinc-400">{swarmOutput.durationMs}ms</span>
+                <span className="text-[10px] font-mono text-[var(--text-muted)]">{swarmOutput.durationMs}ms</span>
               </div>
               <div className="max-h-96 overflow-y-auto pr-1">
                 <MarkdownRenderer content={swarmOutput.answer} />
@@ -414,7 +414,7 @@ export default function ProblemSolverWorkspace({
           )}
 
           {!hints.length && !validation && !analysis && !swarmOutput && (
-            <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] p-10 text-center text-xs text-zinc-400">
+            <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] p-10 text-center text-xs text-[var(--text-muted)]">
               Select an action (`Hint`, `Analyze`, `Validate`, or `Solve`) to inspect results.
             </div>
           )}

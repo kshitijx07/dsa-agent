@@ -256,21 +256,21 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
 
           <div className="flex-1 overflow-y-auto px-2 pb-4 space-y-0.5">
             {!user ? (
-              <div className="p-3 m-1 rounded-2xl bg-[var(--bg-elevated)] text-xs text-zinc-500 dark:text-zinc-400 space-y-2">
+              <div className="p-3 m-1 rounded-2xl bg-[var(--bg-elevated)] text-xs text-[var(--text-secondary)] space-y-2">
                 <p>Sign in to save threads.</p>
                 {onOpenAuth && (
                   <div className="flex items-center gap-3">
                     <button
                       type="button"
                       onClick={() => onOpenAuth('login')}
-                      className="text-sky-600 dark:text-sky-400 hover:underline font-medium"
+                      className="text-[var(--primary-link)] hover:underline font-semibold"
                     >
                       Sign in
                     </button>
                     <button
                       type="button"
                       onClick={() => onOpenAuth('signup')}
-                      className="text-zinc-700 dark:text-zinc-300 hover:underline font-medium"
+                      className="text-[var(--text-primary)] hover:underline font-medium"
                     >
                       Sign up
                     </button>
@@ -278,7 +278,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                 )}
               </div>
             ) : conversations.length === 0 ? (
-              <p className="px-3 py-4 text-xs text-zinc-500">No saved threads</p>
+              <p className="px-3 py-4 text-xs text-[var(--text-muted)]">No saved threads</p>
             ) : (
               conversations.map((c) => (
                 <div
@@ -286,8 +286,8 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                   onClick={() => handleLoadThread(c.id)}
                   className={`group flex items-center justify-between gap-1 px-3 py-2 rounded-full text-xs cursor-pointer transition-colors ${
                     c.id === threadId
-                      ? 'bg-[var(--bg-hover)] text-zinc-900 dark:text-white font-medium'
-                      : 'text-zinc-600 dark:text-zinc-400 hover:bg-[var(--bg-elevated)] hover:text-zinc-900 dark:hover:text-zinc-200'
+                      ? 'bg-[#80C9CB] text-[#162122] font-semibold'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                   }`}
                 >
                   <span className="truncate">{c.title || 'New thread'}</span>
@@ -295,7 +295,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                     type="button"
                     onClick={(e) => handleDeleteThread(e, c.id)}
                     title="Delete thread"
-                    className="p-1 rounded-full opacity-0 group-hover:opacity-100 text-zinc-400 hover:text-rose-500 transition-opacity shrink-0"
+                    className="p-1 rounded-full opacity-0 group-hover:opacity-100 hover:bg-black/10 transition-opacity shrink-0"
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>
@@ -332,14 +332,9 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
         <div className="flex-1 overflow-y-auto px-4 sm:px-6">
           {messages.length === 0 ? (
             <div className="h-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center pb-12">
-              <div className="mb-4 relative">
-                <BrandLogo size={52} className="shadow-lg shadow-emerald-500/15" />
+              <div className="mb-4">
+                <BrandLogo size={50} className="shadow-sm" />
               </div>
-
-              <span className="mb-2 inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-[11px] font-medium text-[var(--accent)]">
-                <Snowflake className="w-3 h-3" />
-                Aqua Splash Edition
-              </span>
 
               <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--text-primary)]">
                 {firstName ? `Welcome back, ${firstName}` : 'Algorithmic clarity.'}
@@ -354,7 +349,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                     key={item.label}
                     type="button"
                     onClick={() => handleSendMessage(null, item.query)}
-                    className="px-4 py-2 rounded-full bg-[var(--bg-surface)] hover:border-[var(--accent)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] shadow-2xs transition-all"
+                    className="px-4 py-2 rounded-full bg-[var(--bg-surface)] hover:border-[#80C9CB] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] shadow-2xs transition-all"
                   >
                     {item.label}
                   </button>
@@ -367,11 +362,11 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                 <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                   {m.role === 'user' ? (
                     <div className="max-w-[82%] space-y-2">
-                      <div className="px-5 py-3 rounded-3xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap shadow-2xs">
+                      <div className="px-5 py-3 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap shadow-2xs">
                         {m.content}
                       </div>
                       {m.code && (
-                        <pre className="p-3 rounded-2xl bg-slate-900 border border-zinc-800 text-xs font-mono text-emerald-300 overflow-x-auto">
+                        <pre className="p-3 rounded-2xl bg-[var(--code-bg)] border border-[var(--border-subtle)] text-xs font-mono text-[#80C9CB] overflow-x-auto">
                           {m.code}
                         </pre>
                       )}
@@ -436,11 +431,11 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
           )}
         </div>
 
-        {/* Floating Minimal Composer */}
+        {/* Minimal Composer */}
         <div className="px-4 sm:px-6 pb-5 pt-2">
           <form
             onSubmit={handleSendMessage}
-            className="max-w-3xl mx-auto rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[var(--accent)] px-4 py-3 transition-all shadow-sm dark:shadow-lg"
+            className="max-w-3xl mx-auto rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[#80C9CB] px-4 py-3 transition-all shadow-sm"
           >
             {showCodeBox && (
               <textarea
@@ -448,7 +443,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                 onChange={(e) => setSubmittedCode(e.target.value)}
                 rows={4}
                 placeholder={`Paste ${language} code...`}
-                className="w-full mb-2.5 p-3 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] font-mono text-xs text-emerald-700 dark:text-emerald-300 focus:outline-none focus:border-sky-500"
+                className="w-full mb-2.5 p-3 rounded-2xl bg-[var(--code-bg)] border border-[var(--border-subtle)] font-mono text-xs text-[#80C9CB] focus:outline-none focus:border-[#80C9CB]"
               />
             )}
 
@@ -457,7 +452,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
               value={inputQuery}
               onChange={(e) => setInputQuery(e.target.value)}
               placeholder="Ask anything about algorithms, complexity, or code..."
-              className="w-full bg-transparent text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none px-1 py-1"
+              className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none px-1 py-1"
             />
 
             <div className="mt-2.5 flex items-center justify-between gap-2">
@@ -465,7 +460,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                 <select
                   value={language}
                   onChange={(e) => handleLanguageChange(e.target.value)}
-                  className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] text-[11px] font-medium text-zinc-700 dark:text-zinc-300 focus:outline-none cursor-pointer"
+                  className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] focus:outline-none cursor-pointer"
                 >
                   <option value="python">Python</option>
                   <option value="cpp">C++</option>
@@ -478,8 +473,8 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                   onClick={handleHintModeToggle}
                   className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 transition-colors ${
                     hintMode
-                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
-                      : 'text-zinc-500 dark:text-zinc-400 hover:bg-[var(--bg-elevated)]'
+                      ? 'bg-[#80C9CB] text-[#162122]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
                   <Lightbulb className="w-3 h-3" />
@@ -491,8 +486,8 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                   onClick={() => setShowCodeBox(!showCodeBox)}
                   className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 transition-colors ${
                     showCodeBox
-                      ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
-                      : 'text-zinc-500 dark:text-zinc-400 hover:bg-[var(--bg-elevated)]'
+                      ? 'bg-[#80C9CB] text-[#162122]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
                   <Code2 className="w-3 h-3" />
@@ -503,7 +498,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
               <button
                 type="submit"
                 disabled={isStreaming || !inputQuery.trim()}
-                className="w-8 h-8 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] hover:opacity-90 disabled:opacity-30 flex items-center justify-center transition-opacity shrink-0"
+                className="w-8 h-8 rounded-full bg-[#80C9CB] text-[#162122] hover:opacity-90 disabled:opacity-35 flex items-center justify-center transition-opacity shrink-0"
                 title="Send"
               >
                 <ArrowUp className="w-4 h-4" />

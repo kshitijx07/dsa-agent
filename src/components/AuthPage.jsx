@@ -67,10 +67,10 @@ export default function AuthPage({
       <div className="w-full max-w-sm space-y-6">
         <div className="text-center space-y-2">
           <BrandLogo size={44} className="mx-auto shadow-md" />
-          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-white">
+          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
             {mode === 'login' ? 'Welcome back' : 'Create account'}
           </h1>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          <p className="text-xs text-[var(--text-secondary)]">
             {mode === 'login'
               ? 'Sign in to access saved threads and workspace tools.'
               : 'Create your DSA Studio account.'}
@@ -90,7 +90,7 @@ export default function AuthPage({
 
           {mode === 'signup' && (
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">Name</label>
+              <label className="block text-xs font-medium text-[var(--text-primary)]">Name</label>
               <input
                 type="text"
                 required
@@ -99,13 +99,13 @@ export default function AuthPage({
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Your name"
                 autoComplete="name"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-900 dark:text-white placeholder-zinc-400 focus:outline-none focus:border-sky-500"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[#80C9CB]"
               />
             </div>
           )}
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">Email</label>
+            <label className="block text-xs font-medium text-[var(--text-primary)]">Email</label>
             <input
               type="email"
               required
@@ -113,12 +113,12 @@ export default function AuthPage({
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
               autoComplete="email"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-900 dark:text-white placeholder-zinc-400 focus:outline-none focus:border-sky-500"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[#80C9CB]"
             />
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">Password</label>
+            <label className="block text-xs font-medium text-[var(--text-primary)]">Password</label>
             <div className="relative">
               <input
                 type={showPassword ? 'text' : 'password'}
@@ -128,12 +128,12 @@ export default function AuthPage({
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={mode === 'signup' ? 'At least 8 characters' : 'Enter password'}
                 autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                className="w-full px-3.5 pr-10 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-900 dark:text-white placeholder-zinc-400 focus:outline-none focus:border-sky-500"
+                className="w-full px-3.5 pr-10 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[#80C9CB]"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-2.5 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+                className="absolute right-3 top-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 title={showPassword ? 'Hide password' : 'Show password'}
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -143,7 +143,7 @@ export default function AuthPage({
 
           {mode === 'signup' && (
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">Confirm password</label>
+              <label className="block text-xs font-medium text-[var(--text-primary)]">Confirm password</label>
               <input
                 type={showPassword ? 'text' : 'password'}
                 required
@@ -152,7 +152,7 @@ export default function AuthPage({
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Re-enter password"
                 autoComplete="new-password"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-900 dark:text-white placeholder-zinc-400 focus:outline-none focus:border-sky-500"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[#80C9CB]"
               />
             </div>
           )}
@@ -160,21 +160,21 @@ export default function AuthPage({
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] hover:opacity-90 disabled:opacity-50 text-sm font-semibold flex items-center justify-center gap-2 transition-opacity"
+            className="w-full py-2.5 rounded-full bg-[#80C9CB] text-[#162122] hover:opacity-90 disabled:opacity-50 text-sm font-semibold flex items-center justify-center gap-2 transition-opacity"
           >
             {loading && <RefreshCw className="w-4 h-4 animate-spin" />}
             {mode === 'login' ? 'Sign in' : 'Create account'}
           </button>
         </form>
 
-        <div className="text-center space-y-3 text-xs text-zinc-500 dark:text-zinc-400">
+        <div className="text-center space-y-3 text-xs text-[var(--text-secondary)]">
           {mode === 'login' ? (
             <p>
               No account yet?{' '}
               <button
                 type="button"
                 onClick={() => switchMode('signup')}
-                className="text-sky-600 dark:text-sky-400 hover:underline font-medium"
+                className="text-[var(--primary-link)] hover:underline font-semibold"
               >
                 Sign up
               </button>
@@ -185,7 +185,7 @@ export default function AuthPage({
               <button
                 type="button"
                 onClick={() => switchMode('login')}
-                className="text-sky-600 dark:text-sky-400 hover:underline font-medium"
+                className="text-[var(--primary-link)] hover:underline font-semibold"
               >
                 Sign in
               </button>
@@ -196,7 +196,7 @@ export default function AuthPage({
             <button
               type="button"
               onClick={onCancel}
-              className="inline-flex items-center gap-1 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 transition-colors"
+              className="inline-flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" /> Back
             </button>

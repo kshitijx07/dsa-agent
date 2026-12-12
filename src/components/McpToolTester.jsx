@@ -72,7 +72,7 @@ export default function McpToolTester({ user = null, onOpenAuth = null }) {
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-[var(--text-primary)]">
       <div className="surface-card rounded-2xl px-5 py-4 flex items-center gap-2.5 shadow-2xs">
-        <Cpu className="w-4 h-4 text-[var(--accent)]" />
+        <Cpu className="w-4 h-4 text-[var(--primary-link)]" />
         <h2 className="text-sm font-semibold">MCP Tools</h2>
       </div>
 
@@ -85,12 +85,12 @@ export default function McpToolTester({ user = null, onOpenAuth = null }) {
               onClick={() => setSelectedTool(t.id)}
               className={`w-full text-left px-4 py-3 rounded-2xl border transition-all ${
                 selectedTool === t.id
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                  : 'surface-card hover:border-[var(--accent)]/40'
+                  ? 'surface-card border-[#80C9CB] ring-1 ring-[#80C9CB]'
+                  : 'surface-card hover:border-[#80C9CB]/50'
               }`}
             >
               <div className="text-xs font-mono font-semibold">{t.label}</div>
-              <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">{t.desc}</div>
+              <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">{t.desc}</div>
             </button>
           ))}
         </div>
@@ -119,7 +119,7 @@ export default function McpToolTester({ user = null, onOpenAuth = null }) {
                 type="button"
                 onClick={runTool}
                 disabled={loading}
-                className="ml-auto px-4 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
+                className="ml-auto px-4 py-1.5 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
               >
                 {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
                 Run
@@ -130,32 +130,32 @@ export default function McpToolTester({ user = null, onOpenAuth = null }) {
               rows={5}
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              className="w-full p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] font-mono text-xs focus:outline-none focus:border-sky-500"
+              className="w-full p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] font-mono text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#80C9CB]"
             />
           </div>
 
           <div className="surface-card rounded-2xl p-4 shadow-2xs">
-            <div className="flex items-center justify-between text-xs font-mono text-zinc-500 mb-2">
+            <div className="flex items-center justify-between text-xs font-mono text-[var(--text-secondary)] mb-2">
               <span>OUTPUT {user ? `(${user.role})` : ''}</span>
               <div className="flex items-center gap-2">
                 {httpStatus === 401 && onOpenAuth && (
                   <button
                     type="button"
                     onClick={() => onOpenAuth('login')}
-                    className="px-2.5 py-0.5 rounded-full bg-rose-600 text-white font-sans font-semibold hover:bg-rose-500"
+                    className="px-2.5 py-0.5 rounded-full bg-[#80C9CB] text-[#162122] font-sans font-semibold hover:opacity-90"
                   >
                     Sign in
                   </button>
                 )}
                 {httpStatus !== null && (
-                  <span className={httpStatus < 400 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}>
+                  <span className={httpStatus < 400 ? 'text-[var(--primary-link)] font-semibold' : 'text-rose-500'}>
                     HTTP {httpStatus}
                   </span>
                 )}
                 {latency !== null && <span>{latency}ms</span>}
               </div>
             </div>
-            <pre className="p-3 rounded-xl bg-slate-900 dark:bg-[#090b10] text-xs font-mono text-emerald-300 whitespace-pre-wrap max-h-96 overflow-y-auto">
+            <pre className="p-3 rounded-xl bg-[var(--code-bg)] text-xs font-mono text-[#EEF2F2] whitespace-pre-wrap max-h-96 overflow-y-auto">
               {result ? JSON.stringify(result, null, 2) : 'Run a tool to inspect JSON output.'}
             </pre>
           </div>

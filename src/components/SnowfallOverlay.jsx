@@ -47,14 +47,12 @@ export default function SnowfallOverlay({ enabled = true, darkMode = true }) {
 
         ctx.beginPath();
         ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-        const aqua = f.r > 2.3;
+        const aqua = f.r > 2.2;
         ctx.fillStyle = darkMode
           ? aqua
-            ? `rgba(91, 194, 199, ${Math.min(0.65, f.alpha)})`
-            : `rgba(226, 244, 248, ${f.alpha})`
-          : aqua
-            ? `rgba(46, 167, 174, ${Math.min(0.55, f.alpha)})`
-            : `rgba(148, 195, 212, ${Math.min(0.55, f.alpha + 0.05)})`;
+            ? `rgba(128, 201, 203, ${Math.min(0.55, f.alpha)})`
+            : `rgba(247, 248, 246, ${f.alpha * 0.75})`
+          : `rgba(128, 201, 203, ${Math.min(0.5, f.alpha)})`;
         ctx.fill();
       }
       animationId = requestAnimationFrame(render);
