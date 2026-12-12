@@ -6,6 +6,7 @@ import ProblemSolverWorkspace from './components/ProblemSolverWorkspace';
 import KnowledgeExplorer from './components/KnowledgeExplorer';
 import McpToolTester from './components/McpToolTester';
 import AuthPage from './components/AuthPage';
+import SnowfallOverlay from './components/SnowfallOverlay';
 import { authFetch, getStoredUser, getStoredToken, clearAuthSession, logoutRequest } from './utils/apiClient';
 import { X } from 'lucide-react';
 
@@ -84,6 +85,14 @@ export default function App() {
       return true;
     }
   });
+  const [snowEnabled, setSnowEnabled] = useState(() => {
+    try {
+      const saved = localStorage.getItem('dsa_snow');
+      return saved ? saved !== 'false' : true;
+    } catch {
+      return true;
+    }
+  });
   const [activeTab, setActiveTabState] = useState(() =>
     typeof window !== 'undefined' ? resolveTabFromPath(window.location.pathname) : 'chat'
   );
@@ -134,6 +143,14 @@ export default function App() {
       window.removeEventListener('auth:unauthorized', onUnauthorized);
     };
   });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('dsa_snow', snowEnabled ? 'true' : 'false');
+    } catch {
+      // ignore
+    }
+  }, [snowEnabled]);
 
   useEffect(() => {
     if (darkMode) document.documentElement.classList.add('dark');
@@ -188,10 +205,13 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans antialiased transition-colors duration-200">
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans antialiased transition-colors duration-200 relative">
+      <SnowfallOverlay enabled={snowEnabled} darkMode={darkMode} />
       <Header
         darkMode={darkMode}
         setDarkMode={setDarkMode}
+        snowEnabled={snowEnabled}
+        setSnowEnabled={setSnowEnabled}
         activeTab={activeTab}
         setActiveTab={navigateTo}
         stats={stats}

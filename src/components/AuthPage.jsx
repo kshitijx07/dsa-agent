@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Eye, EyeOff, ArrowLeft, RefreshCw, AlertCircle } from 'lucide-react';
+import BrandLogo from './BrandLogo';
 import { loginRequest, registerRequest } from '../utils/apiClient';
 
 export default function AuthPage({
@@ -65,9 +66,7 @@ export default function AuthPage({
     <div className="min-h-[calc(100vh-3.5rem)] bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center px-4 py-10 transition-colors">
       <div className="w-full max-w-sm space-y-6">
         <div className="text-center space-y-2">
-          <span className="w-9 h-9 rounded-xl bg-gradient-to-tr from-sky-500 to-teal-400 shadow-md shadow-sky-500/20 flex items-center justify-center mx-auto">
-            <span className="w-3.5 h-3.5 rounded-sm bg-white/95 rotate-45" />
-          </span>
+          <BrandLogo size={44} className="mx-auto shadow-md" />
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-white">
             {mode === 'login' ? 'Welcome back' : 'Create account'}
           </h1>

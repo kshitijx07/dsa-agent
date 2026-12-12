@@ -9,7 +9,9 @@ import {
   ChevronUp,
   ShieldAlert,
   Trash2,
+  Snowflake,
 } from 'lucide-react';
+import BrandLogo from './BrandLogo';
 import {
   buildAuthHeaders,
   listConversationsRequest,
@@ -330,9 +332,14 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
         <div className="flex-1 overflow-y-auto px-4 sm:px-6">
           {messages.length === 0 ? (
             <div className="h-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center pb-12">
-              <div className="mb-5 w-10 h-10 rounded-2xl bg-gradient-to-tr from-sky-500 to-teal-400 shadow-lg shadow-sky-500/20 flex items-center justify-center">
-                <span className="w-4 h-4 rounded-sm bg-white/95 rotate-45" />
+              <div className="mb-4 relative">
+                <BrandLogo size={52} className="shadow-lg shadow-emerald-500/15" />
               </div>
+
+              <span className="mb-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                <Snowflake className="w-3 h-3 text-sky-500 dark:text-sky-300" />
+                Winter Edition
+              </span>
 
               <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-zinc-900 dark:text-white">
                 {firstName ? `Welcome back, ${firstName}` : 'Algorithmic clarity.'}
@@ -347,7 +354,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                     key={item.label}
                     type="button"
                     onClick={() => handleSendMessage(null, item.query)}
-                    className="px-4 py-2 rounded-full bg-white dark:bg-[#13151b] hover:border-sky-500/50 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 shadow-2xs transition-all"
+                    className="px-4 py-2 rounded-full bg-white dark:bg-[#0f161d] hover:border-emerald-500/50 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 shadow-2xs transition-all"
                   >
                     {item.label}
                   </button>
@@ -371,13 +378,13 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                     </div>
                   ) : (
                     <div className="flex items-start gap-3.5 max-w-full w-full">
-                      <div className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 mt-0.5 bg-sky-500/10 border border-sky-500/20">
-                        {m.blocked ? (
-                          <ShieldAlert className="w-3.5 h-3.5 text-rose-500" />
-                        ) : (
-                          <span className="w-2 h-2 rounded-xs bg-sky-500 rotate-45" />
-                        )}
-                      </div>
+                      {m.blocked ? (
+                        <div className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 bg-rose-500/10 border border-rose-500/25">
+                          <ShieldAlert className="w-4 h-4 text-rose-500" />
+                        </div>
+                      ) : (
+                        <BrandLogo size={26} className="shrink-0 mt-0.5" />
+                      )}
 
                       <div className="flex-1 min-w-0 space-y-2">
                         <MarkdownRenderer content={m.content} />
@@ -419,9 +426,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
 
               {isStreaming && (
                 <div className="flex items-center gap-3.5">
-                  <div className="w-6 h-6 rounded-lg flex items-center justify-center bg-sky-500/10 border border-sky-500/20">
-                    <span className="w-2 h-2 rounded-xs bg-sky-500 rotate-45 animate-pulse" />
-                  </div>
+                  <BrandLogo size={26} className="animate-pulse" />
                   <span className="text-sm text-zinc-500 dark:text-zinc-400 animate-pulse">Thinking...</span>
                 </div>
               )}
