@@ -1,0 +1,295 @@
+import crypto from 'node:crypto';
+import { promisify } from 'node:util';
+import config from '../config/index.js';
+import { query as pgQuery } from '../db/pool.js';
+import { logger } from '../core/utils/logger.js';
+
+const scryptAsync = promisify(crypto.scrypt);
+const memoryRevokedJtis = new Set();
+
+function base64UrlEncode(input) {
+  return Buffer.from(input).toString('base64url');
+}
+
+function base64UrlDecode(str) {
+  return Buffer.from(str, 'base64url').toString('utf8');
+}
+
+export async function hashPassword(password) {
+  if (typeof password !== 'string' || password.length < 8) {
+    throw Object.assign(new Error('Password must be at least 8 characters long.'), { statusCode: 400 });
+  }
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = await scryptAsync(password, salt, 64);
+  return `scrypt$${salt}$${Buffer.from(derived).toString('hex')}`;
+}
+
+export async function verifyPassword(password, storedHash) {
+  if (typeof password !== 'string' || typeof storedHash !== 'string') return false;
+  const parts = storedHash.split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const [, salt, hexKey] = parts;
+  const derived = await scryptAsync(password, salt, 64);
+  const expected = Buffer.from(hexKey, 'hex');
+  const actual = Buffer.from(derived);
+  if (expected.length !== actual.length) return false;
+  return crypto.timingSafeEqual(expected, actual);
+}
+
+export function signJwt(
+  payload,
+  {
+    secret = config.jwtSecret,
+    expiresInSeconds = config.jwtExpiresInSeconds,
+  } = {}
+) {
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    sub: payload.sub || payload.id,
+    email: payload.email,
+    name: payload.name,
+    role: payload.role || 'user',
+    jti: payload.jti || crypto.randomUUID(),
+    iat: now,
+    exp: now + expiresInSeconds,
+  };
+  const headerB64 = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payloadB64 = base64UrlEncode(JSON.stringify(claims));
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const sigB64 = crypto.createHmac('sha256', secret).update(signingInput).digest('base64url');
+  return `${signingInput}.${sigB64}`;
+}
+
+export function verifyJwtSignatureAndClaims(token, secret = config.jwtSecret) {
+  if (typeof token !== 'string') {
+    throw Object.assign(new Error('Invalid token format.'), { statusCode: 401 });
+  }
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    throw Object.assign(new Error('Malformed JWT token.'), { statusCode: 401 });
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+  let header;
+  let claims;
+  try {
+    header = JSON.parse(base64UrlDecode(headerB64));
+    claims = JSON.parse(base64UrlDecode(payloadB64));
+  } catch {
+    throw Object.assign(new Error('Unparseable JWT token.'), { statusCode: 401 });
+  }
+
+  if (header?.alg !== 'HS256') {
+    throw Object.assign(new Error('Unsupported JWT algorithm.'), { statusCode: 401 });
+  }
+
+  const expectedSig = crypto
+    .createHmac('sha256', secret)
+    .update(`${headerB64}.${payloadB64}`)
+    .digest();
+  const actualSig = Buffer.from(sigB64, 'base64url');
+  if (expectedSig.length !== actualSig.length || !crypto.timingSafeEqual(expectedSig, actualSig)) {
+    throw Object.assign(new Error('Invalid JWT signature.'), { statusCode: 401 });
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  if (!claims.exp || claims.exp <= now) {
+    throw Object.assign(new Error('JWT token has expired.'), { statusCode: 401 });
+  }
+
+  return claims;
+}
+
+export class PostgresUserRepository {
+  async findByEmail(email) {
+    const res = await pgQuery(
+      `SELECT id, email, name, password_hash, role, is_active, last_login_at, created_at
+       FROM users
+       WHERE LOWER(email) = LOWER($1)
+       LIMIT 1`,
+      [email]
+    );
+    return res.rows[0] || null;
+  }
+
+  async findById(id) {
+    const res = await pgQuery(
+      `SELECT id, email, name, role, is_active, last_login_at, created_at
+       FROM users
+       WHERE id = $1
+       LIMIT 1`,
+      [id]
+    );
+    return res.rows[0] || null;
+  }
+
+  async createUser({ email, name, passwordHash, role = 'user' }) {
+    const res = await pgQuery(
+      `INSERT INTO users (email, name, password_hash, role)
+       VALUES (LOWER($1), $2, $3, $4)
+       RETURNING id, email, name, role, is_active, created_at`,
+      [email.trim(), name.trim(), passwordHash, role]
+    );
+    return res.rows[0];
+  }
+
+  async countUsers() {
+    const res = await pgQuery('SELECT COUNT(*)::int AS count FROM users');
+    return res.rows[0]?.count || 0;
+  }
+
+  async touchLastLogin(id) {
+    await pgQuery('UPDATE users SET last_login_at = NOW(), updated_at = NOW() WHERE id = $1', [id]);
+  }
+
+  async isTokenRevoked(jti) {
+    if (memoryRevokedJtis.has(jti)) return true;
+    const res = await pgQuery(
+      'SELECT 1 FROM revoked_tokens WHERE jti = $1 AND expires_at > NOW() LIMIT 1',
+      [jti]
+    );
+    return Boolean(res.rows[0]);
+  }
+
+  async revokeToken({ jti, userId, expiresAt }) {
+    memoryRevokedJtis.add(jti);
+    await pgQuery(
+      `INSERT INTO revoked_tokens (jti, user_id, expires_at)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (jti) DO NOTHING`,
+      [jti, userId || null, expiresAt]
+    );
+  }
+}
+
+export class AuthService {
+  constructor(deps = {}) {
+    this.repo = deps.repo || new PostgresUserRepository();
+    this.secret = deps.secret || config.jwtSecret;
+    this.expiresInSeconds = deps.expiresInSeconds || config.jwtExpiresInSeconds;
+  }
+
+  sanitizeUser(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      email: row.email,
+      name: row.name,
+      role: row.role,
+      isActive: row.is_active !== false,
+      lastLoginAt: row.last_login_at || null,
+      createdAt: row.created_at || null,
+    };
+  }
+
+  async register({ email, name, password }) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanName = String(name || '').trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw Object.assign(new Error('Valid email address is required.'), { statusCode: 400 });
+    }
+    if (cleanName.length < 2) {
+      throw Object.assign(new Error('Name must be at least 2 characters.'), { statusCode: 400 });
+    }
+
+    const existing = await this.repo.findByEmail(cleanEmail);
+    if (existing) {
+      throw Object.assign(new Error('An account with this email already exists.'), { statusCode: 409 });
+    }
+
+    const passwordHash = await hashPassword(password);
+    // First registered user becomes admin ONLY when explicitly configured or bootstrapping zero-user env;
+    // otherwise always grant least-privilege 'user' role.
+    const totalUsers = await this.repo.countUsers();
+    const role =
+      config.defaultAdminEmail && cleanEmail === config.defaultAdminEmail.toLowerCase()
+        ? 'admin'
+        : totalUsers === 0
+          ? 'admin'
+          : 'user';
+
+    const created = await this.repo.createUser({
+      email: cleanEmail,
+      name: cleanName,
+      passwordHash,
+      role,
+    });
+    const user = this.sanitizeUser(created);
+    const token = signJwt(user, { secret: this.secret, expiresInSeconds: this.expiresInSeconds });
+    logger.info({ event: 'user_registered', userId: user.id, role: user.role });
+    return { user, token, expiresInSeconds: this.expiresInSeconds };
+  }
+
+  async login({ email, password }) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const record = await this.repo.findByEmail(cleanEmail);
+    if (!record) {
+      throw Object.assign(new Error('Invalid email or password.'), { statusCode: 401 });
+    }
+    if (record.is_active === false) {
+      throw Object.assign(new Error('Account is disabled.'), { statusCode: 403 });
+    }
+    const valid = await verifyPassword(String(password || ''), record.password_hash);
+    if (!valid) {
+      throw Object.assign(new Error('Invalid email or password.'), { statusCode: 401 });
+    }
+    await this.repo.touchLastLogin(record.id);
+    const user = this.sanitizeUser(record);
+    const token = signJwt(user, { secret: this.secret, expiresInSeconds: this.expiresInSeconds });
+    logger.info({ event: 'user_logged_in', userId: user.id, role: user.role });
+    return { user, token, expiresInSeconds: this.expiresInSeconds };
+  }
+
+  async verifyAccessToken(token) {
+    const claims = verifyJwtSignatureAndClaims(token, this.secret);
+    if (claims.jti && (await this.repo.isTokenRevoked(claims.jti))) {
+      throw Object.assign(new Error('Session token has been revoked.'), { statusCode: 401 });
+    }
+    return {
+      user: {
+        id: claims.sub,
+        email: claims.email,
+        name: claims.name,
+        role: claims.role || 'user',
+      },
+      claims,
+    };
+  }
+
+  async logout(token) {
+    try {
+      const claims = verifyJwtSignatureAndClaims(token, this.secret);
+      if (claims?.jti) {
+        await this.repo.revokeToken({
+          jti: claims.jti,
+          userId: claims.sub,
+          expiresAt: new Date(claims.exp * 1000).toISOString(),
+        });
+      }
+    } catch {
+      // Idempotent logout if token is already invalid/expired
+    }
+    return { loggedOut: true };
+  }
+
+  async ensureSeedAdmin() {
+    if (!config.defaultAdminEmail || !config.defaultAdminPassword) return null;
+    try {
+      const existing = await this.repo.findByEmail(config.defaultAdminEmail);
+      if (existing) return this.sanitizeUser(existing);
+      const passwordHash = await hashPassword(config.defaultAdminPassword);
+      const created = await this.repo.createUser({
+        email: config.defaultAdminEmail,
+        name: 'Platform Admin',
+        passwordHash,
+        role: 'admin',
+      });
+      logger.info({ event: 'seed_admin_created', email: created.email });
+      return this.sanitizeUser(created);
+    } catch (err) {
+      logger.warn({ event: 'seed_admin_skipped', error: err.message });
+      return null;
+    }
+  }
+}
+
+export const authService = new AuthService();

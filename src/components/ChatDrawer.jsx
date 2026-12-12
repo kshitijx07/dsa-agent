@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Send, Bot, Sparkles, User, RefreshCw, Layers, Database, Code } from 'lucide-react';
+import { authFetch } from '../utils/apiClient';
 
 export default function ChatDrawer({ isOpen, onClose, initialPrompt = '' }) {
   const [messages, setMessages] = useState([
@@ -42,7 +43,7 @@ export default function ChatDrawer({ isOpen, onClose, initialPrompt = '' }) {
           parts: [{ text: m.content }],
         }));
 
-      const res = await fetch('/api/chat', {
+      const res = await authFetch('/api/v1/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question: userText, history: historyForApi }),

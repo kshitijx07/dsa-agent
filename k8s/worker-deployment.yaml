@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dsa-ingestion-worker
+  labels:
+    app: dsa-ingestion-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dsa-ingestion-worker
+  template:
+    metadata:
+      labels:
+        app: dsa-ingestion-worker
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: dsa-ingestion-worker
+          image: 293693563278.dkr.ecr.us-east-1.amazonaws.com/dsa-swarm-app:latest
+          imagePullPolicy: Always
+          command: ["node", "ingestion/worker.js"]
+          envFrom:
+            - secretRef:
+                name: dsa-swarm-secrets
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: VECTOR_STORE_BACKEND
+              value: "pgvector"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "192Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"

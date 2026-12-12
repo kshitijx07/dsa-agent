@@ -1,0 +1,161 @@
+import * as dotenv from 'dotenv';
+import { z } from 'zod';
+
+dotenv.config();
+
+const ConfigSchema = z.object({
+  nodeEnv: z.enum(['development', 'test', 'production']).default('development'),
+  port: z.coerce.number().int().positive().default(3001),
+  logLevel: z.string().default('info'),
+
+  // PostgreSQL & Vector Store
+  databaseUrl: z.string().default('postgresql://postgres:postgres@localhost:5432/dsa_intelligence'),
+  pgPoolMax: z.coerce.number().int().positive().default(15),
+  vectorStoreBackend: z.enum(['pgvector', 'pinecone']).default('pgvector'),
+
+  // Optional Pinecone adapter
+  pineconeApiKey: z.string().optional().default(''),
+  pineconeIndexName: z.string().default('kshitij'),
+
+  // LLM Provider Configuration
+  llmProvider: z.enum(['gemini', 'openai-compatible']).default('gemini'),
+  geminiApiKeys: z.array(z.string()).default([]),
+  geminiModel: z.string().default('gemini-2.5-flash'),
+  geminiFallbackModel: z.string().default('gemini-2.0-flash'),
+  llmTimeoutMs: z.coerce.number().int().positive().default(18000),
+  llmMaxRetries: z.coerce.number().int().min(1).max(6).default(3),
+  maxTokenBudget: z.coerce.number().int().positive().default(12000),
+  maxModelCalls: z.coerce.number().int().positive().default(10),
+  recursionLimit: z.coerce.number().int().positive().default(15),
+
+  // Optional OpenAI-compatible fallback
+  openaiCompatibleBaseUrl: z.string().optional().default(''),
+  openaiCompatibleApiKey: z.string().optional().default(''),
+  openaiCompatibleModel: z.string().optional().default(''),
+
+  // Embedding Configuration
+  embeddingProvider: z.enum(['gemini', 'local-hash']).default('gemini'),
+  embeddingModel: z.string().default('gemini-embedding-001'),
+  embeddingModelVersion: z.string().default('v1'),
+  embeddingDimension: z.coerce.number().int().positive().default(768),
+  embeddingBatchSize: z.coerce.number().int().positive().default(5),
+  embeddingBatchDelayMs: z.coerce.number().int().min(0).default(1500),
+
+  // Retrieval & Hybrid Search Configuration
+  retrievalDenseTopK: z.coerce.number().int().positive().default(12),
+  retrievalLexicalTopK: z.coerce.number().int().positive().default(12),
+  retrievalRrfK: z.coerce.number().int().positive().default(60),
+  retrievalCandidateLimit: z.coerce.number().int().positive().default(20),
+  retrievalMinSimilarity: z.coerce.number().min(0).max(1).default(0.2),
+  retrievalFinalTopK: z.coerce.number().int().positive().default(6),
+  retrievalMaxContextChars: z.coerce.number().int().positive().default(12000),
+  enableRerank: z.boolean().default(true),
+  enableParentExpansion: z.boolean().default(true),
+
+  // Code Execution Sandbox
+  sandboxMode: z.enum(['disabled', 'docker']).default('disabled'),
+  sandboxTimeoutMs: z.coerce.number().int().positive().default(5000),
+  sandboxMemoryMb: z.coerce.number().int().positive().default(128),
+  sandboxCpuLimit: z.string().default('0.5'),
+  sandboxPidsLimit: z.coerce.number().int().positive().default(32),
+  sandboxMaxOutputBytes: z.coerce.number().int().positive().default(32768),
+
+  // Queue & Cache (Optional AWS SQS + Redis)
+  redisUrl: z.string().optional().default(''),
+  sqsQueueUrl: z.string().optional().default(''),
+  awsRegion: z.string().default('us-east-1'),
+
+  // Auth, RBAC, CORS & Rate Limiting
+  authMode: z.enum(['optional', 'required']).default('optional'),
+  jwtSecret: z.string().min(16).default('dev-insecure-change-me-32-chars-minimum!'),
+  jwtExpiresInSeconds: z.coerce.number().int().positive().default(86400),
+  defaultAdminEmail: z.string().optional().default(''),
+  defaultAdminPassword: z.string().optional().default(''),
+  corsOrigins: z.array(z.string()).default([]),
+  apiAuthRequired: z.boolean().default(false),
+  apiAuthKeys: z.array(z.string()).default([]),
+  rateLimitWindowMs: z.coerce.number().int().positive().default(60000),
+  rateLimitMaxRequests: z.coerce.number().int().positive().default(60),
+  requestBodyLimit: z.string().default('512kb'),
+});
+
+function parseList(raw) {
+  return (raw || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+export function loadConfig(env = process.env) {
+  const parsed = ConfigSchema.parse({
+    nodeEnv: env.NODE_ENV,
+    port: env.PORT,
+    logLevel: env.LOG_LEVEL,
+
+    databaseUrl: env.DATABASE_URL,
+    pgPoolMax: env.PG_POOL_MAX,
+    vectorStoreBackend: env.VECTOR_STORE_BACKEND,
+
+    pineconeApiKey: env.PINECONE_API_KEY,
+    pineconeIndexName: env.PINECONE_INDEX_NAME,
+
+    llmProvider: env.LLM_PROVIDER,
+    geminiApiKeys: parseList(env.GEMINI_API_KEY),
+    geminiModel: env.GEMINI_MODEL,
+    geminiFallbackModel: env.GEMINI_FALLBACK_MODEL,
+    llmTimeoutMs: env.LLM_TIMEOUT_MS,
+    llmMaxRetries: env.LLM_MAX_RETRIES,
+    maxTokenBudget: env.MAX_TOKEN_BUDGET,
+    maxModelCalls: env.MAX_MODEL_CALLS,
+    recursionLimit: env.LANGGRAPH_RECURSION_LIMIT,
+
+    openaiCompatibleBaseUrl: env.OPENAI_COMPATIBLE_BASE_URL,
+    openaiCompatibleApiKey: env.OPENAI_COMPATIBLE_API_KEY,
+    openaiCompatibleModel: env.OPENAI_COMPATIBLE_MODEL,
+
+    embeddingProvider: env.EMBEDDING_PROVIDER,
+    embeddingModel: env.GEMINI_EMBEDDING_MODEL,
+    embeddingModelVersion: env.EMBEDDING_MODEL_VERSION,
+    embeddingDimension: env.EMBEDDING_DIMENSION,
+    embeddingBatchSize: env.EMBEDDING_BATCH_SIZE,
+    embeddingBatchDelayMs: env.EMBEDDING_BATCH_DELAY_MS,
+
+    retrievalDenseTopK: env.RETRIEVAL_DENSE_TOP_K,
+    retrievalLexicalTopK: env.RETRIEVAL_LEXICAL_TOP_K,
+    retrievalRrfK: env.RETRIEVAL_RRF_K,
+    retrievalCandidateLimit: env.RETRIEVAL_CANDIDATE_LIMIT,
+    retrievalMinSimilarity: env.RETRIEVAL_MIN_SIMILARITY,
+    retrievalFinalTopK: env.RETRIEVAL_FINAL_TOP_K,
+    retrievalMaxContextChars: env.RETRIEVAL_MAX_CONTEXT_CHARS,
+    enableRerank: env.ENABLE_RERANK !== 'false',
+    enableParentExpansion: env.ENABLE_PARENT_EXPANSION !== 'false',
+
+    sandboxMode: env.SANDBOX_MODE,
+    sandboxTimeoutMs: env.SANDBOX_TIMEOUT_MS,
+    sandboxMemoryMb: env.SANDBOX_MEMORY_MB,
+    sandboxCpuLimit: env.SANDBOX_CPU_LIMIT,
+    sandboxPidsLimit: env.SANDBOX_PIDS_LIMIT,
+    sandboxMaxOutputBytes: env.SANDBOX_MAX_OUTPUT_BYTES,
+
+    redisUrl: env.REDIS_URL,
+    sqsQueueUrl: env.SQS_QUEUE_URL,
+    awsRegion: env.AWS_REGION,
+
+    authMode: env.AUTH_MODE || (env.API_AUTH_REQUIRED === 'true' ? 'required' : 'optional'),
+    jwtSecret: env.JWT_SECRET,
+    jwtExpiresInSeconds: env.JWT_EXPIRES_IN_SECONDS,
+    defaultAdminEmail: env.DEFAULT_ADMIN_EMAIL,
+    defaultAdminPassword: env.DEFAULT_ADMIN_PASSWORD,
+    corsOrigins: parseList(env.CORS_ORIGINS),
+    apiAuthRequired: env.API_AUTH_REQUIRED === 'true',
+    apiAuthKeys: parseList(env.API_AUTH_KEYS),
+    rateLimitWindowMs: env.RATE_LIMIT_WINDOW_MS,
+    rateLimitMaxRequests: env.RATE_LIMIT_MAX_REQUESTS,
+    requestBodyLimit: env.REQUEST_BODY_LIMIT,
+  });
+
+  return Object.freeze(parsed);
+}
+
+export const config = loadConfig();
+export default config;

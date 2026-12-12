@@ -1,0 +1,217 @@
+import { GoogleGenAI } from '@google/genai';
+import config from '../config/index.js';
+import { KeyRotator } from '../ingestion/embeddings/embeddingProvider.js';
+import { logger } from '../core/utils/logger.js';
+
+export class CircuitBreaker {
+  constructor({ failureThreshold = 5, resetTimeoutMs = 30000 } = {}) {
+    this.failureThreshold = failureThreshold;
+    this.resetTimeoutMs = resetTimeoutMs;
+    this.failures = 0;
+    this.state = 'CLOSED'; // CLOSED | OPEN | HALF_OPEN
+    this.openedAt = 0;
+  }
+
+  canExecute() {
+    if (this.state === 'CLOSED') return true;
+    if (this.state === 'OPEN') {
+      if (Date.now() - this.openedAt >= this.resetTimeoutMs) {
+        this.state = 'HALF_OPEN';
+        return true;
+      }
+      return false;
+    }
+    return true;
+  }
+
+  recordSuccess() {
+    this.failures = 0;
+    this.state = 'CLOSED';
+  }
+
+  recordFailure() {
+    this.failures += 1;
+    if (this.failures >= this.failureThreshold) {
+      this.state = 'OPEN';
+      this.openedAt = Date.now();
+    }
+  }
+}
+
+export function extractJsonObject(rawText) {
+  const text = String(rawText || '').trim();
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : text;
+  const firstBrace = candidate.indexOf('{');
+  const lastBrace = candidate.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    return JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
+  }
+  return JSON.parse(candidate);
+}
+
+export class LLMHarness {
+  constructor(opts = {}) {
+    this.rotator = new KeyRotator(opts.apiKeys || config.geminiApiKeys);
+    this.primaryModel = opts.primaryModel || config.geminiModel;
+    this.fallbackModel = opts.fallbackModel || config.geminiFallbackModel;
+    this.timeoutMs = opts.timeoutMs || config.llmTimeoutMs;
+    this.maxRetries = opts.maxRetries || config.llmMaxRetries;
+    this.breaker = new CircuitBreaker({ failureThreshold: 6, resetTimeoutMs: 25000 });
+    this.usageTotals = { calls: 0, tokens: 0, failures: 0 };
+  }
+
+  async _callGemini({ model, contents, systemInstruction, maxOutputTokens = 1200, temperature = 0.2 }) {
+    if (this.rotator.keys.length === 0) {
+      throw new Error('GEMINI_API_KEY is not configured.');
+    }
+
+    const { key, index } = this.rotator.next();
+    const ai = new GoogleGenAI({ apiKey: key });
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`LLM request timed out after ${this.timeoutMs}ms`)), this.timeoutMs)
+    );
+
+    const callPromise = ai.models.generateContent({
+      model,
+      contents,
+      config: {
+        systemInstruction,
+        maxOutputTokens,
+        temperature,
+      },
+    });
+
+    try {
+      const response = await Promise.race([callPromise, timeoutPromise]);
+      const tokens = response.usageMetadata?.totalTokenCount || 0;
+      this.usageTotals.calls += 1;
+      this.usageTotals.tokens += tokens;
+      return {
+        text: response.text || '',
+        tokens,
+        model,
+        provider: 'gemini',
+        keyIndex: index,
+      };
+    } catch (err) {
+      err.keyIndex = index;
+      throw err;
+    }
+  }
+
+  async _callOpenAICompatible({ contents, systemInstruction, maxOutputTokens = 1200, temperature = 0.2 }) {
+    if (!config.openaiCompatibleBaseUrl || !config.openaiCompatibleApiKey) {
+      throw new Error('OpenAI-compatible fallback is not configured.');
+    }
+
+    const messages = [];
+    if (systemInstruction) {
+      messages.push({ role: 'system', content: systemInstruction });
+    }
+    for (const msg of contents) {
+      const text = (msg.parts || []).map((p) => p.text || '').join('\n');
+      messages.push({ role: msg.role === 'model' ? 'assistant' : 'user', content: text });
+    }
+
+    const res = await fetch(`${config.openaiCompatibleBaseUrl.replace(/\/$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.openaiCompatibleApiKey}`,
+      },
+      body: JSON.stringify({
+        model: config.openaiCompatibleModel || 'gpt-4o-mini',
+        messages,
+        max_tokens: maxOutputTokens,
+        temperature,
+      }),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+
+    if (!res.ok) {
+      throw new Error(`OpenAI-compatible HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    const text = data.choices?.[0]?.message?.content || '';
+    const tokens = data.usage?.total_tokens || 0;
+    this.usageTotals.calls += 1;
+    this.usageTotals.tokens += tokens;
+    return { text, tokens, model: config.openaiCompatibleModel, provider: 'openai-compatible' };
+  }
+
+  async generate({ contents, systemInstruction, maxOutputTokens = 1200, temperature = 0.2, traceId = 'N/A' }) {
+    if (!this.breaker.canExecute()) {
+      throw new Error('LLM CircuitBreaker is OPEN due to repeated upstream failures.');
+    }
+
+    const models = [this.primaryModel, this.fallbackModel].filter(Boolean);
+    let lastError;
+
+    for (let attempt = 1; attempt <= this.maxRetries; attempt += 1) {
+      const model = models[(attempt - 1) % models.length];
+      try {
+        const result = await this._callGemini({
+          model,
+          contents,
+          systemInstruction,
+          maxOutputTokens,
+          temperature,
+        });
+        this.breaker.recordSuccess();
+        return result;
+      } catch (err) {
+        lastError = err;
+        const msg = err?.message || String(err);
+        const isRateLimit = err?.status === 429 || msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
+        logger.warn({ event: 'llm_attempt_failed', traceId, attempt, model, isRateLimit, error: msg });
+        if (isRateLimit) {
+          const match = msg.match(/retry in ([0-9.]+)s/i);
+          const cooldownMs = match?.[1] ? Math.min(60000, Math.ceil(parseFloat(match[1])) * 1000 + 1000) : 20000;
+          this.rotator.markRateLimited(err.keyIndex ?? -1, cooldownMs, 'llm_429');
+        }
+        if (attempt < this.maxRetries) {
+          const waitMs = isRateLimit && this.rotator.keys.length > 1 ? 250 : Math.min(4000, 600 * attempt);
+          await new Promise((r) => setTimeout(r, waitMs));
+        }
+      }
+    }
+
+    if (config.openaiCompatibleBaseUrl && config.openaiCompatibleApiKey) {
+      try {
+        const fallback = await this._callOpenAICompatible({ contents, systemInstruction, maxOutputTokens, temperature });
+        this.breaker.recordSuccess();
+        return fallback;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    this.usageTotals.failures += 1;
+    this.breaker.recordFailure();
+    throw lastError || new Error('All LLM provider attempts failed');
+  }
+
+  async generateStructured({ contents, systemInstruction, schema, maxOutputTokens = 900, traceId = 'N/A', fallbackValue = null }) {
+    try {
+      const res = await this.generate({
+        contents,
+        systemInstruction,
+        maxOutputTokens,
+        temperature: 0.1,
+        traceId,
+      });
+      const parsedJson = extractJsonObject(res.text);
+      const validated = schema.parse(parsedJson);
+      return { data: validated, tokens: res.tokens, model: res.model };
+    } catch (err) {
+      logger.warn({ event: 'structured_output_fallback', traceId, error: err.message });
+      if (fallbackValue !== null) {
+        return { data: schema.parse(fallbackValue), tokens: 0, model: 'fallback-heuristic' };
+      }
+      throw err;
+    }
+  }
+}
+
+export const defaultLlmHarness = new LLMHarness();

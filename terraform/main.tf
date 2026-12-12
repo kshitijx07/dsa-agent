@@ -96,3 +96,12 @@ module "iam_oidc" {
   environment        = var.environment
   github_repo_full   = var.github_repo
 }
+
+# 12. Amazon RDS PostgreSQL 16 (pgvector-compatible)
+module "rds_postgres" {
+  source             = "./modules/rds_postgres"
+  environment        = var.environment
+  vpc_id             = module.vpc.vpc_id
+  vpc_cidr           = var.vpc_cidr
+  private_subnet_ids = module.vpc.private_subnet_ids
+}

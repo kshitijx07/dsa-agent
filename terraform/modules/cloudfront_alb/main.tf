@@ -25,7 +25,7 @@ resource "aws_lb_target_group" "api_tg" {
   target_type = "ip"
 
   health_check {
-    path                = "/api/stats"
+    path                = "/health/live"
     healthy_threshold   = 2
     unhealthy_threshold = 5
     timeout             = 5

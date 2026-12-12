@@ -1,175 +1,392 @@
-import * as dotenv from 'dotenv';
-dotenv.config();
 import express from 'express';
 import cors from 'cors';
-import { multiAgentSwarmApp } from '../core/multiAgentGraph.js';
-import { Pinecone } from '@pinecone-database/pinecone';
-import { GoogleGenAI } from '@google/genai';
-import { Embeddings } from '@langchain/core/embeddings';
+import helmet from 'helmet';
+import fs from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import { fileURLToPath } from 'node:url';
+import config from '../config/index.js';
+import { dsaService } from '../services/dsaService.js';
+import { authService } from '../services/authService.js';
+import { checkDatabaseHealth, closePool } from '../db/pool.js';
+import { requestSanitizerMiddleware } from './middleware/sanitizer.js';
+import { traceMiddleware, errorHandlerMiddleware } from './middleware/trace.js';
+import { authMiddleware, requireAuth, requireRole } from './middleware/auth.js';
+import { createApiRateLimiter } from './middleware/rateLimiter.js';
+import { ALLOWED_LANGUAGES } from '../execution/languages.js';
+import { listSupportedConnectors } from '../ingestion/connectors/registry.js';
 
-const app = express();
-const PORT = process.env.PORT || 3001;
+const ChatRequestSchema = z.object({
+  question: z.string().min(1).max(8000),
+  submittedCode: z.string().max(32000).optional().default(''),
+  language: z.enum(['cpp', 'java', 'python', 'javascript', 'agnostic']).optional().default('python'),
+  hintMode: z.boolean().optional().default(false),
+  revealSolution: z.boolean().optional().default(false),
+  executeCode: z.boolean().optional().default(false),
+  problemKey: z.string().max(120).nullable().optional().default(null),
+  threadId: z.string().max(120).optional().default('default-thread'),
+  retrievalMode: z.enum(['hybrid', 'dense', 'lexical']).optional().default('hybrid'),
+  filters: z.record(z.any()).optional().default({}),
+  history: z.array(z.any()).optional().default([]),
+});
 
-app.use(cors());
-app.use(express.json());
-app.use(express.static('dist'));
+const McpQuerySchema = z.object({
+  query: z.string().min(1).max(1000),
+  topK: z.coerce.number().int().min(1).max(20).optional().default(5),
+  mode: z.enum(['hybrid', 'dense', 'lexical']).optional().default('hybrid'),
+  filters: z.record(z.any()).optional().default({}),
+});
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-const EMBEDDING_MODEL = process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+const AnalyzeSchema = z.object({
+  codeOrDescription: z.string().min(1).max(32000),
+  language: z.enum(['cpp', 'java', 'python', 'javascript', 'agnostic']).optional().default('python'),
+});
 
-// Custom Embeddings class to output 768-dimension vectors
-class Gemini768Embeddings extends Embeddings {
-  constructor(fields) {
-    super(fields);
-    this.ai = new GoogleGenAI({ apiKey: fields.apiKey });
-    this.model = fields.modelName || 'gemini-embedding-001';
-  }
+const HintsSchema = z.object({
+  problemStatement: z.string().max(8000).optional().default(''),
+  problemKey: z.string().max(120).nullable().optional().default(null),
+  hintLevel: z.coerce.number().int().min(1).max(3).optional().default(1),
+  language: z.enum(['cpp', 'java', 'python', 'javascript']).optional().default('python'),
+});
 
-  async embedQuery(text) {
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        const res = await this.ai.models.embedContent({
-          model: this.model,
-          contents: text,
-          config: { outputDimensionality: 768 }
-        });
-        if (res.embeddings?.[0]?.values) {
-          return res.embeddings[0].values;
+const ValidateSchema = z.object({
+  code: z.string().min(1).max(32000),
+  language: z.enum(['cpp', 'java', 'python', 'javascript']),
+  problemKey: z.string().max(120).nullable().optional().default(null),
+  testCases: z.array(z.any()).nullable().optional().default(null),
+  execute: z.boolean().optional().default(true),
+});
+
+const IngestionSyncSchema = z.object({
+  sourceKey: z.string().min(1).max(120),
+  name: z.string().min(1).max(200).optional(),
+  sourceType: z.enum(['pdf', 'markdown', 'codeforces', 'url']),
+  uri: z.string().min(1).max(1000).optional().default('./docs/dsa.pdf'),
+  tags: z.array(z.string()).optional().default([]),
+  limit: z.coerce.number().int().min(1).max(50).optional().default(15),
+  mode: z.enum(['incremental', 'full']).optional().default('incremental'),
+  asyncQueue: z.boolean().optional().default(false),
+  license: z.string().max(200).optional().default('unspecified'),
+  attribution: z.string().max(300).optional().default(''),
+});
+
+const RegisterSchema = z.object({
+  email: z.string().email().max(200),
+  name: z.string().min(2).max(120),
+  password: z.string().min(8).max(128),
+});
+
+const LoginSchema = z.object({
+  email: z.string().email().max(200),
+  password: z.string().min(1).max(128),
+});
+
+export function createApp(service = dsaService, deps = {}) {
+  const checkDb = deps.checkDatabaseHealth || checkDatabaseHealth;
+  const authSvc = deps.authService || authService;
+  const app = express();
+
+  app.use(helmet({ contentSecurityPolicy: false }));
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (!origin || config.corsOrigins.length === 0 || config.corsOrigins.includes(origin)) {
+          return callback(null, true);
         }
-      } catch (err) {
-        if (attempt === 3) throw err;
-        await new Promise(r => setTimeout(r, 1000 * attempt));
+        return callback(Object.assign(new Error('Origin not allowed by CORS policy.'), { statusCode: 403 }));
+      },
+      credentials: true,
+    })
+  );
+  app.use(express.json({ limit: config.requestBodyLimit }));
+  app.use(traceMiddleware);
+  app.use(requestSanitizerMiddleware);
+  app.use(express.static('dist'));
+
+  // Health Endpoints (independent from /api/stats)
+  app.get('/health/live', (_req, res) => {
+    res.status(200).json({
+      status: 'alive',
+      service: 'dsa-intelligence-platform',
+      uptimeSeconds: Math.round(process.uptime()),
+    });
+  });
+
+  app.get('/health/ready', async (req, res) => {
+    const db = await checkDb();
+    const ready = config.vectorStoreBackend === 'pinecone' ? true : db.healthy && db.pgvectorInstalled;
+    res.status(ready ? 200 : 503).json({
+      status: ready ? 'ready' : 'degraded',
+      vectorStoreBackend: config.vectorStoreBackend,
+      database: db,
+      traceId: req.traceId,
+    });
+  });
+
+  const apiRouter = express.Router();
+  const apiRateLimiter = createApiRateLimiter();
+
+  // Authentication Endpoints (rate-limited by IP, public register/login)
+  apiRouter.post('/auth/register', apiRateLimiter, async (req, res, next) => {
+    try {
+      const payload = RegisterSchema.parse(req.body);
+      const session = await authSvc.register(payload);
+      res.status(201).json(session);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/auth/login', apiRateLimiter, async (req, res, next) => {
+    try {
+      const payload = LoginSchema.parse(req.body);
+      const session = await authSvc.login(payload);
+      res.json(session);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.use(authMiddleware);
+  apiRouter.use(apiRateLimiter);
+
+  apiRouter.post('/auth/logout', async (req, res, next) => {
+    try {
+      const bearer = req.headers.authorization?.startsWith('Bearer ')
+        ? req.headers.authorization.slice(7).trim()
+        : '';
+      const result = await authSvc.logout(bearer);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/auth/me', requireAuth, (req, res) => {
+    res.json({ user: req.user, authType: req.authType });
+  });
+
+  const handleChat = async (req, res, next) => {
+    try {
+      const payload = ChatRequestSchema.parse(req.body);
+      const result = await service.chatOrSolve({
+        ...payload,
+        userId: req.user?.id || 'anonymous',
+        traceId: req.traceId,
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  const handleChatStream = async (req, res, next) => {
+    try {
+      const payload = ChatRequestSchema.parse(req.body);
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+      const writeEvent = (eventName, data) => {
+        res.write(`event: ${eventName}\n`);
+        res.write(`data: ${JSON.stringify(data)}\n\n`);
+      };
+
+      writeEvent('start', { traceId: req.traceId, threadId: payload.threadId });
+      const result = await service.chatOrSolve({
+        ...payload,
+        userId: req.user?.id || 'anonymous',
+        traceId: req.traceId,
+        onEvent: (evt) => writeEvent('agent_progress', evt),
+      });
+      writeEvent('complete', result);
+      res.end();
+    } catch (err) {
+      if (res.headersSent) {
+        res.write(`event: error\ndata: ${JSON.stringify({ error: err.message, traceId: req.traceId })}\n\n`);
+        res.end();
+      } else {
+        next(err);
       }
     }
-  }
+  };
 
-  async embedDocuments(texts) {
-    const results = [];
-    for (const text of texts) {
-      const vec = await this.embedQuery(text);
-      results.push(vec);
+  apiRouter.get('/conversations', requireAuth, async (req, res, next) => {
+    try {
+      const conversations = await service.listConversations({
+        userId: req.user.id,
+        role: req.user.role,
+        limit: Number(req.query.limit || 25),
+      });
+      res.json({ conversations });
+    } catch (err) {
+      next(err);
     }
-    return results;
-  }
+  });
+
+  apiRouter.get('/conversations/:threadId', requireAuth, async (req, res, next) => {
+    try {
+      const detail = await service.getConversationDetail({
+        conversationId: req.params.threadId,
+        userId: req.user.id,
+        role: req.user.role,
+        limit: Number(req.query.limit || 30),
+      });
+      res.json(detail);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/chat', handleChat);
+  apiRouter.post('/chat/stream', handleChatStream);
+
+  apiRouter.post('/mcp/query', async (req, res, next) => {
+    try {
+      const payload = McpQuerySchema.parse(req.body);
+      const result = await service.queryKnowledgeBase({ ...payload, traceId: req.traceId });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/mcp/analyze', async (req, res, next) => {
+    try {
+      const payload = AnalyzeSchema.parse(req.body);
+      const result = await service.analyzeCode({ ...payload, traceId: req.traceId });
+      res.json({
+        ...result,
+        // Backward-compatible string field for legacy callers
+        analysisText: JSON.stringify(result.analysis, null, 2),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/problems', async (req, res, next) => {
+    try {
+      const problems = await service.searchProblems({
+        query: String(req.query.q || ''),
+        difficulty: String(req.query.difficulty || ''),
+        topic: String(req.query.topic || ''),
+        limit: Number(req.query.limit || 20),
+      });
+      res.json({ problems, supportedLanguages: ALLOWED_LANGUAGES });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/problems/:problemKey', async (req, res, next) => {
+    try {
+      const data = await service.getProblemContext({ problemKey: req.params.problemKey });
+      res.json(data);
+    } catch (err) {
+      err.statusCode = 404;
+      next(err);
+    }
+  });
+
+  apiRouter.post('/hints', async (req, res, next) => {
+    try {
+      const payload = HintsSchema.parse(req.body);
+      const result = await service.generateProgressiveHints({ ...payload, traceId: req.traceId });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/validate', async (req, res, next) => {
+    try {
+      const payload = ValidateSchema.parse(req.body);
+      const result = await service.validateSolution({ ...payload, traceId: req.traceId });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/ingestion/sync', requireRole('admin'), async (req, res, next) => {
+    try {
+      const payload = IngestionSyncSchema.parse(req.body);
+      const result = await service.triggerSourceSync({
+        sourceConfig: {
+          sourceKey: payload.sourceKey,
+          name: payload.name || payload.sourceKey,
+          sourceType: payload.sourceType,
+          connectorType: payload.sourceType,
+          uri: payload.uri,
+          tags: payload.tags,
+          limit: payload.limit,
+          license: payload.license,
+          attribution: payload.attribution,
+        },
+        mode: payload.mode,
+        asyncQueue: payload.asyncQueue,
+        triggeredBy: req.user?.id || 'admin',
+      });
+      res.status(payload.asyncQueue ? 202 : 200).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/ingestion/jobs', async (req, res, next) => {
+    try {
+      const jobs = await service.listIngestionJobs(Number(req.query.limit || 20));
+      res.json({ jobs, supportedConnectors: listSupportedConnectors() });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/stats', async (_req, res, next) => {
+    try {
+      const stats = await service.getPlatformStats();
+      res.json(stats);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Mount both versioned /api/v1 and backward-compatible /api
+  app.use('/api/v1', apiRouter);
+  app.use('/api', apiRouter);
+
+  // SPA fallback for client-side navigation when built into dist/
+  const indexHtml = path.resolve('dist', 'index.html');
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/health')) {
+      return next();
+    }
+    if (fs.existsSync(indexHtml)) {
+      return res.sendFile(indexHtml);
+    }
+    return next();
+  });
+
+  app.use(errorHandlerMiddleware);
+  return app;
 }
 
-// 1. Multi-Agent Chat Endpoint
-app.post('/api/chat', async (req, res) => {
-  const { question, history = [] } = req.body;
-  if (!question) {
-    return res.status(400).json({ error: 'Question is required' });
-  }
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const app = createApp();
+  await authService.ensureSeedAdmin();
+  const server = app.listen(config.port, () => {
+    console.log(`🌐 DSA Intelligence API Server running on http://localhost:${config.port}`);
+  });
 
-  try {
-    console.log(`🤖 [API /api/chat] Invoking Multi-Agent Swarm for: "${question}"`);
-    const result = await multiAgentSwarmApp.invoke({
-      userQuery: question,
-      history,
+  const shutdown = async () => {
+    server.close(async () => {
+      await closePool();
+      process.exit(0);
     });
-
-    res.json({
-      answer: result.finalAnswer || "Could not generate response.",
-      nextRoute: result.nextRoute || "BOTH",
-      retrievedContext: result.retrievedContext || "",
-      codeAnalysis: result.codeAnalysis || "",
-      history: result.history || [],
-    });
-  } catch (error) {
-    console.error("❌ API Chat Error:", error);
-    res.status(500).json({ error: error.message || 'Internal Server Error' });
-  }
-});
-
-// 2. MCP Pinecone Vector Search Endpoint
-app.post('/api/mcp/query', async (req, res) => {
-  const { query, topK = 5 } = req.body;
-  if (!query) {
-    return res.status(400).json({ error: 'Query parameter is required' });
-  }
-
-  try {
-    const embeddings = new Gemini768Embeddings({
-      apiKey: process.env.GEMINI_API_KEY,
-      modelName: EMBEDDING_MODEL,
-    });
-
-    const queryVector = await embeddings.embedQuery(query);
-    const pinecone = new Pinecone({ apiKey: process.env.PINECONE_API_KEY });
-    const pineconeIndex = pinecone.Index(process.env.PINECONE_INDEX_NAME);
-
-    const searchResults = await pineconeIndex.query({
-      topK: Number(topK),
-      vector: queryVector,
-      includeMetadata: true,
-    });
-
-    const matches = (searchResults.matches || []).map((m, idx) => ({
-      rank: idx + 1,
-      id: m.id,
-      score: m.score,
-      text: m.metadata?.text || '',
-    }));
-
-    res.json({ query, matches });
-  } catch (error) {
-    console.error("❌ API MCP Query Error:", error);
-    res.status(500).json({ error: error.message || 'Failed to query Pinecone' });
-  }
-});
-
-// 3. MCP Algorithm Complexity Analyzer Endpoint
-app.post('/api/mcp/analyze', async (req, res) => {
-  const { codeOrDescription } = req.body;
-  if (!codeOrDescription) {
-    return res.status(400).json({ error: 'codeOrDescription is required' });
-  }
-
-  try {
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: [{ role: 'user', parts: [{ text: `Analyze this algorithm/code:\n\n${codeOrDescription}` }] }],
-      config: {
-        systemInstruction: `You are a Senior Algorithm & Complexity Engineer. Provide a structured evaluation containing:
-1. Time Complexity: Big-O notation with detailed breakdown.
-2. Space Complexity: Auxiliary memory analysis.
-3. Edge Cases: Common edge cases to watch out for.
-4. Optimization Tips: Potential improvements or alternative data structures.`,
-      },
-    });
-
-    res.json({ analysis: response.text || "No analysis output." });
-  } catch (error) {
-    console.error("❌ API MCP Analyze Error:", error);
-    res.status(500).json({ error: error.message || 'Failed to analyze code' });
-  }
-});
-
-// 4. Vector DB Stats Endpoint
-app.get('/api/stats', async (req, res) => {
-  try {
-    const pinecone = new Pinecone({ apiKey: process.env.PINECONE_API_KEY });
-    const index = pinecone.Index(process.env.PINECONE_INDEX_NAME);
-    const stats = await index.describeIndexStats();
-
-    res.json({
-      indexName: process.env.PINECONE_INDEX_NAME,
-      dimension: stats.dimension || 768,
-      totalRecordCount: stats.totalRecordCount || 227,
-      indexFullness: stats.indexFullness || 0,
-      namespaces: stats.namespaces || {},
-    });
-  } catch (error) {
-    res.json({
-      indexName: process.env.PINECONE_INDEX_NAME || 'kshitij',
-      dimension: 768,
-      totalRecordCount: 227,
-      indexFullness: 0,
-      namespaces: {},
-    });
-  }
-});
-
-app.listen(PORT, () => {
-  console.log(`🌐 Express API Backend running on http://localhost:${PORT}`);
-});
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}

@@ -1,16 +1,16 @@
 // PII Redaction Engine: Scrubs sensitive data prior to vector embedding & storage
 
 const PII_PATTERNS = [
+  // Generic API Keys & Tokens MUST run before numeric patterns so digits inside keys are not partially stripped
+  { name: 'API_KEY', regex: /(?:AQ\.[A-Za-z0-9_-]{20,}|sk-[a-zA-Z0-9]{20,}|AIza[0-9A-Za-z_-]{25,}|pcsk_[a-zA-Z0-9_-]{20,})/g, replacement: '[REDACTED_API_KEY]' },
   // Email addresses
   { name: 'EMAIL', regex: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, replacement: '[REDACTED_EMAIL]' },
-  // Phone numbers (US / Intl standard formats)
-  { name: 'PHONE', regex: /(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g, replacement: '[REDACTED_PHONE]' },
   // Social Security Numbers (SSN)
   { name: 'SSN', regex: /\b\d{3}-\d{2}-\d{4}\b/g, replacement: '[REDACTED_SSN]' },
   // Credit Card Numbers
   { name: 'CREDIT_CARD', regex: /\b(?:\d[ -]*?){13,16}\b/g, replacement: '[REDACTED_CARD]' },
-  // Generic API Keys & Tokens
-  { name: 'API_KEY', regex: /(?:sk-[a-zA-Z0-9]{20,}|AIzaSy[a-zA-Z0-9_-]{33}|pcsk_[a-zA-Z0-9_-]{30,})/g, replacement: '[REDACTED_API_KEY]' },
+  // Phone numbers (US / Intl standard formats)
+  { name: 'PHONE', regex: /(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/g, replacement: '[REDACTED_PHONE]' },
 ];
 
 export function redactPII(text) {

@@ -1,307 +1,783 @@
-import * as dotenv from 'dotenv';
-dotenv.config();
-import { Annotation, StateGraph, START, END } from "@langchain/langgraph";
-import { Embeddings } from '@langchain/core/embeddings';
-import { Pinecone } from '@pinecone-database/pinecone';
-import { GoogleGenAI } from "@google/genai";
-import { sanitizeText } from '../backend/middleware/sanitizer.js';
-import { logAgentAction } from './utils/logger.js';
+import { Annotation, StateGraph, START, END } from '@langchain/langgraph';
+import config from '../config/index.js';
+import { createVectorStore } from '../db/vectorStore.js';
+import { createEmbeddingProvider } from '../ingestion/embeddings/embeddingProvider.js';
+import { defaultLlmHarness } from '../prompts/llmHarness.js';
+import { buildAgentContext, neutralizePromptInjection, wrapUntrustedBlock } from '../prompts/contextBuilder.js';
+import { getPromptTemplate } from '../prompts/templates/index.js';
+import {
+  IntentClassificationSchema,
+  QueryPlanSchema,
+  ProblemSolutionSchema,
+  CodeAnalysisSchema,
+  verifyCitations,
+} from '../prompts/schemas.js';
+import { executeInSandbox } from '../execution/sandboxRunner.js';
+import { generateConstraintEdgeCases } from '../execution/testSuites.js';
+import { evaluateInputGuardrail, applyOutputGuardrail } from '../prompts/guardrails.js';
+import { defaultCheckpointer } from './pgCheckpointer.js';
+import { logger, logAgentAction } from './utils/logger.js';
 
-const EMBEDDING_MODEL = process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
-const MAX_TOKEN_BUDGET = 8000;
-
-// Support multi-key rotation to bypass 15 RPM free tier limits
-const apiKeys = (process.env.GEMINI_API_KEY || "").split(",").map(k => k.trim()).filter(Boolean);
-let currentKeyIndex = 0;
-
-function getGoogleGenAIClient() {
-  const key = apiKeys[currentKeyIndex % apiKeys.length] || process.env.GEMINI_API_KEY;
-  return new GoogleGenAI({ apiKey: key });
-}
-
-function rotateApiKey() {
-  if (apiKeys.length > 1) {
-    currentKeyIndex = (currentKeyIndex + 1) % apiKeys.length;
-    console.log(`🔄 Rotated Gemini API key to index ${currentKeyIndex}`);
-  }
-}
-
-// Custom Embeddings class to output 768-dimension vectors with retries
-class Gemini768Embeddings extends Embeddings {
-  constructor(fields) {
-    super(fields);
-    this.model = fields.modelName || 'gemini-embedding-001';
-  }
-
-  async _embedWithRetry(text, retries = 3) {
-    for (let attempt = 1; attempt <= retries; attempt++) {
-      try {
-        const ai = getGoogleGenAIClient();
-        const res = await ai.models.embedContent({
-          model: this.model,
-          contents: text,
-          config: { outputDimensionality: 768 }
-        });
-        if (res.embeddings?.[0]?.values) {
-          return res.embeddings[0].values;
-        }
-      } catch (err) {
-        rotateApiKey();
-        if (attempt === retries) throw err;
-        await new Promise(r => setTimeout(r, 500 * attempt));
-      }
-    }
-  }
-
-  async embedQuery(text) {
-    return await this._embedWithRetry(text);
-  }
-
-  async embedDocuments(texts) {
-    const results = [];
-    for (const text of texts) {
-      const vec = await this.embedQuery(text);
-      results.push(vec);
-    }
-    return results;
-  }
-}
-
-// 1. Define Multi-Agent Swarm State Schema with Token & Trace Tracking
 export const SwarmState = Annotation.Root({
-  userQuery: Annotation({ reducer: (x, y) => (y ?? x), default: () => "" }),
-  history: Annotation({ reducer: (x, y) => (y ?? x), default: () => [] }),
-  nextRoute: Annotation({ reducer: (x, y) => (y ?? x), default: () => "RETRIEVE" }),
-  retrievedContext: Annotation({ reducer: (x, y) => (y ?? x), default: () => "" }),
-  codeAnalysis: Annotation({ reducer: (x, y) => (y ?? x), default: () => "" }),
-  finalAnswer: Annotation({ reducer: (x, y) => (y ?? x), default: () => "" }),
+  userQuery: Annotation({ reducer: (_x, y) => y ?? _x, default: () => '' }),
+  submittedCode: Annotation({ reducer: (_x, y) => y ?? _x, default: () => '' }),
+  language: Annotation({ reducer: (_x, y) => y ?? _x, default: () => 'python' }),
+  hintMode: Annotation({ reducer: (_x, y) => y ?? _x, default: () => false }),
+  revealSolution: Annotation({ reducer: (_x, y) => y ?? _x, default: () => false }),
+  executeCode: Annotation({ reducer: (_x, y) => y ?? _x, default: () => false }),
+  problemKey: Annotation({ reducer: (_x, y) => y ?? _x, default: () => null }),
+  filters: Annotation({ reducer: (_x, y) => y ?? _x, default: () => ({}) }),
+  retrievalMode: Annotation({ reducer: (_x, y) => y ?? _x, default: () => 'hybrid' }),
+  threadId: Annotation({ reducer: (_x, y) => y ?? _x, default: () => 'default-thread' }),
+  userId: Annotation({ reducer: (_x, y) => y ?? _x, default: () => 'anonymous' }),
+  traceId: Annotation({ reducer: (_x, y) => y ?? _x, default: () => `trace-${Date.now()}` }),
+  guardrailReport: Annotation({ reducer: (_x, y) => y ?? _x, default: () => null }),
+
+  intentClassification: Annotation({ reducer: (_x, y) => y ?? _x, default: () => null }),
+  queryPlan: Annotation({ reducer: (_x, y) => y ?? _x, default: () => null }),
+  retrievedChunks: Annotation({ reducer: (_x, y) => y ?? _x, default: () => [] }),
+  retrievedContext: Annotation({ reducer: (_x, y) => y ?? _x, default: () => '' }),
+  problemSolution: Annotation({ reducer: (_x, y) => y ?? _x, default: () => null }),
+  codeAnalysis: Annotation({ reducer: (_x, y) => y ?? _x, default: () => null }),
+  validationResult: Annotation({ reducer: (_x, y) => y ?? _x, default: () => null }),
+  finalAnswer: Annotation({ reducer: (_x, y) => y ?? _x, default: () => '' }),
+  citations: Annotation({ reducer: (_x, y) => y ?? _x, default: () => [] }),
+  conversationSummary: Annotation({ reducer: (_x, y) => y ?? _x, default: () => '' }),
+  history: Annotation({ reducer: (_x, y) => y ?? _x, default: () => [] }),
+
   cumulativeTokens: Annotation({ reducer: (x, y) => (x || 0) + (y || 0), default: () => 0 }),
-  traceId: Annotation({ reducer: (x, y) => (y ?? x), default: () => "trace-" + Date.now() }),
+  modelCalls: Annotation({ reducer: (x, y) => (x || 0) + (y || 0), default: () => 0 }),
+  agentTrace: Annotation({ reducer: (x, y) => [...(x || []), ...(y || [])], default: () => [] }),
+  error: Annotation({ reducer: (_x, y) => y ?? _x, default: () => null }),
 });
 
-// Helper for calling Gemini 2.5 Flash with fast retry backoff & key rotation
-async function generateContentWithFallback(contents, config) {
-  const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
-  let lastError;
+export function heuristicIntentFallback(state) {
+  const hasCode = Boolean(state.submittedCode && state.submittedCode.trim().length > 0);
+  const q = String(state.userQuery || '').toLowerCase();
+  const isDebug = hasCode && /(bug|fix|error|wrong|fail|debug|why does)/i.test(q);
+  const isAnalyzeOnly = hasCode && /(complexity|big-o|analyze|review|time|space)/i.test(q) && !/(solve|implement|hint)/i.test(q);
+  const isProblem = /(solve|implement|leetcode|codeforces|knapsack|two sum|given an array|given a tree|algorithm for|hint)/i.test(q);
 
-  const mergedConfig = {
-    maxOutputTokens: 1200,
-    ...config
+  if (isDebug || isAnalyzeOnly) {
+    return {
+      intent: isDebug ? 'DEBUGGING' : 'CODE_ANALYSIS',
+      needsRetrieval: false,
+      needsProblemSolver: false,
+      needsCodeAnalysis: true,
+      needsValidation: true,
+      confidence: 0.7,
+      reason: 'Heuristic code-submitted classification',
+    };
+  }
+  if (isProblem && hasCode) {
+    return {
+      intent: 'MULTI_CAPABILITY',
+      needsRetrieval: true,
+      needsProblemSolver: true,
+      needsCodeAnalysis: true,
+      needsValidation: true,
+      confidence: 0.75,
+      reason: 'Problem solving + submitted code analysis',
+    };
+  }
+  if (isProblem) {
+    return {
+      intent: 'PROBLEM_SOLVING',
+      needsRetrieval: true,
+      needsProblemSolver: true,
+      needsCodeAnalysis: false,
+      needsValidation: true,
+      confidence: 0.75,
+      reason: 'Algorithmic problem solving request',
+    };
+  }
+  return {
+    intent: 'CONCEPTUAL_DSA',
+    needsRetrieval: true,
+    needsProblemSolver: true,
+    needsCodeAnalysis: false,
+    needsValidation: false,
+    confidence: 0.75,
+    reason: 'Conceptual DSA knowledge retrieval',
+  };
+}
+
+function checkBudgetExceeded(state) {
+  if ((state.cumulativeTokens || 0) >= config.maxTokenBudget) {
+    return `Token budget cap reached (${config.maxTokenBudget})`;
+  }
+  if ((state.modelCalls || 0) >= config.maxModelCalls) {
+    return `Max model call limit reached (${config.maxModelCalls})`;
+  }
+  return null;
+}
+
+export function createMultiAgentSwarm(deps = {}) {
+  const llm = deps.llmHarness || defaultLlmHarness;
+  const vectorStore = deps.vectorStore || createVectorStore();
+  const embeddingProvider = deps.embeddingProvider || createEmbeddingProvider();
+  const checkpointer = deps.checkpointer || defaultCheckpointer;
+  const sandboxRunner = deps.sandboxRunner || executeInSandbox;
+  const onEvent = deps.onEvent || null;
+
+  const emitStep = (traceId, node, payload = {}) => {
+    if (typeof onEvent === 'function') {
+      onEvent({ type: 'node_complete', traceId, node, ...payload });
+    }
   };
 
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    const model = models[(attempt - 1) % models.length];
-    try {
-      const ai = getGoogleGenAIClient();
-      const response = await ai.models.generateContent({
-        model,
-        contents,
-        config: mergedConfig
+  // 0. Input Security, Privacy & Domain Guardrail Node
+  async function inputGuardrailNode(state) {
+    const start = Date.now();
+    const evaluation = evaluateInputGuardrail({
+      query: state.userQuery,
+      submittedCode: state.submittedCode,
+    });
+
+    emitStep(state.traceId, 'inputGuardrail', {
+      allowed: evaluation.allowed,
+      flags: evaluation.flags,
+    });
+
+    if (!evaluation.allowed) {
+      logAgentAction({
+        traceId: state.traceId,
+        agent: 'InputGuardrail',
+        tool: 'SecurityPolicyCheck',
+        input: String(state.userQuery || '').slice(0, 120),
+        output: evaluation.blockedReason,
+        durationMs: Date.now() - start,
+        status: 'BLOCKED',
       });
-      return response;
-    } catch (err) {
-      lastError = err;
-      const isRateLimit = (err.status === 429 || (err.message && (err.message.includes("429") || err.message.includes("RESOURCE_EXHAUSTED"))));
-      if (isRateLimit) {
-        rotateApiKey();
-        console.warn(`[Gemini Rate Limit] 429 on attempt ${attempt}/3. Retrying in 1.5s...`);
-        await new Promise(r => setTimeout(r, 1500));
-      } else {
-        break;
+      return {
+        guardrailReport: {
+          allowed: false,
+          blockedReason: evaluation.blockedReason,
+          category: evaluation.category,
+          flags: evaluation.flags,
+        },
+        finalAnswer: evaluation.safeMessage,
+        intentClassification: {
+          intent: 'GUARDRAIL_BLOCKED',
+          needsRetrieval: false,
+          needsProblemSolver: false,
+          needsCodeAnalysis: false,
+          needsValidation: false,
+          confidence: 1,
+          reason: evaluation.blockedReason,
+        },
+        agentTrace: [
+          {
+            node: 'inputGuardrail',
+            durationMs: Date.now() - start,
+            status: 'BLOCKED',
+            reason: evaluation.blockedReason,
+          },
+        ],
+      };
+    }
+
+    return {
+      userQuery: evaluation.sanitizedQuery,
+      submittedCode: evaluation.sanitizedCode,
+      guardrailReport: {
+        allowed: true,
+        blockedReason: null,
+        category: evaluation.category,
+        flags: evaluation.flags,
+        unsafeCodeForSandbox: evaluation.unsafeCodeForSandbox,
+      },
+      agentTrace: [
+        {
+          node: 'inputGuardrail',
+          durationMs: Date.now() - start,
+          status: 'SUCCESS',
+          flags: evaluation.flags,
+        },
+      ],
+    };
+  }
+
+  // 1. Intent Classifier Node
+  async function intentClassifierNode(state) {
+    const start = Date.now();
+    const fallback = heuristicIntentFallback(state);
+
+    if (checkBudgetExceeded(state) || config.geminiApiKeys.length === 0) {
+      emitStep(state.traceId, 'intentClassifier', { intent: fallback.intent });
+      return {
+        intentClassification: fallback,
+        agentTrace: [{ node: 'intentClassifier', durationMs: Date.now() - start, status: 'FALLBACK' }],
+      };
+    }
+
+    const tpl = getPromptTemplate('intent_classifier');
+    const prompt = [
+      `User Query: ${wrapUntrustedBlock('query', state.userQuery)}`,
+      state.submittedCode ? `User Submitted Code Present: true (${state.language})` : 'User Submitted Code Present: false',
+      `Hint-First Mode Requested: ${Boolean(state.hintMode)}`,
+    ].join('\n');
+
+    const res = await llm.generateStructured({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      systemInstruction: tpl.system,
+      schema: IntentClassificationSchema,
+      maxOutputTokens: 220,
+      traceId: state.traceId,
+      fallbackValue: fallback,
+    });
+
+    const groundedIntents = new Set(['CONCEPTUAL_DSA', 'PROBLEM_SOLVING', 'PROBLEM_LOOKUP', 'MULTI_CAPABILITY']);
+    const classification = {
+      ...res.data,
+      needsRetrieval: res.data.needsRetrieval || groundedIntents.has(res.data.intent),
+      needsCodeAnalysis: res.data.needsCodeAnalysis || Boolean(state.submittedCode?.trim()),
+      needsValidation: res.data.needsValidation || Boolean(state.executeCode),
+    };
+
+    logAgentAction({
+      traceId: state.traceId,
+      agent: 'IntentClassifier',
+      tool: 'ClassifyIntent',
+      input: state.userQuery.slice(0, 120),
+      output: classification.intent,
+      durationMs: Date.now() - start,
+    });
+    emitStep(state.traceId, 'intentClassifier', { intent: classification.intent });
+
+    return {
+      intentClassification: classification,
+      cumulativeTokens: res.tokens,
+      modelCalls: res.tokens > 0 ? 1 : 0,
+      agentTrace: [{ node: 'intentClassifier', durationMs: Date.now() - start, status: 'SUCCESS', intent: classification.intent }],
+    };
+  }
+
+  // 2. Query Understanding & Planning Node
+  async function queryPlannerNode(state) {
+    const start = Date.now();
+    const fallbackPlan = {
+      problemSummary: neutralizePromptInjection(state.userQuery),
+      constraints: [],
+      inputCharacteristics: '',
+      targetLanguage: state.language || 'python',
+      topics: [],
+      retrievalQueries: [neutralizePromptInjection(state.userQuery).slice(0, 200) || 'data structures algorithms'],
+      outputFormat: state.hintMode ? 'hints' : state.submittedCode ? 'code_review' : 'explanation',
+    };
+
+    if (checkBudgetExceeded(state) || config.geminiApiKeys.length === 0) {
+      emitStep(state.traceId, 'queryPlanner', { topics: fallbackPlan.topics });
+      return {
+        queryPlan: fallbackPlan,
+        agentTrace: [{ node: 'queryPlanner', durationMs: Date.now() - start, status: 'FALLBACK' }],
+      };
+    }
+
+    const tpl = getPromptTemplate('query_planner');
+    const prompt = [
+      `Intent: ${state.intentClassification?.intent || 'CONCEPTUAL_DSA'}`,
+      `Preferred Language: ${state.language || 'python'}`,
+      `Hint Mode: ${Boolean(state.hintMode)}`,
+      `Query: ${wrapUntrustedBlock('query', state.userQuery)}`,
+    ].join('\n');
+
+    const res = await llm.generateStructured({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      systemInstruction: tpl.system,
+      schema: QueryPlanSchema,
+      maxOutputTokens: 320,
+      traceId: state.traceId,
+      fallbackValue: fallbackPlan,
+    });
+
+    logAgentAction({
+      traceId: state.traceId,
+      agent: 'QueryPlanner',
+      tool: 'PlanQuery',
+      input: state.userQuery.slice(0, 120),
+      output: JSON.stringify(res.data.retrievalQueries),
+      durationMs: Date.now() - start,
+    });
+    emitStep(state.traceId, 'queryPlanner', { plan: res.data });
+
+    return {
+      queryPlan: res.data,
+      cumulativeTokens: res.tokens,
+      modelCalls: res.tokens > 0 ? 1 : 0,
+      agentTrace: [{ node: 'queryPlanner', durationMs: Date.now() - start, status: 'SUCCESS' }],
+    };
+  }
+
+  // 3. Hybrid Retrieval Agent Node (pgvector + PostgreSQL FTS + RRF + Parent Expansion)
+  async function retrievalAgentNode(state) {
+    const start = Date.now();
+    const queries = state.queryPlan?.retrievalQueries?.length
+      ? state.queryPlan.retrievalQueries
+      : [state.userQuery];
+    const primaryQuery = queries.join(' ');
+
+    try {
+      let queryVector = null;
+      if (state.retrievalMode !== 'lexical') {
+        queryVector = await embeddingProvider.embedQuery(primaryQuery);
       }
+
+      const mergedFilters = {
+        ...(state.filters || {}),
+      };
+      if (!mergedFilters.language && state.language && state.language !== 'agnostic') {
+        mergedFilters.language = state.language;
+      }
+
+      const chunks = await vectorStore.hybridSearch(primaryQuery, queryVector, {
+        mode: state.retrievalMode || 'hybrid',
+        filters: mergedFilters,
+        finalTopK: config.retrievalFinalTopK,
+      });
+
+      const contextText = buildAgentContext({
+        problemStatement: state.userQuery,
+        constraints: state.queryPlan?.constraints || [],
+        language: state.language,
+        retrievedChunks: chunks,
+        conversationSummary: state.conversationSummary,
+      });
+
+      logAgentAction({
+        traceId: state.traceId,
+        agent: 'RetrievalAgent',
+        tool: 'HybridSearch',
+        input: primaryQuery.slice(0, 120),
+        output: `Retrieved ${chunks.length} chunks (${state.retrievalMode || 'hybrid'})`,
+        durationMs: Date.now() - start,
+      });
+      emitStep(state.traceId, 'retrievalAgent', { chunkCount: chunks.length });
+
+      return {
+        retrievedChunks: chunks,
+        retrievedContext: contextText,
+        citations: chunks.map((c) => ({
+          citationId: c.citationId,
+          title: c.title,
+          heading: c.heading,
+          score: c.finalScore,
+          sourceUrl: c.sourceUrl,
+        })),
+        agentTrace: [{ node: 'retrievalAgent', durationMs: Date.now() - start, status: 'SUCCESS', chunkCount: chunks.length }],
+      };
+    } catch (err) {
+      logger.warn({ event: 'retrieval_agent_failed', traceId: state.traceId, error: err.message });
+      emitStep(state.traceId, 'retrievalAgent', { chunkCount: 0, warning: err.message });
+      return {
+        retrievedChunks: [],
+        retrievedContext: '',
+        agentTrace: [{ node: 'retrievalAgent', durationMs: Date.now() - start, status: 'DEGRADED', error: err.message }],
+      };
     }
   }
-  throw lastError;
-}
 
-// Node 1: Supervisor Router Agent
-async function supervisorNode(state) {
-  const { userQuery, traceId } = state;
-  const startTime = Date.now();
-  try {
-    const response = await generateContentWithFallback(
-      [{ role: 'user', parts: [{ text: `Analyze user intent and choose route: "RETRIEVE", "ANALYZE_CODE", or "BOTH". Respond ONLY with one string.\n\nUser Question: ${userQuery}` }] }],
-      { systemInstruction: "You are a Supervisor Agent routing queries. Respond strictly with RETRIEVE, ANALYZE_CODE, or BOTH.", maxOutputTokens: 10 }
-    );
+  // 4. DSA Problem-Solving Agent Node
+  async function problemSolverNode(state) {
+    const start = Date.now();
+    const budgetErr = checkBudgetExceeded(state);
+    if (budgetErr) {
+      return {
+        problemSolution: {
+          recognizedPatterns: [],
+          approachSummary: budgetErr,
+          alternativeApproaches: [],
+          pseudocode: '',
+          implementation: '',
+          timeComplexity: '',
+          spaceComplexity: '',
+          progressiveHints: [],
+          edgeCases: [],
+        },
+        agentTrace: [{ node: 'problemSolver', durationMs: Date.now() - start, status: 'BUDGET_STOP' }],
+      };
+    }
 
-    const route = response.text?.trim().toUpperCase() || "BOTH";
-    const validRoute = ["RETRIEVE", "ANALYZE_CODE", "BOTH"].includes(route) ? route : "BOTH";
-    const tokens = response.usageMetadata?.totalTokenCount || 50;
+    const tpl = getPromptTemplate('problem_solver');
+    const context = buildAgentContext({
+      problemStatement: state.userQuery,
+      constraints: state.queryPlan?.constraints || [],
+      language: state.language || 'python',
+      retrievedChunks: state.retrievedChunks || [],
+      conversationSummary: state.conversationSummary,
+    });
+
+    const res = await llm.generateStructured({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `${context}\n\nTarget Language: ${state.language || 'python'}\nHint-First Mode: ${Boolean(state.hintMode)} (Reveal full solution: ${Boolean(state.revealSolution)})`,
+            },
+          ],
+        },
+      ],
+      systemInstruction: tpl.system,
+      schema: ProblemSolutionSchema,
+      maxOutputTokens: 1300,
+      traceId: state.traceId,
+      fallbackValue: {
+        recognizedPatterns: state.queryPlan?.topics || [],
+        approachSummary: 'Fallback summary due to model rate limit or structured parse failure.',
+        alternativeApproaches: [],
+        pseudocode: '',
+        implementation: '',
+        timeComplexity: 'Pending analysis',
+        spaceComplexity: 'Pending analysis',
+        progressiveHints: ['Identify the core invariant and constraint bounds first.'],
+        edgeCases: generateConstraintEdgeCases(state.queryPlan?.constraints || []),
+      },
+    });
 
     logAgentAction({
-      traceId,
-      agent: 'Supervisor',
-      tool: 'RouteDecision',
-      input: userQuery,
-      output: validRoute,
-      durationMs: Date.now() - startTime,
+      traceId: state.traceId,
+      agent: 'ProblemSolver',
+      tool: 'SolveDSA',
+      input: state.userQuery.slice(0, 120),
+      output: (res.data.recognizedPatterns || []).join(', '),
+      durationMs: Date.now() - start,
     });
+    emitStep(state.traceId, 'problemSolver', { patterns: res.data.recognizedPatterns });
 
-    return { nextRoute: validRoute, cumulativeTokens: tokens };
-  } catch (err) {
-    console.error("Supervisor Agent error:", err.message || err);
-    return { nextRoute: "BOTH", cumulativeTokens: 50 };
+    return {
+      problemSolution: res.data,
+      cumulativeTokens: res.tokens,
+      modelCalls: res.tokens > 0 ? 1 : 0,
+      agentTrace: [{ node: 'problemSolver', durationMs: Date.now() - start, status: 'SUCCESS' }],
+    };
   }
-}
 
-// Node 2: Retriever Agent (Pinecone RAG)
-async function retrieverAgentNode(state) {
-  const { userQuery, traceId } = state;
-  const startTime = Date.now();
-  try {
-    const embeddings = new Gemini768Embeddings({
-      modelName: EMBEDDING_MODEL,
+  // 5. Code Analysis & Debugging Agent Node
+  async function codeAnalyzerNode(state) {
+    const start = Date.now();
+    const code = state.submittedCode || state.problemSolution?.implementation || '';
+    if (!code.trim()) {
+      return {
+        agentTrace: [{ node: 'codeAnalyzer', durationMs: Date.now() - start, status: 'SKIPPED' }],
+      };
+    }
+
+    const budgetErr = checkBudgetExceeded(state);
+    if (budgetErr) {
+      return {
+        codeAnalysis: {
+          logicalBugs: [budgetErr],
+          timeComplexity: '',
+          spaceComplexity: '',
+          edgeCases: [],
+          optimizationTips: [],
+          correctedCode: '',
+        },
+        agentTrace: [{ node: 'codeAnalyzer', durationMs: Date.now() - start, status: 'BUDGET_STOP' }],
+      };
+    }
+
+    const tpl = getPromptTemplate('code_analyzer');
+    const prompt = [
+      `Language: ${state.language || 'python'}`,
+      `User Request: ${wrapUntrustedBlock('query', state.userQuery)}`,
+      `Submitted Code:\n${wrapUntrustedBlock('code', code)}`,
+    ].join('\n\n');
+
+    const res = await llm.generateStructured({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      systemInstruction: tpl.system,
+      schema: CodeAnalysisSchema,
+      maxOutputTokens: 1000,
+      traceId: state.traceId,
+      fallbackValue: {
+        logicalBugs: [],
+        timeComplexity: 'Could not evaluate statically due to upstream limit.',
+        spaceComplexity: 'Could not evaluate statically due to upstream limit.',
+        edgeCases: generateConstraintEdgeCases(state.queryPlan?.constraints || []),
+        optimizationTips: [],
+        correctedCode: '',
+      },
     });
-
-    const queryVector = await embeddings.embedQuery(userQuery);
-    const pinecone = new Pinecone({ apiKey: process.env.PINECONE_API_KEY });
-    const pineconeIndex = pinecone.Index(process.env.PINECONE_INDEX_NAME);
-
-    const searchResults = await pineconeIndex.query({
-      topK: 6,
-      vector: queryVector,
-      includeMetadata: true,
-    });
-
-    const context = (searchResults.matches || [])
-      .map(match => match.metadata?.text || '')
-      .filter(Boolean)
-      .join("\n\n---\n\n");
-
-    const sanitizedContext = sanitizeText(context);
 
     logAgentAction({
-      traceId,
-      agent: 'Retriever',
-      tool: 'PineconeQuery',
-      input: userQuery,
-      output: `Retrieved ${searchResults.matches?.length || 0} document matches`,
-      durationMs: Date.now() - startTime,
-    });
-
-    return { retrievedContext: sanitizedContext };
-  } catch (error) {
-    console.error("Retriever Agent error:", error.message || error);
-    return { retrievedContext: "" };
-  }
-}
-
-// Node 3: Code & Complexity Analyzer Agent
-async function codeAnalyzerAgentNode(state) {
-  const { userQuery, traceId, cumulativeTokens } = state;
-  const startTime = Date.now();
-
-  if (cumulativeTokens > MAX_TOKEN_BUDGET) {
-    return { codeAnalysis: "⚠️ Per-request token cap reached. Terminating early for cost control." };
-  }
-
-  try {
-    const response = await generateContentWithFallback(
-      [{ role: 'user', parts: [{ text: userQuery }] }],
-      {
-        systemInstruction: `You are an expert Algorithm & Complexity Engineer. Be crisp and concise:
-1. Optimal Data Structure Choice.
-2. Big-O Time & Space Complexity.
-3. Clean Code Solution in Python/C++.`,
-        maxOutputTokens: 1000,
-      }
-    );
-
-    const output = sanitizeText(response.text || "");
-    const tokens = response.usageMetadata?.totalTokenCount || 200;
-
-    logAgentAction({
-      traceId,
+      traceId: state.traceId,
       agent: 'CodeAnalyzer',
-      tool: 'GeminiComplexityAnalysis',
-      input: userQuery,
-      output: output.substring(0, 100) + "...",
-      durationMs: Date.now() - startTime,
+      tool: 'AnalyzeCode',
+      input: code.slice(0, 120),
+      output: `${res.data.timeComplexity} | bugs=${res.data.logicalBugs.length}`,
+      durationMs: Date.now() - start,
+    });
+    emitStep(state.traceId, 'codeAnalyzer', { timeComplexity: res.data.timeComplexity });
+
+    return {
+      codeAnalysis: res.data,
+      cumulativeTokens: res.tokens,
+      modelCalls: res.tokens > 0 ? 1 : 0,
+      agentTrace: [{ node: 'codeAnalyzer', durationMs: Date.now() - start, status: 'SUCCESS' }],
+    };
+  }
+
+  // 6. Validation Agent Node (Static Consistency + Grounding + Isolated Sandbox Execution)
+  async function validatorNode(state) {
+    const start = Date.now();
+    const notes = [];
+    const codeToValidate = state.submittedCode || state.problemSolution?.implementation || '';
+
+    const timeComplexity = state.codeAnalysis?.timeComplexity || state.problemSolution?.timeComplexity || '';
+    const constraintsText = (state.queryPlan?.constraints || []).join(' ');
+    if (constraintsText.includes('10^5') && /O\s*\(\s*N\s*\^\s*2|O\s*\(\s*N\s*\*\s*N/i.test(timeComplexity)) {
+      notes.push('Complexity warning: O(N^2) solution may Time Limit Exceed (TLE) for N <= 10^5.');
+    }
+
+    let executionSummary = null;
+    let executionStatus = 'not_run';
+
+    if (state.executeCode && codeToValidate.trim()) {
+      if (state.guardrailReport?.unsafeCodeForSandbox) {
+        executionStatus = 'blocked_by_guardrail';
+        notes.push('Runtime sandbox execution blocked by guardrail: restricted OS/env/network API detected in code.');
+      } else {
+        try {
+          executionSummary = await sandboxRunner({
+            code: codeToValidate,
+            language: state.language || 'python',
+            problemKey: state.problemKey,
+            traceId: state.traceId,
+          });
+          executionStatus = executionSummary.executionStatus;
+          if (executionSummary.staticOnly) {
+            notes.push(executionSummary.message);
+          }
+        } catch (err) {
+          executionStatus = 'error';
+          notes.push(`Sandbox execution error: ${err.message}`);
+        }
+      }
+    } else {
+      notes.push('Runtime execution was not requested; validation reflects static & complexity consistency checks only.');
+    }
+
+    const validationResult = {
+      staticConsistent: notes.every((n) => !n.startsWith('Complexity warning')),
+      groundingChecked: true,
+      executionStatus,
+      notes,
+      executionSummary,
+    };
+
+    emitStep(state.traceId, 'validator', { executionStatus });
+    return {
+      validationResult,
+      agentTrace: [{ node: 'validator', durationMs: Date.now() - start, status: 'SUCCESS', executionStatus }],
+    };
+  }
+
+  // 7. Response Synthesis Node
+  async function synthesizerNode(state) {
+    const start = Date.now();
+    const tpl = getPromptTemplate('synthesizer');
+
+    const context = buildAgentContext({
+      problemStatement: state.userQuery,
+      constraints: state.queryPlan?.constraints || [],
+      language: state.language || 'python',
+      retrievedChunks: state.retrievedChunks || [],
+      conversationSummary: state.conversationSummary,
+      toolOutputs: {
+        intent: state.intentClassification?.intent,
+        hintMode: Boolean(state.hintMode),
+        revealSolution: Boolean(state.revealSolution),
+        problemSolution: state.problemSolution,
+        codeAnalysis: state.codeAnalysis,
+        validationResult: state.validationResult,
+      },
     });
 
-    return { codeAnalysis: output, cumulativeTokens: tokens };
-  } catch (error) {
-    console.error("CodeAnalyzer Agent error:", error.message || error);
-    return { codeAnalysis: "" };
-  }
-}
+    let answer = '';
+    let tokens = 0;
 
-// Node 4: Synthesizer Agent
-async function synthesizerAgentNode(state) {
-  const { userQuery, retrievedContext, codeAnalysis, history, traceId, cumulativeTokens } = state;
-  const startTime = Date.now();
-
-  if (cumulativeTokens > MAX_TOKEN_BUDGET) {
-    return { finalAnswer: "⚠️ Request reached maximum token budget cap (8000 tokens)." };
-  }
-
-  try {
-    const prompt = `User Query: ${userQuery}\n\nDocument Context:\n${retrievedContext || 'N/A'}\n\nAlgorithm Analysis:\n${codeAnalysis || 'N/A'}`;
-
-    const currentHistory = [{ role: 'user', parts: [{ text: prompt }] }];
-
-    const response = await generateContentWithFallback(
-      currentHistory,
-      {
-        systemInstruction: `You are a Senior Data Structure & Algorithm Expert.
-Synthesize document context and algorithmic analysis into a clear, direct, well-formatted response. Keep it concise so it renders instantly.`,
-        maxOutputTokens: 1500,
+    if (!checkBudgetExceeded(state) && config.geminiApiKeys.length > 0) {
+      try {
+        const res = await llm.generate({
+          contents: [{ role: 'user', parts: [{ text: context }] }],
+          systemInstruction: tpl.system,
+          maxOutputTokens: 1600,
+          temperature: 0.2,
+          traceId: state.traceId,
+        });
+        answer = neutralizePromptInjection(res.text);
+        tokens = res.tokens;
+      } catch (err) {
+        logger.warn({ event: 'synthesizer_llm_fallback', traceId: state.traceId, error: err.message });
       }
-    );
+    }
 
-    const answer = sanitizeText(response.text || "Could not generate final response.");
-    const tokens = response.usageMetadata?.totalTokenCount || 300;
+    // Deterministic structured synthesis fallback if LLM is offline/rate-limited
+    if (!answer) {
+      const parts = [`### DSA Analysis (${state.intentClassification?.intent || 'GENERAL'})`];
+      if (state.problemSolution?.approachSummary) {
+        parts.push(`**Approach:** ${state.problemSolution.approachSummary}`);
+      }
+      if (state.hintMode && !state.revealSolution && state.problemSolution?.progressiveHints?.length) {
+        parts.push(`**Progressive Hints:**\n${state.problemSolution.progressiveHints.map((h, i) => `${i + 1}. ${h}`).join('\n')}`);
+      } else if (state.problemSolution?.implementation) {
+        parts.push(`\`\`\`${state.language || 'python'}\n${state.problemSolution.implementation}\n\`\`\``);
+      }
+      if (state.codeAnalysis?.timeComplexity) {
+        parts.push(`**Complexity:** Time \`${state.codeAnalysis.timeComplexity}\` | Space \`${state.codeAnalysis.spaceComplexity}\``);
+      }
+      if (state.retrievedChunks?.length) {
+        parts.push(`**Grounded Sources:** ${state.retrievedChunks.map((c) => `[${c.citationId}]`).join(', ')}`);
+      }
+      if (state.validationResult?.notes?.length) {
+        parts.push(`**Validation:** ${state.validationResult.notes.join(' ')}`);
+      }
+      answer = parts.join('\n\n');
+    }
 
+    const guardedOutput = applyOutputGuardrail({
+      answer,
+      retrievedChunks: state.retrievedChunks || [],
+      validationResult: state.validationResult,
+    });
+    answer = guardedOutput.answer;
+    const citationAudit = guardedOutput.citationAudit;
     const updatedHistory = [
-      ...(history || []),
-      { role: 'user', parts: [{ text: userQuery }] },
-      { role: 'model', parts: [{ text: answer }] }
+      ...(state.history || []).slice(-8),
+      { role: 'user', parts: [{ text: state.userQuery }] },
+      { role: 'model', parts: [{ text: answer }] },
     ];
 
-    logAgentAction({
-      traceId,
-      agent: 'Synthesizer',
-      tool: 'FinalSynthesis',
-      input: userQuery,
-      output: answer.substring(0, 100) + "...",
-      durationMs: Date.now() - startTime,
+    // Update conversation summary concisely without growing history unboundedly
+    const nextSummary = `Recent topics: ${(state.queryPlan?.topics || []).join(', ') || 'DSA'}. Last query: ${state.userQuery.slice(0, 140)}`;
+
+    await checkpointer.ensureConversation({
+      conversationId: state.threadId,
+      userId: state.userId || 'anonymous',
+      mode: state.hintMode ? 'hint_first' : 'standard',
+      preferredLanguage: state.language || 'python',
+      title: String(state.userQuery || 'DSA Session').slice(0, 80),
+    });
+    await checkpointer.recordTurn({
+      conversationId: state.threadId,
+      traceId: state.traceId,
+      role: 'user',
+      content: state.userQuery,
+      intent: state.intentClassification?.intent,
+    });
+    await checkpointer.recordTurn({
+      conversationId: state.threadId,
+      traceId: state.traceId,
+      role: 'assistant',
+      content: answer,
+      intent: state.intentClassification?.intent,
+      citations: state.citations || [],
+      metadata: { citationAudit, guardrailFlags: guardedOutput.guardrailFlags },
+    });
+    await checkpointer.saveCheckpoint({
+      threadId: state.threadId,
+      statePayload: {
+        summary: nextSummary,
+        lastIntent: state.intentClassification?.intent,
+        language: state.language,
+      },
+      metadata: { traceId: state.traceId },
     });
 
-    return { finalAnswer: answer, history: updatedHistory, cumulativeTokens: tokens };
-  } catch (error) {
-    console.error("Synthesizer Agent error:", error.message || error);
-    const errMsg = error.message || String(error);
-    if (errMsg.includes("429") || errMsg.includes("RESOURCE_EXHAUSTED")) {
-      return { finalAnswer: "⏱️ **Gemini 2.5 Flash Rate Limit Reached (Free Tier)**\n\nGoogle Gemini API Free Tier allows 15 requests/minute. Please wait ~15-30 seconds before sending your next question." };
-    }
-    return { finalAnswer: `An error occurred while compiling the response: ${errMsg}` };
+    emitStep(state.traceId, 'synthesizer', {
+      citationAudit,
+      guardrailFlags: guardedOutput.guardrailFlags,
+    });
+    return {
+      finalAnswer: answer,
+      history: updatedHistory,
+      conversationSummary: nextSummary,
+      cumulativeTokens: tokens,
+      modelCalls: tokens > 0 ? 1 : 0,
+      guardrailReport: {
+        ...(state.guardrailReport || { allowed: true }),
+        outputFlags: guardedOutput.guardrailFlags,
+      },
+      validationResult: {
+        ...(state.validationResult || {}),
+        groundingChecked: true,
+        citationAudit,
+      },
+      agentTrace: [{ node: 'synthesizer', durationMs: Date.now() - start, status: 'SUCCESS' }],
+    };
   }
+
+  // Conditional Routing Functions
+  function routeAfterPlanner(state) {
+    const intent = state.intentClassification || {};
+    if (intent.needsRetrieval && intent.needsCodeAnalysis && !intent.needsProblemSolver) {
+      return ['retrievalAgent', 'codeAnalyzer']; // Parallel execution
+    }
+    if (intent.needsRetrieval) return 'retrievalAgent';
+    if (intent.needsCodeAnalysis) return 'codeAnalyzer';
+    if (intent.needsProblemSolver) return 'problemSolver';
+    return 'synthesizer';
+  }
+
+  function routeAfterRetrieval(state) {
+    const intent = state.intentClassification || {};
+    if (intent.needsProblemSolver) return 'problemSolver';
+    // When !needsProblemSolver && needsCodeAnalysis, routeAfterPlanner already fanned out
+    // ['retrievalAgent', 'codeAnalyzer'] in parallel, so go straight to validator/synthesizer.
+    if (intent.needsValidation || state.executeCode) return 'validator';
+    return 'synthesizer';
+  }
+
+  function routeAfterProblemSolver(state) {
+    const intent = state.intentClassification || {};
+    if (intent.needsCodeAnalysis && !state.codeAnalysis) return 'codeAnalyzer';
+    if (intent.needsValidation || state.executeCode) return 'validator';
+    return 'synthesizer';
+  }
+
+  function routeAfterCodeAnalyzer(state) {
+    const intent = state.intentClassification || {};
+    if (intent.needsValidation || state.executeCode) return 'validator';
+    return 'synthesizer';
+  }
+
+  function routeAfterGuardrail(state) {
+    return state.guardrailReport?.allowed === false ? END : 'intentClassifier';
+  }
+
+  const workflow = new StateGraph(SwarmState)
+    .addNode('inputGuardrail', inputGuardrailNode)
+    .addNode('intentClassifier', intentClassifierNode)
+    .addNode('queryPlanner', queryPlannerNode)
+    .addNode('retrievalAgent', retrievalAgentNode)
+    .addNode('problemSolver', problemSolverNode)
+    .addNode('codeAnalyzer', codeAnalyzerNode)
+    .addNode('validator', validatorNode)
+    .addNode('synthesizer', synthesizerNode)
+    .addEdge(START, 'inputGuardrail')
+    .addConditionalEdges('inputGuardrail', routeAfterGuardrail, ['intentClassifier', END])
+    .addEdge('intentClassifier', 'queryPlanner')
+    .addConditionalEdges('queryPlanner', routeAfterPlanner, [
+      'retrievalAgent',
+      'codeAnalyzer',
+      'problemSolver',
+      'synthesizer',
+    ])
+    .addConditionalEdges('retrievalAgent', routeAfterRetrieval, [
+      'problemSolver',
+      'validator',
+      'synthesizer',
+    ])
+    .addConditionalEdges('problemSolver', routeAfterProblemSolver, ['codeAnalyzer', 'validator', 'synthesizer'])
+    .addConditionalEdges('codeAnalyzer', routeAfterCodeAnalyzer, ['validator', 'synthesizer'])
+    .addEdge('validator', 'synthesizer')
+    .addEdge('synthesizer', END);
+
+  return workflow.compile({
+    recursionLimit: config.recursionLimit,
+  });
 }
 
-// Conditional Routing Logic
-function routeDecision(state) {
-  const route = state.nextRoute;
-  if (route === "RETRIEVE") return "retriever";
-  if (route === "ANALYZE_CODE") return "codeAnalyzer";
-  return "bothBranch";
-}
-
-// Build Multi-Agent LangGraph Workflow with Recursion Limit 15
-const workflow = new StateGraph(SwarmState)
-  .addNode("supervisor", supervisorNode)
-  .addNode("retriever", retrieverAgentNode)
-  .addNode("codeAnalyzer", codeAnalyzerAgentNode)
-  .addNode("synthesizer", synthesizerAgentNode)
-  .addEdge(START, "supervisor")
-  .addConditionalEdges("supervisor", routeDecision, {
-    retriever: "retriever",
-    codeAnalyzer: "codeAnalyzer",
-    bothBranch: "retriever",
-  })
-  .addEdge("retriever", "codeAnalyzer")
-  .addEdge("codeAnalyzer", "synthesizer")
-  .addEdge("synthesizer", END);
-
-export const multiAgentSwarmApp = workflow.compile({
-  recursionLimit: 15,
-});
+export const multiAgentSwarmApp = createMultiAgentSwarm();

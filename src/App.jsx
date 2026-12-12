@@ -1,302 +1,180 @@
 import React, { useState, useEffect } from 'react';
 import Header from './components/Header';
+import ErrorBoundary from './components/ErrorBoundary';
 import GeminiChatView from './components/GeminiChatView';
-import PinterestCard from './components/PinterestCard';
+import ProblemSolverWorkspace from './components/ProblemSolverWorkspace';
+import KnowledgeExplorer from './components/KnowledgeExplorer';
 import AgentGraphVisualizer from './components/AgentGraphVisualizer';
 import McpToolTester from './components/McpToolTester';
 import Pinecone3DCanvas from './components/Pinecone3DCanvas';
-import { Database, Search, X } from 'lucide-react';
+import AuthModal from './components/AuthModal';
+import { authFetch, getStoredUser, getStoredToken, clearAuthSession, logoutRequest } from './utils/apiClient';
+import { X } from 'lucide-react';
 
 const SAMPLE_DSA_CARDS = [
   {
     id: '1',
     title: 'Binary Search Tree (BST) Operations',
     category: 'Trees & Graphs',
-    description: 'A node-based binary tree data structure where left subtree contains keys smaller and right subtree contains keys larger than the root.',
+    description: 'Node-based binary tree where left subtree keys are smaller and right subtree keys are larger.',
     timeComplexity: 'O(log N) avg / O(N) worst',
     spaceComplexity: 'O(N) memory',
     chunkCount: 38,
-    code: `class TreeNode {
-  constructor(val) {
-    this.val = val;
-    this.left = null;
-    this.right = null;
-  }
-}
-
-function insert(root, val) {
-  if (!root) return new TreeNode(val);
-  if (val < root.val) root.left = insert(root.left, val);
-  else root.right = insert(root.right, val);
-  return root;}`,
+    code: `function insert(root, val) {\n  if (!root) return new TreeNode(val);\n  if (val < root.val) root.left = insert(root.left, val);\n  else root.right = insert(root.right, val);\n  return root;\n}`,
   },
   {
     id: '2',
-    title: 'QuickSort & Divide-and-Conquer Partitioning',
+    title: 'QuickSort & Divide-and-Conquer',
     category: 'Sorting Algorithms',
-    description: 'An efficient in-place sorting algorithm using Lomuto or Hoare partitioning around a pivot element.',
+    description: 'Efficient in-place sorting algorithm partitioning around a pivot element.',
     timeComplexity: 'O(N log N) avg / O(N²)',
     spaceComplexity: 'O(log N) stack',
     chunkCount: 29,
-    code: `function partition(arr, low, high) {
-  let pivot = arr[high], i = low - 1;
-  for (let j = low; j < high; j++) {
-    if (arr[j] < pivot) {
-      i++;
-      [arr[i], arr[j]] = [arr[j], arr[i]];
-    }
-  }
-  [arr[i + 1], arr[high]] = [arr[high], arr[i + 1]];
-  return i + 1;
-}`,
+    code: `function partition(arr, low, high) {\n  let pivot = arr[high], i = low - 1;\n  for (let j = low; j < high; j++) {\n    if (arr[j] < pivot) { i++; [arr[i], arr[j]] = [arr[j], arr[i]]; }\n  }\n  [arr[i + 1], arr[high]] = [arr[high], arr[i + 1]];\n  return i + 1;\n}`,
   },
   {
     id: '3',
-    title: 'Graph Traversal: Breadth-First Search (BFS)',
+    title: 'Breadth-First Search (BFS)',
     category: 'Graph Theory',
-    description: 'Explores graph vertices layer-by-layer using a Queue data structure to compute shortest unweighted paths.',
+    description: 'Layer-by-layer graph traversal using a queue for unweighted shortest paths.',
     timeComplexity: 'O(V + E)',
     spaceComplexity: 'O(V) queue',
     chunkCount: 42,
-    code: `function bfs(graph, start) {
-  const visited = new Set([start]);
-  const queue = [start];
-  while (queue.length > 0) {
-    const node = queue.shift();
-    for (const neighbor of graph[node] || []) {
-      if (!visited.has(neighbor)) {
-        visited.add(neighbor);
-        queue.push(neighbor);
-      }
-    }
-  }
-}`,
+    code: `function bfs(graph, start) {\n  const visited = new Set([start]), q = [start];\n  while (q.length) {\n    const u = q.shift();\n    for (const v of graph[u] || []) if (!visited.has(v)) { visited.add(v); q.push(v); }\n  }\n}`,
   },
   {
     id: '4',
-    title: 'Dynamic Programming: 0/1 Knapsack Problem',
+    title: '0/1 Knapsack Dynamic Programming',
     category: 'Dynamic Programming',
-    description: 'Determines the maximum value subset of items given item weights and total knapsack capacity constraint.',
+    description: 'Maximizes subset value under weight capacity constraint W using optimal substructure.',
     timeComplexity: 'O(N × W)',
-    spaceComplexity: 'O(N × W) table',
+    spaceComplexity: 'O(W) 1D DP',
     chunkCount: 35,
-    code: `function knapsack(weights, values, W) {
-  const n = weights.length;
-  const dp = Array.from({ length: n + 1 }, () => Array(W + 1).fill(0));
-  for (let i = 1; i <= n; i++) {
-    for (let w = 1; w <= W; w++) {
-      if (weights[i - 1] <= w) {
-        dp[i][w] = Math.max(values[i - 1] + dp[i - 1][w - weights[i - 1]], dp[i - 1][w]);
-      } else {
-        dp[i][w] = dp[i - 1][w];
-      }
-    }
-  }
-  return dp[n][W];
-}`,
-  },
-  {
-    id: '5',
-    title: 'Heap Priority Queue & Top-K Elements',
-    category: 'Heaps & Queues',
-    description: 'A complete binary tree satisfying max-heap property. Used for Dijkstra shortest path and Priority Queues.',
-    timeComplexity: 'O(N log K)',
-    spaceComplexity: 'O(K) heap',
-    chunkCount: 24,
-    code: `class MinHeap {
-  constructor() { this.heap = []; }
-  push(val) {
-    this.heap.push(val);
-    this._bubbleUp(this.heap.length - 1);
-  }
-  pop() {
-    const top = this.heap[0];
-    const bottom = this.heap.pop();
-    if (this.heap.length > 0) {
-      this.heap[0] = bottom;
-      this._sinkDown(0);
-    }
-    return top;
-  }
-}`,
-  },
-  {
-    id: '6',
-    title: 'Hash Tables & Separate Chaining Collisions',
-    category: 'Data Structures',
-    description: 'Associative array indexing keys via hash function. Collisions resolved with linked list chaining or open addressing.',
-    timeComplexity: 'O(1) avg / O(N) worst',
-    spaceComplexity: 'O(N) buckets',
-    chunkCount: 31,
-    code: `class HashTable {
-  constructor(size = 53) { this.buckets = Array.from({ length: size }, () => []); }
-  _hash(key) {
-    let total = 0;
-    for (let char of key) total = (total * 31 + char.charCodeAt(0)) % this.buckets.length;
-    return total;
-  }
-  set(key, val) {
-    const idx = this._hash(key);
-    this.buckets[idx].push([key, val]);
-  }
-}`,
+    code: `def knapsack(weights, values, W):\n    dp = [0] * (W + 1)\n    for wt, val in zip(weights, values):\n        for w in range(W, wt - 1, -1):\n            dp[w] = max(dp[w], dp[w - wt] + val)\n    return dp[W]`,
   },
 ];
 
 export default function App() {
   const [darkMode, setDarkMode] = useState(true);
   const [activeTab, setActiveTab] = useState('chat');
-  const [searchQuery, setSearchQuery] = useState('');
   const [selectedCard, setSelectedCard] = useState(null);
+  const [chatSeedPrompt, setChatSeedPrompt] = useState('');
+  const [user, setUser] = useState(() => getStoredUser());
+  const [authModalOpen, setAuthModalOpen] = useState(false);
   const [stats, setStats] = useState({
-    indexName: 'kshitij',
+    backend: 'pgvector',
     dimension: 768,
-    totalRecordCount: 227,
+    totalRecordCount: 0,
+    documentsCount: 0,
+    problemsCount: 5,
+    sandboxMode: 'disabled',
   });
 
   useEffect(() => {
-    if (darkMode) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
+    if (darkMode) document.documentElement.classList.add('dark');
+    else document.documentElement.classList.remove('dark');
   }, [darkMode]);
 
   useEffect(() => {
-    fetch('/api/stats')
-      .then((res) => res.json())
-      .then((data) => setStats(data))
+    if (getStoredToken()) {
+      authFetch('/api/v1/auth/me')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.user) setUser(data.user);
+          else {
+            clearAuthSession();
+            setUser(null);
+          }
+        })
+        .catch(() => {});
+    }
+
+    authFetch('/api/v1/stats')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) setStats((prev) => ({ ...prev, ...data }));
+      })
       .catch(() => {});
   }, []);
 
-  const filteredCards = SAMPLE_DSA_CARDS.filter((card) =>
-    card.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    card.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    card.description.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const handleLogout = async () => {
+    await logoutRequest();
+    setUser(null);
+  };
+
+  const launchInChat = (prompt) => {
+    setChatSeedPrompt(prompt);
+    setActiveTab('chat');
+  };
 
   return (
-    <div className="relative min-h-screen bg-[#08090d] text-white flex flex-col font-['Plus_Jakarta_Sans',sans-serif] selection:bg-blue-600 selection:text-white">
-      
-      {/* 3D Vector Orbital Radar Background */}
+    <div className="relative min-h-screen bg-[#07080d] text-white font-sans antialiased">
       <Pinecone3DCanvas />
-
-      {/* Top Header */}
       <Header
         darkMode={darkMode}
         setDarkMode={setDarkMode}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         stats={stats}
+        user={user}
+        onOpenAuth={() => setAuthModalOpen(true)}
+        onLogout={handleLogout}
       />
 
-      {/* Main View Area */}
-      <main className="flex-1 relative z-10">
-        {/* Main Gemini AI Chat Page */}
-        {activeTab === 'chat' && <GeminiChatView />}
-
-        {/* Pinterest Feed Tab */}
-        {activeTab === 'feed' && (
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-            {/* Index Banner */}
-            <div className="bg-[#0e1017]/90 border border-zinc-800 rounded-2xl p-6 mb-8 shadow-xl backdrop-blur-md">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <div className="p-3 rounded-xl bg-blue-600 text-white shadow-md shadow-blue-600/30">
-                    <Database className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-lg font-bold tracking-tight text-white">
-                        DSA Knowledge Base
-                      </h2>
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg text-[10px] font-mono font-bold bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                        768 Dims
-                      </span>
-                    </div>
-                    <p className="text-xs text-zinc-400 mt-0.5">
-                      Embedded with <code className="font-mono text-zinc-300">gemini-embedding-001</code> ({stats.totalRecordCount} total PDF document chunks)
-                    </p>
-                  </div>
-                </div>
-
-                <div className="relative max-w-xs w-full">
-                  <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-                  <input
-                    type="text"
-                    placeholder="Filter cards..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-10 pr-4 py-2 text-xs bg-zinc-950 border border-zinc-800 rounded-xl text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Pinterest Masonry Grid */}
-            <div className="masonry-grid">
-              {filteredCards.map((card) => (
-                <PinterestCard
-                  key={card.id}
-                  card={card}
-                  onSelectCard={setSelectedCard}
-                  onAnalyzeCode={() => setActiveTab('chat')}
-                  onAskAboutTopic={() => setActiveTab('chat')}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* LangGraph Workflow Visualizer Tab */}
-        {activeTab === 'graph' && (
-          <AgentGraphVisualizer
-            onRunSimulatedQuery={() => setActiveTab('chat')}
-          />
-        )}
-
-        {/* MCP Tools Tester Tab */}
-        {activeTab === 'mcp' && <McpToolTester />}
+      <main className="relative z-10 pb-12">
+        <ErrorBoundary>
+          {activeTab === 'chat' && (
+            <GeminiChatView
+              initialPrompt={chatSeedPrompt}
+              user={user}
+              onOpenAuth={() => setAuthModalOpen(true)}
+            />
+          )}
+          {activeTab === 'workspace' && <ProblemSolverWorkspace />}
+          {activeTab === 'feed' && (
+            <KnowledgeExplorer
+              cards={SAMPLE_DSA_CARDS}
+              stats={stats}
+              user={user}
+              onOpenAuth={() => setAuthModalOpen(true)}
+              onSelectCard={setSelectedCard}
+              onAskTopic={(title) => launchInChat(`Explain ${title} with complexity and example code.`)}
+            />
+          )}
+          {activeTab === 'graph' && <AgentGraphVisualizer onRunSimulatedQuery={launchInChat} />}
+          {activeTab === 'mcp' && <McpToolTester />}
+        </ErrorBoundary>
       </main>
 
-      {/* Modal Inspector for Selected Card */}
+      <AuthModal
+        isOpen={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthSuccess={(session) => setUser(session.user)}
+      />
+
       {selectedCard && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md">
-          <div className="bg-[#0e1017] border border-zinc-800 rounded-2xl p-6 sm:p-8 max-w-2xl w-full shadow-2xl relative max-h-[90vh] overflow-y-auto">
-            <button
-              onClick={() => setSelectedCard(null)}
-              className="absolute top-4 right-4 p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-zinc-900"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg text-[10px] font-mono font-bold bg-blue-500/10 text-blue-400 border border-blue-500/20 mb-3">
-              {selectedCard.category}
-            </span>
-
-            <h2 className="text-2xl font-bold text-white mb-2">
-              {selectedCard.title}
-            </h2>
-
-            <p className="text-xs text-zinc-400 leading-relaxed mb-6">
-              {selectedCard.description}
-            </p>
-
-            {selectedCard.code && (
-              <div className="bg-zinc-950 text-zinc-200 p-4 rounded-xl font-mono text-xs overflow-x-auto border border-zinc-800 mb-6">
-                <pre>{selectedCard.code}</pre>
-              </div>
-            )}
-
-            <div className="flex gap-3">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="max-w-xl w-full rounded-3xl bg-[#0e1017] border border-zinc-800 p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">{selectedCard.title}</h3>
+              <button onClick={() => setSelectedCard(null)} className="p-1.5 rounded-lg hover:bg-zinc-800">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-zinc-400">{selectedCard.description}</p>
+            <pre className="p-3.5 rounded-2xl bg-zinc-950 border border-zinc-800 font-mono text-xs text-emerald-300 overflow-x-auto">
+              {selectedCard.code}
+            </pre>
+            <div className="flex justify-end gap-2">
               <button
                 onClick={() => {
+                  const title = selectedCard.title;
                   setSelectedCard(null);
-                  setActiveTab('chat');
+                  launchInChat(`Explain ${title} step by step.`);
                 }}
-                className="flex-1 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-all shadow-lg shadow-blue-600/30"
+                className="px-4 py-2 rounded-xl bg-blue-600 text-xs font-bold"
               >
-                Open in Chat Studio
+                Explore in Chat
               </button>
             </div>
           </div>

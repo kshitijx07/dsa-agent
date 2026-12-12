@@ -47,3 +47,13 @@ output "github_actions_role_arn" {
   description = "AWS IAM OIDC Role ARN for GitHub Actions"
   value       = module.iam_oidc.github_actions_role_arn
 }
+
+output "rds_postgres_endpoint" {
+  description = "Amazon RDS PostgreSQL 16 (pgvector) Endpoint"
+  value       = module.rds_postgres.db_endpoint
+}
+
+output "rds_postgres_secret_arn" {
+  description = "AWS Secrets Manager ARN for RDS PostgreSQL Master Credentials"
+  value       = module.rds_postgres.db_master_secret_arn
+}

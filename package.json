@@ -1,7 +1,7 @@
 {
   "name": "dsa-multi-agent-swarm",
-  "version": "2.0.0",
-  "description": "Multi-Agent LangGraph Swarm & MCP Server for Data Structures & Algorithms with Pinecone RAG and Gemini 2.5 Flash",
+  "version": "3.0.0",
+  "description": "Production-Grade Multi-Agent DSA Intelligence Platform with PostgreSQL/pgvector Hybrid RAG, LangGraph Swarm, MCP Server, Isolated Code Execution, and AWS EKS/Terraform Infrastructure",
   "type": "module",
   "main": "backend/server.js",
   "scripts": {
@@ -9,11 +9,22 @@
     "build": "vite build",
     "preview": "vite preview",
     "server": "node backend/server.js",
+    "worker": "node ingestion/worker.js",
     "mcp": "node backend/mcp-server.js",
+    "migrate": "node db/migrate.js",
     "index": "node core/indexer.js",
-    "chat": "node core/cliQuery.js"
+    "migrate:pinecone": "node ingestion/migratePineconeToPg.js",
+    "chat": "node core/cliQuery.js",
+    "eval": "node eval/runEval.js",
+    "lint": "node scripts/lint.js",
+    "test": "node --test tests/unit/*.test.js tests/adversarial/*.test.js",
+    "test:unit": "node --test tests/unit/*.test.js",
+    "test:adversarial": "node --test tests/adversarial/*.test.js",
+    "test:integration": "node --test tests/integration/*.test.js",
+    "test:e2e": "node --test tests/e2e/*.test.js"
   },
   "dependencies": {
+    "@aws-sdk/client-sqs": "^3.750.0",
     "@google/genai": "^0.2.0",
     "@langchain/community": "^0.3.36",
     "@langchain/core": "^0.3.40",
@@ -25,12 +36,17 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.1.0",
+    "ioredis": "^5.5.0",
     "lucide-react": "^0.475.0",
     "pdf-parse": "^1.1.1",
+    "pg": "^8.13.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "readline-sync": "^1.4.10",
-    "winston": "^3.17.0"
+    "winston": "^3.17.0",
+    "zod": "^3.24.2"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.7",

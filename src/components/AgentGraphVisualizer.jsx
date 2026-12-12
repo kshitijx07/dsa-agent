@@ -1,243 +1,145 @@
 import React, { useState } from 'react';
-import { Bot, ArrowRight, Database, Code, CheckCircle2, Play, RefreshCw, Cpu, Layers } from 'lucide-react';
+import { Bot, Database, Code, CheckCircle2, Play, Cpu, Layers, ShieldCheck, Compass } from 'lucide-react';
+
+const NODES = [
+  {
+    id: 'intentClassifier',
+    title: '1. Intent Classifier',
+    role: 'Supervisor Router',
+    icon: Bot,
+    description: 'Classifies into CONCEPTUAL_DSA, PROBLEM_SOLVING, CODE_ANALYSIS, DEBUGGING, PROBLEM_LOOKUP, or MULTI_CAPABILITY.',
+  },
+  {
+    id: 'queryPlanner',
+    title: '2. Query Planner',
+    role: 'Constraints & Retrieval Plan',
+    icon: Compass,
+    description: 'Extracts problem constraints, input traits, target language (C++/Java/Python/JS), topics, and 1-3 retrieval queries.',
+  },
+  {
+    id: 'retrievalAgent',
+    title: '3. Retrieval Agent',
+    role: 'pgvector + FTS + RRF',
+    icon: Database,
+    description: 'Runs dense cosine similarity + PostgreSQL tsvector GIN lexical search, fuses via RRF, reranks, and expands parent sections.',
+  },
+  {
+    id: 'problemSolver',
+    title: '4. Problem Solver',
+    role: 'Algorithmic Reasoning',
+    icon: Cpu,
+    description: 'Identifies patterns, compares trade-offs, produces pseudocode, multi-language code, and 3 progressive hints.',
+  },
+  {
+    id: 'codeAnalyzer',
+    title: '5. Code Analyzer',
+    role: 'Debugging & Big-O',
+    icon: Code,
+    description: 'Evaluates untrusted user code for logical bugs, unhandled edge cases, time/space complexity, and optimizations.',
+  },
+  {
+    id: 'validator',
+    title: '6. Validation Agent',
+    role: 'Consistency & Sandbox',
+    icon: ShieldCheck,
+    description: 'Checks complexity/constraint consistency, citation grounding, and executes isolated Docker sandbox checks when enabled.',
+  },
+  {
+    id: 'synthesizer',
+    title: '7. Synthesizer & Checkpoint',
+    role: 'PgCheckpointer + Output',
+    icon: CheckCircle2,
+    description: 'Synthesizes verified Markdown with [source:chunk] citations, honors Hint-First mode, and saves PostgreSQL state checkpoints.',
+  },
+];
 
 export default function AgentGraphVisualizer({ onRunSimulatedQuery }) {
-  const [selectedNode, setSelectedNode] = useState('supervisor');
-  const [testQuery, setTestQuery] = useState('How does Binary Search Tree insertion work with time complexity?');
-  const [isRunning, setIsRunning] = useState(false);
+  const [selectedNode, setSelectedNode] = useState('intentClassifier');
+  const [testQuery, setTestQuery] = useState('Solve 0/1 Knapsack and validate Python solution');
   const [activeStep, setActiveStep] = useState(null);
+  const [isRunning, setIsRunning] = useState(false);
 
-  const nodes = [
-    {
-      id: 'start',
-      title: 'START',
-      role: 'Graph Entry Point',
-      icon: Play,
-      description: 'Receives user query and initial conversation state array.',
-      color: 'bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-white',
-    },
-    {
-      id: 'supervisor',
-      title: 'Supervisor Router Agent',
-      role: 'Intent Classifier & Coordinator',
-      icon: Bot,
-      description: 'Uses Gemini 2.5 Flash to route query to RETRIEVE, ANALYZE_CODE, or BOTH.',
-      color: 'bg-black text-white dark:bg-white dark:text-black',
-    },
-    {
-      id: 'retriever',
-      title: 'Retriever Agent',
-      role: 'Pinecone Vector Search (768-dim)',
-      icon: Database,
-      description: 'Generates 768-dim embeddings using gemini-embedding-001 and queries Pinecone index kshitij.',
-      color: 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-black',
-    },
-    {
-      id: 'codeAnalyzer',
-      title: 'Code Analyzer Agent',
-      role: 'Big-O & Algorithm Engineer',
-      icon: Code,
-      description: 'Formulates optimal data structures, Time Complexity O(...), Space Complexity, and edge cases.',
-      color: 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-black',
-    },
-    {
-      id: 'synthesizer',
-      title: 'Synthesizer Agent',
-      role: 'Response Generator',
-      icon: Cpu,
-      description: 'Merges document context and algorithmic analysis into a clean final response.',
-      color: 'bg-black text-white dark:bg-white dark:text-black',
-    },
-    {
-      id: 'end',
-      title: 'END',
-      role: 'Graph Execution Complete',
-      icon: CheckCircle2,
-      description: 'Returns final answer string and appends to state conversation history.',
-      color: 'bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-white',
-    },
-  ];
-
-  const handleRunSimulation = () => {
+  const handleSimulate = () => {
     setIsRunning(true);
-    setActiveStep('start');
-    
-    setTimeout(() => setActiveStep('supervisor'), 600);
-    setTimeout(() => setActiveStep('retriever'), 1200);
-    setTimeout(() => setActiveStep('codeAnalyzer'), 1800);
-    setTimeout(() => setActiveStep('synthesizer'), 2400);
-    setTimeout(() => {
-      setActiveStep('end');
-      setIsRunning(false);
-      onRunSimulatedQuery(testQuery);
-    }, 3000);
+    NODES.forEach((n, i) => {
+      setTimeout(() => {
+        setActiveStep(n.id);
+        setSelectedNode(n.id);
+        if (i === NODES.length - 1) {
+          setIsRunning(false);
+          if (onRunSimulatedQuery) onRunSimulatedQuery(testQuery);
+        }
+      }, i * 450);
+    });
   };
 
-  const currentNodeObj = nodes.find((n) => n.id === selectedNode) || nodes[1];
+  const activeObj = NODES.find((n) => n.id === selectedNode) || NODES[0];
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      {/* Top Banner */}
-      <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-6 mb-8 shadow-sm">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <Layers className="w-5 h-5 text-black dark:text-white" />
-              <h2 className="text-xl font-bold text-zinc-900 dark:text-white">
-                LangGraph Multi-Agent StateGraph Workflow
-              </h2>
-            </div>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Interactive visualizer of compiled <code className="font-mono text-black dark:text-white">multiAgentSwarmApp</code> pipeline.
-            </p>
-          </div>
-
-          {/* Quick Simulation Input */}
-          <div className="flex items-center gap-2 w-full md:w-auto">
-            <input
-              type="text"
-              value={testQuery}
-              onChange={(e) => setTestQuery(e.target.value)}
-              placeholder="Enter test prompt..."
-              className="flex-1 md:w-72 px-3.5 py-2 text-xs bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-full text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-400"
-            />
-            <button
-              onClick={handleRunSimulation}
-              disabled={isRunning}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-black hover:bg-zinc-800 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-black text-xs font-semibold shadow-sm transition-all disabled:opacity-50 whitespace-nowrap"
-            >
-              {isRunning ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-              <span>{isRunning ? 'Stepping...' : 'Simulate Graph'}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Visual Graph Diagram */}
-      <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-8 mb-8 shadow-sm">
-        <h3 className="text-xs font-mono font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 mb-6">
-          Compiled Graph Nodes & Flow
-        </h3>
-
-        <div className="flex flex-col lg:flex-row items-center justify-between gap-4 overflow-x-auto pb-4">
-          {nodes.map((node, index) => {
-            const Icon = node.icon;
-            const isSelected = selectedNode === node.id;
-            const isActive = activeStep === node.id;
-
-            return (
-              <React.Fragment key={node.id}>
-                {/* Node Box */}
-                <div
-                  onClick={() => setSelectedNode(node.id)}
-                  className={`relative flex-1 min-w-[170px] p-4 rounded-2xl border transition-all cursor-pointer ${
-                    isActive
-                      ? 'ring-2 ring-black dark:ring-white scale-105 shadow-md'
-                      : isSelected
-                      ? 'border-zinc-900 dark:border-white bg-zinc-50 dark:bg-zinc-900/50 shadow-sm'
-                      : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 hover:border-zinc-400'
-                  }`}
-                >
-                  {isActive && (
-                    <span className="absolute -top-2 right-3 flex h-3 w-3">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
-                    </span>
-                  )}
-
-                  <div className="flex items-center gap-2.5 mb-2">
-                    <div className={`p-2 rounded-xl ${node.color}`}>
-                      <Icon className="w-4 h-4" />
-                    </div>
-                    <span className="text-xs font-mono font-bold text-zinc-900 dark:text-white">
-                      {node.title}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 line-clamp-1">
-                    {node.role}
-                  </p>
-                </div>
-
-                {/* Arrow Divider */}
-                {index < nodes.length - 1 && (
-                  <div className="hidden lg:flex items-center justify-center text-zinc-300 dark:text-zinc-700">
-                    <ArrowRight className="w-5 h-5" />
-                  </div>
-                )}
-              </React.Fragment>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Selected Node Details Inspector */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="md:col-span-2 bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-6 shadow-sm">
-          <div className="flex items-center gap-3 mb-4">
-            <div className={`p-2.5 rounded-2xl ${currentNodeObj.color}`}>
-              {React.createElement(currentNodeObj.icon, { className: 'w-5 h-5' })}
-            </div>
-            <div>
-              <h4 className="text-lg font-bold text-zinc-900 dark:text-white">
-                {currentNodeObj.title}
-              </h4>
-              <p className="text-xs font-mono text-zinc-500 dark:text-zinc-400">
-                Node ID: <code className="text-black dark:text-white">{currentNodeObj.id}</code>
-              </p>
-            </div>
-          </div>
-
-          <p className="text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed mb-6">
-            {currentNodeObj.description}
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 text-white">
+      <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-3xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-bold flex items-center gap-2">
+            <Layers className="w-5 h-5 text-blue-400" />
+            7-Node LangGraph Multi-Agent StateGraph
+          </h2>
+          <p className="text-xs text-zinc-400 mt-1">
+            Typed SwarmState with conditional routing, parallel retrieval/analysis branches, token/call caps, and PostgreSQL checkpointing.
           </p>
-
-          <div className="bg-zinc-900 text-zinc-100 rounded-2xl p-4 font-mono text-[11px]">
-            <span className="text-zinc-500">// LangGraph Node Execution State Reducer</span>
-            <pre className="text-emerald-400 mt-2">
-{`const ${currentNodeObj.id}Node = async (state: SwarmState) => {
-  // Input: state.userQuery & state.history
-  // Logic: Execution inside ${currentNodeObj.title}
-  return {
-    ${currentNodeObj.id === 'supervisor' ? 'nextRoute: "BOTH"' : currentNodeObj.id === 'retriever' ? 'retrievedContext: string' : currentNodeObj.id === 'codeAnalyzer' ? 'codeAnalysis: string' : 'finalAnswer: string'}
-  };
-};`}
-            </pre>
-          </div>
         </div>
-
-        {/* State Schema Card */}
-        <div className="bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-6 shadow-sm flex flex-col justify-between">
-          <div>
-            <h4 className="text-sm font-bold text-zinc-900 dark:text-white mb-2">
-              LangGraph State Schema
-            </h4>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-4">
-              Fields stored in <code className="font-mono text-black dark:text-white">SwarmState</code> during workflow execution:
-            </p>
-            <ul className="space-y-2 text-xs font-mono text-zinc-700 dark:text-zinc-300">
-              <li className="flex justify-between p-2 rounded-xl bg-zinc-100 dark:bg-zinc-900">
-                <span>userQuery</span>
-                <span className="text-zinc-400">string</span>
-              </li>
-              <li className="flex justify-between p-2 rounded-xl bg-zinc-100 dark:bg-zinc-900">
-                <span>nextRoute</span>
-                <span className="text-zinc-400">RETRIEVE | ANALYZE</span>
-              </li>
-              <li className="flex justify-between p-2 rounded-xl bg-zinc-100 dark:bg-zinc-900">
-                <span>retrievedContext</span>
-                <span className="text-zinc-400">string (Pinecone)</span>
-              </li>
-              <li className="flex justify-between p-2 rounded-xl bg-zinc-100 dark:bg-zinc-900">
-                <span>codeAnalysis</span>
-                <span className="text-zinc-400">string (Big-O)</span>
-              </li>
-              <li className="flex justify-between p-2 rounded-xl bg-zinc-100 dark:bg-zinc-900">
-                <span>finalAnswer</span>
-                <span className="text-zinc-400">string</span>
-              </li>
-            </ul>
-          </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            value={testQuery}
+            onChange={(e) => setTestQuery(e.target.value)}
+            className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs w-72"
+          />
+          <button
+            onClick={handleSimulate}
+            disabled={isRunning}
+            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold flex items-center gap-1.5"
+          >
+            <Play className="w-3.5 h-3.5" /> Run in Chat
+          </button>
         </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {NODES.map((node) => {
+          const Icon = node.icon;
+          const isSelected = selectedNode === node.id;
+          const isPulse = activeStep === node.id;
+          return (
+            <button
+              key={node.id}
+              onClick={() => setSelectedNode(node.id)}
+              className={`text-left p-4 rounded-2xl border transition-all ${
+                isPulse
+                  ? 'border-emerald-400 bg-emerald-950/20'
+                  : isSelected
+                  ? 'border-blue-500 bg-blue-950/20'
+                  : 'border-zinc-800 bg-[#0e1017]/90 hover:border-zinc-600'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 mb-2">
+                <div className="p-2 rounded-xl bg-zinc-900 border border-zinc-700">
+                  <Icon className="w-4 h-4 text-blue-400" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold">{node.title}</div>
+                  <div className="text-[10px] font-mono text-zinc-400">{node.role}</div>
+                </div>
+              </div>
+              <p className="text-[11px] text-zinc-400 leading-relaxed">{node.description}</p>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-2xl p-5">
+        <div className="text-xs font-mono text-blue-400 mb-1">SELECTED NODE CONTRACT</div>
+        <div className="text-sm font-bold">{activeObj.title} — {activeObj.role}</div>
+        <p className="text-xs text-zinc-300 mt-1">{activeObj.description}</p>
       </div>
     </div>
   );

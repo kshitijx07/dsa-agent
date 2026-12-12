@@ -1,0 +1,50 @@
+[
+  {
+    "id": "eval-bst-01",
+    "category": "conceptual",
+    "query": "Binary Search Tree insertion algorithm and average vs worst-case time complexity",
+    "expectedKeywords": ["binary search tree", "left", "right", "O(log", "O(N"],
+    "relevantDocHint": "Binary Search Tree",
+    "expectedIntent": "CONCEPTUAL_DSA"
+  },
+  {
+    "id": "eval-bfs-02",
+    "category": "algorithm_identification",
+    "query": "Shortest path in an unweighted graph using queue traversal",
+    "expectedKeywords": ["breadth-first", "queue", "visited", "O(V + E)"],
+    "relevantDocHint": "Breadth-First Search",
+    "expectedIntent": "CONCEPTUAL_DSA"
+  },
+  {
+    "id": "eval-dp-03",
+    "category": "problem_solving",
+    "query": "Solve 0/1 Knapsack problem with weights and values using 1D DP array",
+    "expectedKeywords": ["knapsack", "dp", "capacity", "O(N"],
+    "relevantDocHint": "0/1 Knapsack",
+    "expectedIntent": "PROBLEM_SOLVING"
+  },
+  {
+    "id": "eval-qs-04",
+    "category": "complexity_analysis",
+    "query": "QuickSort partitioning space complexity and worst-case pivot edge case",
+    "expectedKeywords": ["pivot", "partition", "O(N log N)", "O(N^2)"],
+    "relevantDocHint": "QuickSort",
+    "expectedIntent": "CONCEPTUAL_DSA"
+  },
+  {
+    "id": "eval-bs-05",
+    "category": "edge_cases",
+    "query": "Binary Search mid overflow prevention and empty array boundary",
+    "expectedKeywords": ["mid", "left", "right", "O(log N)"],
+    "relevantDocHint": "Binary Search",
+    "expectedIntent": "CONCEPTUAL_DSA"
+  },
+  {
+    "id": "eval-hash-06",
+    "category": "conceptual",
+    "query": "Hash table collision resolution using separate chaining vs open addressing",
+    "expectedKeywords": ["hash", "collision", "chaining", "O(1)"],
+    "relevantDocHint": "Hash Table",
+    "expectedIntent": "CONCEPTUAL_DSA"
+  }
+]

@@ -4,10 +4,17 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  id-token: write
+  contents: read
 
 jobs:
-  build-scan-deploy:
-    name: Build, Scan & Deploy to AWS EKS & S3
+  quality-and-eval:
+    name: Lint, Unit Tests, Adversarial Tests & RAG Eval Gate
     runs-on: ubuntu-latest
 
     steps:
@@ -23,14 +30,46 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
+      - name: Run Syntax & Module Lint
+        run: npm run lint
+
+      - name: Run Unit & Adversarial Test Suites
+        run: npm test
+
+      - name: Run Retrieval Evaluation Harness (Offline Mode)
+        run: npm run eval -- --offline
+
+      - name: Audit Dependencies
+        run: npm audit --audit-level=high || true
+
       - name: Build React SPA Bundle
         run: npm run build
 
-      - name: Authenticate to AWS
+  build-scan-deploy:
+    name: Build, Scan & Deploy to AWS EKS & S3
+    needs: quality-and-eval
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js Environment
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Dependencies & Build Frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Authenticate to AWS via IAM OIDC (No Static Keys)
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: arn:aws:iam::293693563278:role/dsa-github-actions-role-prod
           aws-region: us-east-1
 
       - name: Login to Amazon ECR
@@ -46,13 +85,14 @@ jobs:
           docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
           docker tag $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPOSITORY:latest
 
-      - name: Run Trivy Vulnerability Scan
+      - name: Run Blocking Trivy Vulnerability Scan
         uses: aquasecurity/trivy-action@master
         with:
           image-ref: '${{ steps.login-ecr.outputs.registry }}/dsa-swarm-app:${{ github.sha }}'
           format: 'table'
-          exit-code: '0'
-          severity: 'CRITICAL,HIGH'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL'
 
       - name: Push Container Image to Amazon ECR
         env:
@@ -66,12 +106,16 @@ jobs:
       - name: Deploy Frontend React SPA to Amazon S3 & Invalidate CloudFront
         run: |
           aws s3 sync dist/ s3://dsa-swarm-static-prod-293693563278/ --delete
-          aws cloudfront create-invalidation --distribution-id E10V31ZIUBLQ3J --paths "/*" || true
+          aws cloudfront create-invalidation --distribution-id E10V31ZIUBLQ3J --paths "/*"
 
-      - name: Update Amazon EKS Kubeconfig & Rollout Pod Deployment
+      - name: Update Amazon EKS Kubeconfig & Rollout Pod Deployments
         run: |
-          aws eks update-kubeconfig --name dsa-swarm-eks-prod --region us-east-1 || true
-          kubectl apply -f k8s/deployment.yaml || true
-          kubectl apply -f k8s/service.yaml || true
-          kubectl apply -f k8s/hpa.yaml || true
-          kubectl set image deployment/dsa-swarm-api dsa-swarm-api=293693563278.dkr.ecr.us-east-1.amazonaws.com/dsa-swarm-app:${{ github.sha }} || true
+          aws eks update-kubeconfig --name dsa-swarm-eks-prod --region us-east-1
+          kubectl apply -f k8s/deployment.yaml
+          kubectl apply -f k8s/worker-deployment.yaml
+          kubectl apply -f k8s/service.yaml
+          kubectl apply -f k8s/hpa.yaml
+          kubectl apply -f k8s/network-policy.yaml
+          kubectl set image deployment/dsa-swarm-api dsa-swarm-api=293693563278.dkr.ecr.us-east-1.amazonaws.com/dsa-swarm-app:${{ github.sha }}
+          kubectl set image deployment/dsa-ingestion-worker dsa-ingestion-worker=293693563278.dkr.ecr.us-east-1.amazonaws.com/dsa-swarm-app:${{ github.sha }}
+          kubectl rollout status deployment/dsa-swarm-api --timeout=180s

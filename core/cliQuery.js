@@ -1,38 +1,37 @@
-import * as dotenv from 'dotenv';
-dotenv.config();
 import readlineSync from 'readline-sync';
-import { multiAgentSwarmApp } from './multiAgentGraph.js';
+import { dsaService } from '../services/dsaService.js';
+import { closePool } from '../db/pool.js';
 
+const THREAD_ID = `cli-${Date.now()}`;
 let conversationHistory = [];
 
 async function chatting(userQuestion) {
   try {
-    const result = await multiAgentSwarmApp.invoke({
-      userQuery: userQuestion,
+    const result = await dsaService.chatOrSolve({
+      question: userQuestion,
       history: conversationHistory,
+      threadId: THREAD_ID,
     });
 
-    if (result.history) {
-      conversationHistory = result.history;
-    }
-
-    console.log("\n=======================================================");
-    console.log("🤖 Multi-Agent Swarm Response:");
-    console.log("=======================================================");
-    console.log((result.finalAnswer || "No answer generated.") + "\n");
+    conversationHistory = result.history || [];
+    console.log('\n=======================================================');
+    console.log(`🤖 DSA Swarm [${result.intent}] (${result.durationMs}ms, ${result.cumulativeTokens} tokens)`);
+    console.log('=======================================================');
+    console.log((result.answer || 'No answer generated.') + '\n');
   } catch (error) {
-    console.error("\n❌ Error running Multi-Agent Swarm:", error.message || error);
+    console.error('\n❌ Error running Multi-Agent Swarm:', error.message || error);
   }
 }
 
 async function main() {
-  const userProblem = readlineSync.question("Ask Multi-Agent Swarm anything--> ");
+  const userProblem = readlineSync.question('Ask DSA Intelligence Swarm anything (or "exit") --> ');
   if (!userProblem || userProblem.trim().toLowerCase() === 'exit') {
-    console.log("Exiting chat loop.");
+    console.log('Exiting chat loop.');
+    await closePool();
     return;
   }
   await chatting(userProblem);
-  main();
+  await main();
 }
 
 main();
