@@ -1,15 +1,32 @@
 import React, { useState, useEffect } from 'react';
 import { Database, Search, RefreshCw, Layers, CheckCircle2, ShieldAlert } from 'lucide-react';
 import PinterestCard from './PinterestCard';
-import { authFetch } from '../utils/apiClient';
+import { authFetch, apiJson } from '../utils/apiClient';
 
-export default function KnowledgeExplorer({ cards = [], stats = {}, user = null, onOpenAuth, onSelectCard, onAskTopic }) {
+const DEFAULT_URIS = {
+  codeforces: 'https://codeforces.com/api/problemset.problems',
+  pdf: './docs/dsa.pdf',
+  markdown: './docs/ARCHITECTURE.md',
+  url: 'https://',
+};
+
+export default function KnowledgeExplorer({
+  cards = [],
+  stats = {},
+  user = null,
+  onOpenAuth,
+  onSelectCard,
+  onAnalyzeCode,
+  onRefreshStats,
+  onAskTopic,
+}) {
   const [searchQuery, setSearchQuery] = useState('');
   const [hybridMode, setHybridMode] = useState('hybrid');
   const [searchResults, setSearchResults] = useState([]);
+  const [searchError, setSearchError] = useState('');
   const [jobs, setJobs] = useState([]);
   const [sourceType, setSourceType] = useState('codeforces');
-  const [sourceUri, setSourceUri] = useState('https://codeforces.com/api/problemset.problems');
+  const [sourceUri, setSourceUri] = useState(DEFAULT_URIS.codeforces);
   const [syncLoading, setSyncLoading] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState(null);
 
@@ -24,22 +41,32 @@ export default function KnowledgeExplorer({ cards = [], stats = {}, user = null,
     loadJobs();
   }, []);
 
+  const handleSourceTypeChange = (nextType) => {
+    setSourceType(nextType);
+    setSourceUri(DEFAULT_URIS[nextType] || '');
+  };
+
   const handleHybridSearch = async () => {
     if (!searchQuery.trim()) return;
-    const res = await authFetch('/api/v1/mcp/query', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: searchQuery, topK: 5, mode: hybridMode }),
-    });
-    const data = await res.json();
-    setSearchResults(data.matches || []);
+    setSearchError('');
+    try {
+      const data = await apiJson('/api/v1/mcp/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: searchQuery, topK: 5, mode: hybridMode }),
+      });
+      setSearchResults(data.matches || []);
+    } catch (err) {
+      setSearchError(err.message);
+      setSearchResults([]);
+    }
   };
 
   const handleTriggerSync = async () => {
     setSyncLoading(true);
     setSyncFeedback(null);
     try {
-      const res = await authFetch('/api/v1/ingestion/sync', {
+      const data = await apiJson('/api/v1/ingestion/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -51,20 +78,18 @@ export default function KnowledgeExplorer({ cards = [], stats = {}, user = null,
           asyncQueue: true,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setSyncFeedback({
-          type: 'error',
-          message: data.error || 'Admin permission required to queue ingestion jobs.',
-          needsAuth: res.status === 401,
-        });
-        return;
-      }
       setSyncFeedback({
         type: 'success',
         message: `Queued ingestion job (${data.job?.job_type || 'incremental'}) via ${stats.queueMode || 'postgresql-local'}.`,
       });
       loadJobs();
+      onRefreshStats?.();
+    } catch (err) {
+      setSyncFeedback({
+        type: 'error',
+        message: err.message || 'Admin permission required to queue ingestion jobs.',
+        needsAuth: err.status === 401,
+      });
     } finally {
       setSyncLoading(false);
     }
@@ -112,6 +137,12 @@ export default function KnowledgeExplorer({ cards = [], stats = {}, user = null,
           </div>
         </div>
 
+        {searchError && (
+          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+            {searchError}
+          </div>
+        )}
+
         {searchResults.length > 0 && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
             {searchResults.map((hit) => (
@@ -139,7 +170,7 @@ export default function KnowledgeExplorer({ cards = [], stats = {}, user = null,
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={sourceType}
-              onChange={(e) => setSourceType(e.target.value)}
+              onChange={(e) => handleSourceTypeChange(e.target.value)}
               className="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs"
             >
               <option value="codeforces">Codeforces Official API</option>
@@ -154,6 +185,14 @@ export default function KnowledgeExplorer({ cards = [], stats = {}, user = null,
               className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs w-64"
             />
             <button
+              type="button"
+              onClick={loadJobs}
+              className="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-300"
+            >
+              Refresh
+            </button>
+            <button
+              type="button"
               onClick={handleTriggerSync}
               disabled={syncLoading}
               className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold flex items-center gap-1.5"
@@ -210,7 +249,7 @@ export default function KnowledgeExplorer({ cards = [], stats = {}, user = null,
             key={card.id}
             card={card}
             onSelectCard={onSelectCard}
-            onAnalyzeCode={() => {}}
+            onAnalyzeCode={(snippet) => onAnalyzeCode?.(snippet)}
             onAskAboutTopic={onAskTopic}
           />
         ))}

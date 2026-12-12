@@ -19,11 +19,13 @@ export default function McpToolTester() {
   const [language, setLanguage] = useState('python');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
+  const [httpStatus, setHttpStatus] = useState(null);
   const [latency, setLatency] = useState(null);
 
   const runTool = async () => {
     setLoading(true);
     setResult(null);
+    setHttpStatus(null);
     const t0 = performance.now();
     try {
       let res;
@@ -56,7 +58,9 @@ export default function McpToolTester() {
           body: JSON.stringify({ code: inputText, language, problemKey, execute: true }),
         });
       }
-      setResult(await res.json());
+      setHttpStatus(res.status);
+      const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+      setResult(data);
     } catch (err) {
       setResult({ error: err.message });
     } finally {
@@ -131,7 +135,14 @@ export default function McpToolTester() {
           <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-2xl p-5">
             <div className="flex items-center justify-between text-xs font-mono text-zinc-400 mb-2">
               <span>TOOL OUTPUT</span>
-              {latency !== null && <span>{latency}ms</span>}
+              <div className="flex items-center gap-2">
+                {httpStatus !== null && (
+                  <span className={httpStatus < 400 ? 'text-emerald-400' : 'text-rose-400'}>
+                    HTTP {httpStatus}
+                  </span>
+                )}
+                {latency !== null && <span>{latency}ms</span>}
+              </div>
             </div>
             <pre className="text-xs font-mono text-emerald-300 whitespace-pre-wrap max-h-96 overflow-y-auto">
               {result ? JSON.stringify(result, null, 2) : 'Run a tool to inspect structured JSON output.'}

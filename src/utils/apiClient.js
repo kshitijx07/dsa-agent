@@ -52,26 +52,34 @@ export async function authFetch(url, options = {}) {
   });
 }
 
+export async function apiJson(url, options = {}) {
+  const res = await authFetch(url, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
 export async function loginRequest({ email, password }) {
-  const res = await fetch('/api/v1/auth/login', {
+  const data = await apiJson('/api/v1/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password }),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Login failed');
   saveAuthSession(data);
   return data;
 }
 
 export async function registerRequest({ name, email, password }) {
-  const res = await fetch('/api/v1/auth/register', {
+  const data = await apiJson('/api/v1/auth/register', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, email, password }),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Registration failed');
   saveAuthSession(data);
   return data;
 }
@@ -83,4 +91,34 @@ export async function logoutRequest() {
     // ignore network error on logout
   }
   clearAuthSession();
+}
+
+export async function listConversationsRequest(limit = 20) {
+  return apiJson(`/api/v1/conversations?limit=${limit}`);
+}
+
+export async function createConversationRequest({ threadId, title = 'New chat', mode = 'standard', preferredLanguage = 'python' } = {}) {
+  return apiJson('/api/v1/conversations', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ threadId, title, mode, preferredLanguage }),
+  });
+}
+
+export async function getConversationRequest(threadId) {
+  return apiJson(`/api/v1/conversations/${encodeURIComponent(threadId)}`);
+}
+
+export async function updateConversationRequest(threadId, payload) {
+  return apiJson(`/api/v1/conversations/${encodeURIComponent(threadId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteConversationRequest(threadId) {
+  return apiJson(`/api/v1/conversations/${encodeURIComponent(threadId)}`, {
+    method: 'DELETE',
+  });
 }

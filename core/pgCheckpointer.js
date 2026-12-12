@@ -22,9 +22,13 @@ export class PgCheckpointer {
         const effectiveOwner = owner === 'anonymous' && userId !== 'anonymous' ? userId : owner;
         await pgQuery(
           `UPDATE conversations
-           SET user_id = $2, mode = $3, preferred_language = $4, updated_at = NOW()
+           SET user_id = $2,
+               mode = $3,
+               preferred_language = $4,
+               title = CASE WHEN title IN ('New chat', 'DSA Session') AND $5 <> '' THEN $5 ELSE title END,
+               updated_at = NOW()
            WHERE id = $1`,
-          [conversationId, effectiveOwner, mode, preferredLanguage]
+          [conversationId, effectiveOwner, mode, preferredLanguage, String(title || '').slice(0, 120)]
         );
         return;
       }
@@ -132,6 +136,68 @@ export class PgCheckpointer {
     } catch {
       return [];
     }
+  }
+
+  async createConversation({
+    conversationId,
+    userId = 'anonymous',
+    title = 'New chat',
+    mode = 'standard',
+    preferredLanguage = 'python',
+  }) {
+    const id = conversationId || `thread-${Date.now()}`;
+    await pgQuery(
+      `INSERT INTO conversations (id, user_id, title, mode, preferred_language)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (id) DO NOTHING`,
+      [id, userId, String(title || 'New chat').slice(0, 120), mode, preferredLanguage]
+    );
+    const res = await pgQuery(
+      'SELECT id, user_id, title, mode, preferred_language, summary, created_at, updated_at FROM conversations WHERE id = $1 LIMIT 1',
+      [id]
+    );
+    return res.rows[0];
+  }
+
+  async updateConversation({ conversationId, userId, role = 'user', title, mode, preferredLanguage }) {
+    const existing = await pgQuery('SELECT id, user_id FROM conversations WHERE id = $1 LIMIT 1', [conversationId]);
+    const conv = existing.rows[0];
+    if (!conv) {
+      throw Object.assign(new Error('Conversation not found.'), { statusCode: 404 });
+    }
+    if (conv.user_id !== 'anonymous' && conv.user_id !== userId && role !== 'admin') {
+      throw Object.assign(new Error('Forbidden: you do not own this conversation.'), { statusCode: 403 });
+    }
+    const res = await pgQuery(
+      `UPDATE conversations
+       SET title = COALESCE($2, title),
+           mode = COALESCE($3, mode),
+           preferred_language = COALESCE($4, preferred_language),
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING id, user_id, title, mode, preferred_language, summary, created_at, updated_at`,
+      [
+        conversationId,
+        typeof title === 'string' && title.trim() ? title.trim().slice(0, 120) : null,
+        mode || null,
+        preferredLanguage || null,
+      ]
+    );
+    return res.rows[0];
+  }
+
+  async deleteConversation({ conversationId, userId, role = 'user' }) {
+    const existing = await pgQuery('SELECT id, user_id FROM conversations WHERE id = $1 LIMIT 1', [conversationId]);
+    const conv = existing.rows[0];
+    if (!conv) {
+      throw Object.assign(new Error('Conversation not found.'), { statusCode: 404 });
+    }
+    if (conv.user_id !== 'anonymous' && conv.user_id !== userId && role !== 'admin') {
+      throw Object.assign(new Error('Forbidden: you do not own this conversation.'), { statusCode: 403 });
+    }
+    await pgQuery('DELETE FROM langgraph_checkpoints WHERE thread_id = $1', [conversationId]);
+    await pgQuery('DELETE FROM conversations WHERE id = $1', [conversationId]);
+    return { deleted: true, id: conversationId };
   }
 
   async getConversationWithTurns({ conversationId, userId, role = 'user', limit = 30 }) {

@@ -11,7 +11,7 @@ import { authService } from '../services/authService.js';
 import { checkDatabaseHealth, closePool } from '../db/pool.js';
 import { requestSanitizerMiddleware } from './middleware/sanitizer.js';
 import { traceMiddleware, errorHandlerMiddleware } from './middleware/trace.js';
-import { authMiddleware, requireAuth, requireRole } from './middleware/auth.js';
+import { createAuthMiddleware, requireAuth, requireRole } from './middleware/auth.js';
 import { createApiRateLimiter } from './middleware/rateLimiter.js';
 import { ALLOWED_LANGUAGES } from '../execution/languages.js';
 import { listSupportedConnectors } from '../ingestion/connectors/registry.js';
@@ -81,6 +81,19 @@ const LoginSchema = z.object({
   password: z.string().min(1).max(128),
 });
 
+const CreateConversationSchema = z.object({
+  threadId: z.string().max(120).optional(),
+  title: z.string().min(1).max(120).optional().default('New chat'),
+  mode: z.enum(['standard', 'hint_first', 'debug']).optional().default('standard'),
+  preferredLanguage: z.enum(['cpp', 'java', 'python', 'javascript']).optional().default('python'),
+});
+
+const UpdateConversationSchema = z.object({
+  title: z.string().min(1).max(120).optional(),
+  mode: z.enum(['standard', 'hint_first', 'debug']).optional(),
+  preferredLanguage: z.enum(['cpp', 'java', 'python', 'javascript']).optional(),
+});
+
 export function createApp(service = dsaService, deps = {}) {
   const checkDb = deps.checkDatabaseHealth || checkDatabaseHealth;
   const authSvc = deps.authService || authService;
@@ -147,7 +160,7 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
-  apiRouter.use(authMiddleware);
+  apiRouter.use(createAuthMiddleware(authSvc));
   apiRouter.use(apiRateLimiter);
 
   apiRouter.post('/auth/logout', async (req, res, next) => {
@@ -226,6 +239,22 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
+  apiRouter.post('/conversations', requireAuth, async (req, res, next) => {
+    try {
+      const payload = CreateConversationSchema.parse(req.body || {});
+      const conversation = await service.createConversation({
+        conversationId: payload.threadId,
+        userId: req.user.id,
+        title: payload.title,
+        mode: payload.mode,
+        preferredLanguage: payload.preferredLanguage,
+      });
+      res.status(201).json({ conversation });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   apiRouter.get('/conversations/:threadId', requireAuth, async (req, res, next) => {
     try {
       const detail = await service.getConversationDetail({
@@ -235,6 +264,34 @@ export function createApp(service = dsaService, deps = {}) {
         limit: Number(req.query.limit || 30),
       });
       res.json(detail);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.patch('/conversations/:threadId', requireAuth, async (req, res, next) => {
+    try {
+      const payload = UpdateConversationSchema.parse(req.body || {});
+      const conversation = await service.updateConversation({
+        conversationId: req.params.threadId,
+        userId: req.user.id,
+        role: req.user.role,
+        ...payload,
+      });
+      res.json({ conversation });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.delete('/conversations/:threadId', requireAuth, async (req, res, next) => {
+    try {
+      const result = await service.deleteConversation({
+        conversationId: req.params.threadId,
+        userId: req.user.id,
+        role: req.user.role,
+      });
+      res.json(result);
     } catch (err) {
       next(err);
     }

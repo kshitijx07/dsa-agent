@@ -185,6 +185,75 @@ describe('Integration Tests: LangGraph Swarm & Express API', () => {
     }
   });
 
+  it('supports conversation CRUD lifecycle (POST, PATCH, GET, DELETE) for authenticated users', async () => {
+    const users = [];
+    const threads = new Map();
+    const memoryAuth = {
+      async verifyAccessToken(tok) {
+        if (tok !== 'valid-jwt') throw Object.assign(new Error('Invalid'), { statusCode: 401 });
+        return { user: { id: 'user-1', email: 'u@dsa.dev', name: 'User', role: 'user' }, claims: {} };
+      },
+    };
+    const fakeService = {
+      async createConversation({ conversationId, userId, title, mode, preferredLanguage }) {
+        const rec = { id: conversationId || 'thread-crud', user_id: userId, title, mode, preferred_language: preferredLanguage };
+        threads.set(rec.id, rec);
+        return rec;
+      },
+      async listConversations({ userId }) {
+        return Array.from(threads.values()).filter((t) => t.user_id === userId);
+      },
+      async getConversationDetail({ conversationId }) {
+        return { conversation: threads.get(conversationId), turns: [] };
+      },
+      async updateConversation({ conversationId, title, mode, preferredLanguage }) {
+        const rec = threads.get(conversationId);
+        if (title) rec.title = title;
+        if (mode) rec.mode = mode;
+        if (preferredLanguage) rec.preferred_language = preferredLanguage;
+        return rec;
+      },
+      async deleteConversation({ conversationId }) {
+        threads.delete(conversationId);
+        return { deleted: true, id: conversationId };
+      },
+    };
+
+    const app = createApp(fakeService, { authService: memoryAuth });
+    const server = app.listen(0);
+    try {
+      const port = server.address().port;
+      const base = `http://127.0.0.1:${port}/api/v1/conversations`;
+      const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer valid-jwt' };
+
+      const createRes = await fetch(base, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ threadId: 't-new-1', title: 'New chat', mode: 'hint_first', preferredLanguage: 'cpp' }),
+      });
+      assert.equal(createRes.status, 201);
+
+      const patchRes = await fetch(`${base}/t-new-1`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ title: 'Trees Study', preferredLanguage: 'python' }),
+      });
+      assert.equal(patchRes.status, 200);
+      const patched = await patchRes.json();
+      assert.equal(patched.conversation.title, 'Trees Study');
+      assert.equal(patched.conversation.preferred_language, 'python');
+
+      const delRes = await fetch(`${base}/t-new-1`, { method: 'DELETE', headers });
+      assert.equal(delRes.status, 200);
+      const listRes = await fetch(base, { headers });
+      const listJson = await listRes.json();
+      assert.equal(listJson.conversations.length, 0);
+      assert.equal(users.length, 0);
+    } finally {
+      server.close();
+    }
+  });
+
   it('optional live PostgreSQL check runs cleanly when DATABASE_URL is reachable', async (t) => {
     const health = await checkDatabaseHealth();
     if (!health.healthy) {

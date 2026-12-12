@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Code2, Play, Lightbulb, ShieldCheck, Bug, Sparkles, Clock, HardDrive, RefreshCw } from 'lucide-react';
-import { authFetch } from '../utils/apiClient';
+import { authFetch, apiJson } from '../utils/apiClient';
 import MarkdownRenderer from './MarkdownRenderer';
 
 const DEFAULT_TEMPLATES = {
@@ -10,20 +10,26 @@ const DEFAULT_TEMPLATES = {
   java: `public class Main {\n    public static void main(String[] args) {\n        // Write Java 21 solution\n    }\n}\n`,
 };
 
-export default function ProblemSolverWorkspace() {
+export default function ProblemSolverWorkspace({ initialCode = '' }) {
   const [problems, setProblems] = useState([]);
   const [selectedProblemKey, setSelectedProblemKey] = useState('two-sum');
   const [customStatement, setCustomStatement] = useState(
     'Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target.'
   );
+  const [constraintsText, setConstraintsText] = useState('');
   const [language, setLanguage] = useState('python');
-  const [code, setCode] = useState(DEFAULT_TEMPLATES.python);
+  const [code, setCode] = useState(initialCode || DEFAULT_TEMPLATES.python);
   const [hintLevel, setHintLevel] = useState(1);
   const [hints, setHints] = useState([]);
   const [analysis, setAnalysis] = useState(null);
   const [validation, setValidation] = useState(null);
   const [swarmOutput, setSwarmOutput] = useState(null);
   const [loadingAction, setLoadingAction] = useState('');
+  const [actionError, setActionError] = useState('');
+
+  useEffect(() => {
+    if (initialCode) setCode(initialCode);
+  }, [initialCode]);
 
   useEffect(() => {
     authFetch('/api/v1/problems')
@@ -33,17 +39,34 @@ export default function ProblemSolverWorkspace() {
           setProblems(d.problems);
           setSelectedProblemKey(d.problems[0].problem_key);
           setCustomStatement(d.problems[0].statement);
+          setConstraintsText(d.problems[0].constraints_text || '');
         }
       })
       .catch(() => {});
   }, []);
 
-  const handleSelectProblem = (key) => {
+  const handleSelectProblem = async (key) => {
     setSelectedProblemKey(key);
-    const found = problems.find((p) => p.problem_key === key);
-    if (found) setCustomStatement(found.statement);
+    setHintLevel(1);
     setHints([]);
     setValidation(null);
+    setActionError('');
+    if (!key) {
+      setConstraintsText('');
+      return;
+    }
+    const found = problems.find((p) => p.problem_key === key);
+    if (found) {
+      setCustomStatement(found.statement);
+      setConstraintsText(found.constraints_text || '');
+    }
+    try {
+      const detail = await apiJson(`/api/v1/problems/${encodeURIComponent(key)}`);
+      if (detail?.problem?.statement) setCustomStatement(detail.problem.statement);
+      if (detail?.problem?.constraints_text) setConstraintsText(detail.problem.constraints_text);
+    } catch {
+      // keep local catalog data if offline
+    }
   };
 
   const handleLanguageChange = (lang) => {
@@ -53,8 +76,9 @@ export default function ProblemSolverWorkspace() {
 
   const handleGetHints = async () => {
     setLoadingAction('hints');
+    setActionError('');
     try {
-      const res = await authFetch('/api/v1/hints', {
+      const data = await apiJson('/api/v1/hints', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -64,9 +88,10 @@ export default function ProblemSolverWorkspace() {
           language,
         }),
       });
-      const data = await res.json();
       setHints(data.hints || []);
       setHintLevel((prev) => Math.min(3, prev + 1));
+    } catch (err) {
+      setActionError(err.message);
     } finally {
       setLoadingAction('');
     }
@@ -74,14 +99,16 @@ export default function ProblemSolverWorkspace() {
 
   const handleAnalyzeCode = async () => {
     setLoadingAction('analyze');
+    setActionError('');
     try {
-      const res = await authFetch('/api/v1/mcp/analyze', {
+      const data = await apiJson('/api/v1/mcp/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ codeOrDescription: code, language }),
       });
-      const data = await res.json();
       setAnalysis(data.analysis || data);
+    } catch (err) {
+      setActionError(err.message);
     } finally {
       setLoadingAction('');
     }
@@ -89,8 +116,9 @@ export default function ProblemSolverWorkspace() {
 
   const handleValidateSandbox = async () => {
     setLoadingAction('validate');
+    setActionError('');
     try {
-      const res = await authFetch('/api/v1/validate', {
+      const data = await apiJson('/api/v1/validate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -100,8 +128,9 @@ export default function ProblemSolverWorkspace() {
           execute: true,
         }),
       });
-      const data = await res.json();
       setValidation(data);
+    } catch (err) {
+      setActionError(err.message);
     } finally {
       setLoadingAction('');
     }
@@ -109,8 +138,9 @@ export default function ProblemSolverWorkspace() {
 
   const handleSolveWithSwarm = async () => {
     setLoadingAction('solve');
+    setActionError('');
     try {
-      const res = await authFetch('/api/v1/chat', {
+      const data = await apiJson('/api/v1/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -122,8 +152,9 @@ export default function ProblemSolverWorkspace() {
           threadId: `workspace-${selectedProblemKey || 'custom'}`,
         }),
       });
-      const data = await res.json();
       setSwarmOutput(data);
+    } catch (err) {
+      setActionError(err.message);
     } finally {
       setLoadingAction('');
     }
@@ -179,7 +210,18 @@ export default function ProblemSolverWorkspace() {
               onChange={(e) => setCustomStatement(e.target.value)}
               className="w-full p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-200 focus:outline-none focus:border-blue-500"
             />
+            {constraintsText && (
+              <div className="text-[11px] font-mono text-zinc-400 pt-1">
+                Constraints: {constraintsText}
+              </div>
+            )}
           </div>
+
+          {actionError && (
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+              {actionError}
+            </div>
+          )}
 
           <div className="bg-[#0e1017]/95 border border-zinc-800 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">

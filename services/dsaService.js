@@ -389,6 +389,18 @@ export class DsaApplicationService {
     return this.checkpointer.listUserConversations({ userId, role, limit });
   }
 
+  async createConversation({ conversationId, userId, title, mode, preferredLanguage }) {
+    return this.checkpointer.createConversation({ conversationId, userId, title, mode, preferredLanguage });
+  }
+
+  async updateConversation({ conversationId, userId, role, title, mode, preferredLanguage }) {
+    return this.checkpointer.updateConversation({ conversationId, userId, role, title, mode, preferredLanguage });
+  }
+
+  async deleteConversation({ conversationId, userId, role }) {
+    return this.checkpointer.deleteConversation({ conversationId, userId, role });
+  }
+
   async getConversationDetail({ conversationId, userId, role = 'user', limit = 30 }) {
     return this.checkpointer.getConversationWithTurns({ conversationId, userId, role, limit });
   }

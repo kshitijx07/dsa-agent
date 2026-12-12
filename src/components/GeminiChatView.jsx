@@ -9,8 +9,16 @@ import {
   ChevronDown,
   ChevronUp,
   ShieldAlert,
+  Trash2,
 } from 'lucide-react';
-import { authFetch, buildAuthHeaders } from '../utils/apiClient';
+import {
+  buildAuthHeaders,
+  listConversationsRequest,
+  createConversationRequest,
+  getConversationRequest,
+  updateConversationRequest,
+  deleteConversationRequest,
+} from '../utils/apiClient';
 import MarkdownRenderer from './MarkdownRenderer';
 
 const QUICK_PROMPTS = [
@@ -39,11 +47,8 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
       return;
     }
     try {
-      const res = await authFetch('/api/v1/conversations?limit=20');
-      if (res.ok) {
-        const data = await res.json();
-        setConversations(data.conversations || []);
-      }
+      const data = await listConversationsRequest(25);
+      setConversations(data.conversations || []);
     } catch {
       // non-fatal
     }
@@ -61,19 +66,39 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isStreaming]);
 
-  const handleNewChat = () => {
-    setThreadId(`thread-${Date.now()}`);
+  const handleNewChat = async () => {
+    const freshId = `thread-${Date.now()}`;
+    setThreadId(freshId);
     setMessages([]);
     setExpandedSourcesIdx(null);
+    setSubmittedCode('');
+    setShowCodeBox(false);
+
+    if (user) {
+      try {
+        await createConversationRequest({
+          threadId: freshId,
+          title: 'New chat',
+          mode: hintMode ? 'hint_first' : 'standard',
+          preferredLanguage: language,
+        });
+        await loadConversations();
+      } catch {
+        // non-fatal fallback to lazy creation on first message
+      }
+    }
   };
 
   const handleLoadThread = async (selectedId) => {
     try {
-      const res = await authFetch(`/api/v1/conversations/${encodeURIComponent(selectedId)}`);
-      if (!res.ok) return;
-      const data = await res.json();
+      const data = await getConversationRequest(selectedId);
       setThreadId(selectedId);
       setExpandedSourcesIdx(null);
+      if (data.conversation?.preferred_language) {
+        setLanguage(data.conversation.preferred_language);
+      }
+      setHintMode(data.conversation?.mode === 'hint_first');
+
       const loaded = (data.turns || []).map((t) => ({
         role: t.role === 'user' ? 'user' : 'assistant',
         content: t.content,
@@ -85,6 +110,44 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
     } catch {
       // ignore
     }
+  };
+
+  const handleDeleteThread = async (e, targetId) => {
+    e.stopPropagation();
+    try {
+      await deleteConversationRequest(targetId);
+      setConversations((prev) => prev.filter((c) => c.id !== targetId));
+      if (targetId === threadId) {
+        setThreadId(`thread-${Date.now()}`);
+        setMessages([]);
+        setExpandedSourcesIdx(null);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const syncThreadSettings = async (nextLang, nextHintMode) => {
+    if (!user || !conversations.some((c) => c.id === threadId)) return;
+    try {
+      await updateConversationRequest(threadId, {
+        preferredLanguage: nextLang,
+        mode: nextHintMode ? 'hint_first' : 'standard',
+      });
+    } catch {
+      // non-fatal
+    }
+  };
+
+  const handleLanguageChange = (nextLang) => {
+    setLanguage(nextLang);
+    syncThreadSettings(nextLang, hintMode);
+  };
+
+  const handleHintModeToggle = () => {
+    const nextHint = !hintMode;
+    setHintMode(nextHint);
+    syncThreadSettings(language, nextHint);
   };
 
   const handleSendMessage = async (e, overridePrompt = null) => {
@@ -176,7 +239,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
 
   return (
     <div className="flex h-[calc(100vh-3.5rem)] bg-[#131314] text-zinc-100 overflow-hidden">
-      {/* Quiet Collapsible History Drawer */}
+      {/* Collapsible History Drawer Synced with PostgreSQL */}
       {sidebarOpen && (
         <aside className="w-64 shrink-0 bg-[#0e0f10] border-r border-zinc-800/70 flex flex-col">
           <div className="p-3">
@@ -208,18 +271,25 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
               <p className="px-3 py-4 text-xs text-zinc-500">No recent chats</p>
             ) : (
               conversations.map((c) => (
-                <button
+                <div
                   key={c.id}
-                  type="button"
                   onClick={() => handleLoadThread(c.id)}
-                  className={`w-full text-left px-3 py-2 rounded-full text-xs truncate transition-colors ${
+                  className={`group flex items-center justify-between gap-1 px-3 py-2 rounded-full text-xs cursor-pointer transition-colors ${
                     c.id === threadId
                       ? 'bg-[#282a2c] text-white font-medium'
                       : 'text-zinc-400 hover:bg-[#1e1f20] hover:text-zinc-200'
                   }`}
                 >
-                  {c.title || 'Untitled chat'}
-                </button>
+                  <span className="truncate">{c.title || 'New chat'}</span>
+                  <button
+                    type="button"
+                    onClick={(e) => handleDeleteThread(e, c.id)}
+                    title="Delete chat"
+                    className="p-1 rounded-full opacity-0 group-hover:opacity-100 text-zinc-500 hover:text-rose-400 transition-opacity shrink-0"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
               ))
             )}
           </div>
@@ -228,7 +298,6 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
 
       {/* Centered Gemini-Style Main Column */}
       <div className="flex-1 flex flex-col min-w-0 relative">
-        {/* Top-left unobtrusive sidebar toggle + new chat */}
         <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5">
           <button
             type="button"
@@ -250,7 +319,6 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
           )}
         </div>
 
-        {/* Scrollable Message Canvas */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-6">
           {messages.length === 0 ? (
             <div className="h-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center pb-12">
@@ -351,7 +419,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
           )}
         </div>
 
-        {/* Minimal Gemini Pill Input Bar */}
+        {/* Minimal Pill Input Bar */}
         <div className="px-4 sm:px-6 pb-5 pt-2">
           <form
             onSubmit={handleSendMessage}
@@ -379,7 +447,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
               <div className="flex items-center gap-1.5">
                 <select
                   value={language}
-                  onChange={(e) => setLanguage(e.target.value)}
+                  onChange={(e) => handleLanguageChange(e.target.value)}
                   className="px-2.5 py-1 rounded-full bg-[#282a2c] text-[11px] text-zinc-300 focus:outline-none cursor-pointer"
                 >
                   <option value="python">Python</option>
@@ -390,7 +458,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
 
                 <button
                   type="button"
-                  onClick={() => setHintMode(!hintMode)}
+                  onClick={handleHintModeToggle}
                   className={`px-2.5 py-1 rounded-full text-[11px] flex items-center gap-1 transition-colors ${
                     hintMode ? 'bg-amber-500/20 text-amber-300' : 'text-zinc-400 hover:bg-[#282a2c] hover:text-zinc-200'
                   }`}

@@ -57,6 +57,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('chat');
   const [selectedCard, setSelectedCard] = useState(null);
   const [chatSeedPrompt, setChatSeedPrompt] = useState('');
+  const [workspaceSeedCode, setWorkspaceSeedCode] = useState('');
   const [user, setUser] = useState(() => getStoredUser());
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [stats, setStats] = useState({
@@ -73,6 +74,15 @@ export default function App() {
     else document.documentElement.classList.remove('dark');
   }, [darkMode]);
 
+  const refreshStats = () => {
+    authFetch('/api/v1/stats')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) setStats((prev) => ({ ...prev, ...data }));
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     if (getStoredToken()) {
       authFetch('/api/v1/auth/me')
@@ -87,22 +97,23 @@ export default function App() {
         .catch(() => {});
     }
 
-    authFetch('/api/v1/stats')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data) setStats((prev) => ({ ...prev, ...data }));
-      })
-      .catch(() => {});
+    refreshStats();
   }, []);
 
   const handleLogout = async () => {
     await logoutRequest();
     setUser(null);
+    refreshStats();
   };
 
   const launchInChat = (prompt) => {
     setChatSeedPrompt(prompt);
     setActiveTab('chat');
+  };
+
+  const launchInWorkspace = (snippet) => {
+    setWorkspaceSeedCode(snippet || '');
+    setActiveTab('workspace');
   };
 
   return (
@@ -127,7 +138,7 @@ export default function App() {
               onOpenAuth={() => setAuthModalOpen(true)}
             />
           )}
-          {activeTab === 'workspace' && <ProblemSolverWorkspace />}
+          {activeTab === 'workspace' && <ProblemSolverWorkspace initialCode={workspaceSeedCode} />}
           {activeTab === 'feed' && (
             <KnowledgeExplorer
               cards={SAMPLE_DSA_CARDS}
@@ -135,6 +146,8 @@ export default function App() {
               user={user}
               onOpenAuth={() => setAuthModalOpen(true)}
               onSelectCard={setSelectedCard}
+              onAnalyzeCode={launchInWorkspace}
+              onRefreshStats={refreshStats}
               onAskTopic={(title) => launchInChat(`Explain ${title} with complexity and example code.`)}
             />
           )}
@@ -145,7 +158,10 @@ export default function App() {
       <AuthModal
         isOpen={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
-        onAuthSuccess={(session) => setUser(session.user)}
+        onAuthSuccess={(session) => {
+          setUser(session.user);
+          refreshStats();
+        }}
       />
 
       {selectedCard && (
