@@ -9,7 +9,6 @@ import {
   ChevronUp,
   ShieldAlert,
   Trash2,
-  Snowflake,
 } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 import {
@@ -21,12 +20,6 @@ import {
   deleteConversationRequest,
 } from '../utils/apiClient';
 import MarkdownRenderer from './MarkdownRenderer';
-
-const QUICK_PROMPTS = [
-  { label: 'BST insertion complexity', query: 'Explain Binary Search Tree insertion and worst-case complexity.' },
-  { label: 'LIS hints in O(N log N)', query: 'Give me hint-first guidance for Longest Increasing Subsequence in O(N log N).' },
-  { label: 'Dijkstra vs Bellman-Ford', query: 'Compare Dijkstra and Bellman-Ford shortest path algorithms.' },
-];
 
 export default function GeminiChatView({ initialPrompt = '', user = null, onOpenAuth = null }) {
   const [threadId, setThreadId] = useState(() => `thread-${Date.now()}`);
@@ -247,9 +240,9 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
             <button
               type="button"
               onClick={handleNewChat}
-              className="w-full py-2.5 px-3.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs font-medium text-zinc-800 dark:text-zinc-200 flex items-center gap-2 transition-colors"
+              className="w-full py-2.5 px-3.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2 transition-colors"
             >
-              <Plus className="w-4 h-4 text-zinc-500" />
+              <Plus className="w-4 h-4 text-[var(--text-secondary)]" />
               New thread
             </button>
           </div>
@@ -313,7 +306,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
             type="button"
             onClick={() => setSidebarOpen(!sidebarOpen)}
             title="Toggle threads"
-            className="p-2 rounded-full text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-[var(--bg-elevated)] transition-colors"
+            className="p-2 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] transition-colors"
           >
             <PanelLeft className="w-4 h-4" />
           </button>
@@ -322,7 +315,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
               type="button"
               onClick={handleNewChat}
               title="New thread"
-              className="p-2 rounded-full text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-[var(--bg-elevated)] transition-colors"
+              className="p-2 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] transition-colors"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -331,30 +324,10 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
 
         <div className="flex-1 overflow-y-auto px-4 sm:px-6">
           {messages.length === 0 ? (
-            <div className="h-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center pb-12">
-              <div className="mb-4">
-                <BrandLogo size={50} className="shadow-sm" />
-              </div>
-
+            <div className="h-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center pb-10">
               <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--text-primary)]">
                 {firstName ? `Welcome back, ${firstName}` : 'Algorithmic clarity.'}
               </h1>
-              <p className="mt-2.5 text-sm text-[var(--text-secondary)] max-w-md">
-                Ask conceptual questions, inspect Big-O complexity, or explore progressive hints.
-              </p>
-
-              <div className="mt-7 flex flex-wrap items-center justify-center gap-2">
-                {QUICK_PROMPTS.map((item) => (
-                  <button
-                    key={item.label}
-                    type="button"
-                    onClick={() => handleSendMessage(null, item.query)}
-                    className="px-4 py-2 rounded-full bg-[var(--bg-surface)] hover:border-[#80C9CB] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] shadow-2xs transition-all"
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
             </div>
           ) : (
             <div className="max-w-3xl mx-auto py-8 space-y-7">

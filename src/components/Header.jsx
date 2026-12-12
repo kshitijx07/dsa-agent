@@ -1,12 +1,10 @@
 import React from 'react';
-import { LogIn, LogOut, Sun, Moon, Snowflake } from 'lucide-react';
+import { LogIn, LogOut, Sun, Moon } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 
 export default function Header({
   darkMode,
   setDarkMode,
-  snowEnabled = true,
-  setSnowEnabled,
   activeTab,
   setActiveTab,
   user = null,
@@ -90,22 +88,6 @@ export default function Header({
                 </button>
               </div>
             )
-          )}
-
-          {setSnowEnabled && (
-            <button
-              type="button"
-              onClick={() => setSnowEnabled(!snowEnabled)}
-              aria-label={snowEnabled ? 'Disable snowfall' : 'Enable snowfall'}
-              title={snowEnabled ? 'Snowfall ON' : 'Snowfall OFF'}
-              className={`p-2 rounded-full transition-colors ${
-                snowEnabled
-                  ? 'bg-[#80C9CB] text-[#162122]'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface)]'
-              }`}
-            >
-              <Snowflake className="w-4 h-4" />
-            </button>
           )}
 
           <button
