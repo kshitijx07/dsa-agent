@@ -97,7 +97,8 @@ const MicroQuizRequestSchema = z.object({
 });
 
 const McpQuerySchema = z.object({
-  query: z.string().min(1).max(1000),
+  // Same limit as a chat question: the chat's knowledge tool sends the whole message.
+  query: z.string().min(1).max(8000),
   topK: z.coerce.number().int().min(1).max(20).optional().default(5),
   mode: z.enum(['hybrid', 'dense', 'lexical']).optional().default('hybrid'),
   filters: RetrievalFiltersSchema.optional().default({}),

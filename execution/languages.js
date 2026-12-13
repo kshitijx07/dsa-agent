@@ -61,7 +61,11 @@ export function getLanguageAdapter(language) {
   const key = aliasMap[normalized] || normalized;
   const adapter = LANGUAGE_ADAPTERS[key];
   if (!adapter) {
-    throw new Error(`Unsupported or disallowed language '${language}'. Allowed: ${ALLOWED_LANGUAGES.join(', ')}`);
+    // A client mistake (bad ?language=...), so 400 rather than a server error.
+    throw Object.assign(
+      new Error(`Unsupported or disallowed language '${String(language).slice(0, 40)}'. Allowed: ${ALLOWED_LANGUAGES.join(', ')}`),
+      { statusCode: 400 }
+    );
   }
   return adapter;
 }

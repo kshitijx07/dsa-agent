@@ -29,7 +29,7 @@ export const ALLOWED_MCP_TOOLS = Object.freeze([
 export const MCP_TOOL_SCHEMAS = {
   query_dsa_knowledge_base: {
     input: z.object({
-      query: z.string().min(1).max(1000),
+      query: z.string().min(1).max(8000),
       topK: z.number().int().min(1).max(20).optional().default(5),
       mode: z.enum(['hybrid', 'dense', 'lexical']).optional().default('hybrid'),
     }),
