@@ -1,7 +1,15 @@
 import * as dotenv from 'dotenv';
 import { z } from 'zod';
 
-dotenv.config();
+/**
+ * Which env file to load. Node's test runner sets NODE_TEST_CONTEXT in every test process, so tests
+ * read only .env.test (an isolated database and Redis index) and never the developer's .env.
+ */
+export function envFileFor(env = process.env) {
+  return env.NODE_TEST_CONTEXT ? '.env.test' : '.env';
+}
+
+dotenv.config({ path: envFileFor() });
 
 const ConfigSchema = z.object({
   nodeEnv: z.enum(['development', 'test', 'production']).default('development'),
@@ -181,6 +189,27 @@ export function loadConfig(env = process.env) {
           '(not an example or placeholder value) is required when NODE_ENV=production.'
       );
     }
+  }
+
+  // Test runs must never touch the development database or Redis DB 0, even when .env.test is missing.
+  const isTestRun = Boolean(env.NODE_TEST_CONTEXT);
+  const dbName = (() => {
+    try {
+      return new URL(env.DATABASE_URL || '').pathname.slice(1);
+    } catch {
+      return '';
+    }
+  })();
+  parsed.testDatabaseBlocked = isTestRun && !dbName.endsWith('_test');
+  if (isTestRun && parsed.redisUrl) {
+    const redisDb = (() => {
+      try {
+        return Number(new URL(parsed.redisUrl).pathname.slice(1) || 0);
+      } catch {
+        return 0;
+      }
+    })();
+    if (!redisDb) parsed.redisUrl = '';
   }
 
   return Object.freeze(parsed);

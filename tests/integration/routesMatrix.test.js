@@ -1,9 +1,17 @@
-import { describe, it } from 'node:test';
+import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 import { createApp } from '../../backend/server.js';
+import { closePool } from '../../db/pool.js';
+import { cacheService } from '../../services/cacheService.js';
+
+// The app opens a Postgres pool and a Redis client; close both so the test process can exit.
+after(async () => {
+  await closePool();
+  await cacheService.close();
+});
 import { DsaApplicationService } from '../../services/dsaService.js';
 import { LocalHashEmbeddingProvider } from '../../ingestion/embeddings/embeddingProvider.js';
 import { AuthService } from '../../services/authService.js';

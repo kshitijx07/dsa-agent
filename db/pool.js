@@ -6,8 +6,22 @@ const { Pool } = pg;
 
 let pool = null;
 
+/** During test runs, refuse any database that is not a dedicated *_test database (see config). */
+export function assertDatabaseAllowed(cfg = config) {
+  if (cfg.testDatabaseBlocked) {
+    throw Object.assign(
+      new Error(
+        'Refusing to connect a test run to a non-test database. Create .env.test with a DATABASE_URL whose ' +
+          'database name ends in "_test" (see .env.test.example).'
+      ),
+      { code: 'TEST_DATABASE_BLOCKED' }
+    );
+  }
+}
+
 export function getPool() {
   if (!pool) {
+    assertDatabaseAllowed();
     pool = new Pool({
       connectionString: config.databaseUrl,
       max: config.pgPoolMax,

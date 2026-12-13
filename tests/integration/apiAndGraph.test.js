@@ -1,12 +1,15 @@
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createMultiAgentSwarm } from '../../core/multiAgentGraph.js';
-import { createApp } from '../../backend/server.js';
-import { checkDatabaseHealth, closePool } from '../../db/pool.js';
-import { DsaApplicationService } from '../../services/dsaService.js';
-import { LocalHashEmbeddingProvider } from '../../ingestion/embeddings/embeddingProvider.js';
-import { cacheService } from '../../services/cacheService.js';
+// Every graph/service in this file uses a mock model. The graph only calls the model when an API key is
+// configured, so set a dummy one (config is frozen at import time) instead of depending on the developer's .env.
+process.env.GEMINI_API_KEY ||= 'test-dummy-key-not-real';
+const { createMultiAgentSwarm } = await import('../../core/multiAgentGraph.js');
+const { createApp } = await import('../../backend/server.js');
+const { checkDatabaseHealth, closePool } = await import('../../db/pool.js');
+const { DsaApplicationService } = await import('../../services/dsaService.js');
+const { LocalHashEmbeddingProvider } = await import('../../ingestion/embeddings/embeddingProvider.js');
+const { cacheService } = await import('../../services/cacheService.js');
 
 function createMockDependencies() {
   const mockLlm = {
@@ -578,5 +581,6 @@ describe('Integration Tests: LangGraph Swarm & Express API', () => {
 
   after(async () => {
     await closePool();
+    await cacheService.close();
   });
 });

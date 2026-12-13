@@ -1,7 +1,15 @@
-import { describe, it } from 'node:test';
+import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createApp } from '../../backend/server.js';
+import { closePool } from '../../db/pool.js';
+import { cacheService } from '../../services/cacheService.js';
+
+// The app opens a Postgres pool and a Redis client; close both so the test process can exit.
+after(async () => {
+  await closePool();
+  await cacheService.close();
+});
 import { DsaApplicationService } from '../../services/dsaService.js';
 import { LocalHashEmbeddingProvider } from '../../ingestion/embeddings/embeddingProvider.js';
 import { fuseRrfResults, rerankAndDiversify } from '../../db/vectorStore.js';
