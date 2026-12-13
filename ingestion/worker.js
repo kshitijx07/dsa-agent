@@ -1,11 +1,13 @@
 import { fileURLToPath } from 'node:url';
 import config from '../config/index.js';
 import { query as pgQuery, closePool } from '../db/pool.js';
-import { createJobQueue } from './queue/jobQueue.js';
+import { createJobQueue, MAX_JOB_ATTEMPTS } from './queue/jobQueue.js';
 import { runIngestionForSource } from './pipeline.js';
 import { logger } from '../core/utils/logger.js';
 
 const POLL_INTERVAL_MS = Number(process.env.WORKER_POLL_MS || 4000);
+const HEARTBEAT_MS = Number(process.env.WORKER_HEARTBEAT_MS || 60000);
+export { MAX_JOB_ATTEMPTS };
 
 async function resolveSourceConfig(job) {
   let sourceConfig = job?.payload?.sourceConfig;
@@ -28,64 +30,85 @@ async function resolveSourceConfig(job) {
   return sourceConfig;
 }
 
-export async function processNextJob(queue) {
+export async function processNextJob(queue, { runJob = runIngestionForSource, resolveSource = resolveSourceConfig } = {}) {
   let job = null;
   let ackSqs = null;
 
-  // Prefer SQS queue when SQS_QUEUE_URL is configured; fall back to PostgreSQL SKIP LOCKED queue
   if (typeof queue.pollSqsOnce === 'function') {
+    // SQS mode: SQS decides who runs what. Do NOT also claim from Postgres, or a job stored as 'queued'
+    // there and sent to SQS could run twice.
     const sqsMessage = await queue.pollSqsOnce();
-    if (sqsMessage) {
-      ackSqs = sqsMessage.ack;
-      if (sqsMessage.jobId) {
-        const res = await pgQuery(
-          `UPDATE ingestion_jobs
-           SET status = 'extracting', attempts = attempts + 1, started_at = COALESCE(started_at, NOW()), updated_at = NOW()
-           WHERE id = $1
-           RETURNING *`,
-          [sqsMessage.jobId]
-        );
-        job = res.rows[0] || null;
+    if (!sqsMessage) return false;
+    ackSqs = sqsMessage.ack;
+    if (sqsMessage.jobId) {
+      const claim = await queue.claimById(sqsMessage.jobId);
+      if (!claim.job) {
+        if (claim.state === 'done') {
+          // Repeated delivery of a finished/failed job: drop the message, never run it again.
+          await ackSqs();
+          logger.info({ event: 'worker_skipped_duplicate_message', jobId: sqsMessage.jobId });
+        }
+        // 'busy': another live worker is running it; leave the message so SQS redelivers it later
+        // (if that worker dies, the job becomes stale and is claimed on a later delivery).
+        return true;
       }
-      if (!job) {
-        job = {
-          id: sqsMessage.jobId || `sqs-${Date.now()}`,
-          source_id: sqsMessage.sourceId || null,
-          job_type: sqsMessage.jobType || 'sync',
-          payload: sqsMessage.payload || {},
-        };
-      }
+      job = claim.job;
+    } else {
+      job = {
+        id: `sqs-${Date.now()}`,
+        source_id: sqsMessage.sourceId || null,
+        job_type: sqsMessage.jobType || 'sync',
+        payload: sqsMessage.payload || {},
+      };
     }
-  }
-
-  if (!job) {
+  } else {
     job = await queue.claimNext();
+    if (!job) return false;
   }
-  if (!job) return false;
 
-  logger.info({ event: 'worker_claimed_job', jobId: job.id, jobType: job.job_type, viaSqs: Boolean(ackSqs) });
+  logger.info({ event: 'worker_claimed_job', jobId: job.id, jobType: job.job_type, attempt: job.attempts, viaSqs: Boolean(ackSqs) });
+  // Heartbeat so other workers know this job is alive and do not reclaim it as stale.
+  const heartbeat =
+    typeof queue.heartbeat === 'function' && !String(job.id).startsWith('sqs-')
+      ? setInterval(() => queue.heartbeat(job.id).catch(() => {}), HEARTBEAT_MS)
+      : null;
+  heartbeat?.unref?.();
+  const hasJobRow = !String(job.id).startsWith('sqs-');
+  let finished = true; // false = will be retried, so keep the SQS message
   try {
-    const sourceConfig = await resolveSourceConfig(job);
+    const sourceConfig = await resolveSource(job);
     if (!sourceConfig) {
       throw new Error(`No source configuration found for job ${job.id}`);
     }
-
-    await runIngestionForSource(sourceConfig, {
+    await runJob(sourceConfig, {
       mode: job.job_type === 'full' ? 'full' : 'incremental',
       existingJob: job,
       jobQueue: queue,
     });
-
-    if (ackSqs) {
-      await ackSqs();
-    }
   } catch (err) {
-    logger.error({ event: 'worker_job_error', jobId: job.id, error: err.message });
-    if (typeof queue.updateStatus === 'function' && job.id) {
+    const attempt = Number(job.attempts) || 1;
+    const retry = hasJobRow && attempt < MAX_JOB_ATTEMPTS;
+    logger.error({ event: 'worker_job_error', jobId: job.id, attempt, willRetry: retry, error: err.message });
+    if (!hasJobRow) {
+      // No job record to count attempts: leave the message to SQS (its redrive policy moves it to the DLQ).
+      finished = false;
+    } else if (typeof queue.updateStatus === 'function') {
       try {
-        await queue.updateStatus(job.id, 'failed', { errorMessage: err.message });
+        // Retry: back to 'queued' (SQS redelivers the kept message / Postgres mode claims it again).
+        await queue.updateStatus(job.id, retry ? 'queued' : 'failed', { errorMessage: err.message });
+        finished = !retry;
       } catch {
         // non-fatal status update
+      }
+    }
+  } finally {
+    if (heartbeat) clearInterval(heartbeat);
+    // Finished (success, or failed for the last time): remove the message so it is not redelivered.
+    if (ackSqs && finished) {
+      try {
+        await ackSqs();
+      } catch (err) {
+        logger.warn({ event: 'worker_sqs_ack_failed', jobId: job.id, error: err.message });
       }
     }
   }
@@ -100,17 +123,16 @@ async function main() {
     pollIntervalMs: POLL_INTERVAL_MS,
   });
 
+  // Graceful shutdown: finish the current job, then exit. A second signal exits immediately
+  // (an unfinished job is then picked up again once it goes stale).
   let running = true;
-  process.on('SIGINT', async () => {
+  const stop = (signal) => {
+    if (!running) process.exit(1);
     running = false;
-    await closePool();
-    process.exit(0);
-  });
-  process.on('SIGTERM', async () => {
-    running = false;
-    await closePool();
-    process.exit(0);
-  });
+    logger.info({ event: 'worker_stopping', signal, note: 'finishing current job first' });
+  };
+  process.on('SIGINT', () => stop('SIGINT'));
+  process.on('SIGTERM', () => stop('SIGTERM'));
 
   while (running) {
     try {
@@ -123,6 +145,9 @@ async function main() {
       await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
     }
   }
+  await closePool();
+  logger.info({ event: 'worker_stopped' });
+  process.exit(0);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

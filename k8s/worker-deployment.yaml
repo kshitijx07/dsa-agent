@@ -15,7 +15,8 @@ spec:
       labels:
         app: dsa-ingestion-worker
     spec:
-      terminationGracePeriodSeconds: 30
+      # The worker finishes its current job on SIGTERM; give it time. Longer jobs are reclaimed as stale.
+      terminationGracePeriodSeconds: 300
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
