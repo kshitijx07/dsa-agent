@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Code2,
   Play,
@@ -24,6 +24,7 @@ import {
   fetchProblemTemplatesRequest,
   sliceEditorialRequest,
 } from '../utils/apiClient';
+import { createDraftStore } from '../utils/workspaceDrafts';
 import MarkdownRenderer from './MarkdownRenderer';
 import LivePlatformsModal, { LivePlatformsPanel } from './LivePlatformsModal';
 import { PageHolidayTrack } from './Holiday3DScene';
@@ -59,6 +60,8 @@ export default function ProblemSolverWorkspace({
   user = null,
   onOpenAuth = null,
 }) {
+  // Editor drafts live in the browser (per user + language) so leaving the tab or switching language keeps work.
+  const drafts = useMemo(() => createDraftStore({ userId: user?.id }), [user?.id]);
   const [problems, setProblems] = useState([]);
   const [platformsModalOpen, setPlatformsModalOpen] = useState(false);
   const [platformsCollapsed, setPlatformsCollapsed] = useState(false);
@@ -69,8 +72,17 @@ export default function ProblemSolverWorkspace({
     'Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target.'
   );
   const [constraintsText, setConstraintsText] = useState('');
-  const [language, setLanguage] = useState('python');
-  const [code, setCode] = useState(initialCode || DEFAULT_TEMPLATES.python);
+  const [language, setLanguage] = useState(() => {
+    const saved = drafts.getLanguage();
+    return saved && DEFAULT_TEMPLATES[saved] ? saved : 'python';
+  });
+  const [code, setCode] = useState(() => {
+    if (initialCode && drafts.shouldApplySeed(initialCode)) {
+      drafts.markSeedApplied(initialCode);
+      return initialCode;
+    }
+    return drafts.load(language) ?? DEFAULT_TEMPLATES[language] ?? '';
+  });
   const [hintLevel, setHintLevel] = useState(1);
   const [hints, setHints] = useState([]);
   const [hintCitations, setHintCitations] = useState([]);
@@ -89,8 +101,16 @@ export default function ProblemSolverWorkspace({
   const [needsAuth, setNeedsAuth] = useState(false);
 
   useEffect(() => {
-    if (initialCode) setCode(initialCode);
-  }, [initialCode]);
+    // Code sent from the chat is applied once; reopening the tab restores the draft instead.
+    if (initialCode && drafts.shouldApplySeed(initialCode)) {
+      drafts.markSeedApplied(initialCode);
+      setCode(initialCode);
+    }
+  }, [initialCode, drafts]);
+
+  useEffect(() => {
+    drafts.save(language, code);
+  }, [drafts, language, code]);
 
   const handleSelectProblem = useCallback(
     async (key, listOverride = null, langOverride = null) => {
@@ -153,8 +173,10 @@ export default function ProblemSolverWorkspace({
   }, [initialProblemKey]);
 
   const handleLanguageChange = async (lang) => {
+    drafts.save(language, code); // keep the current language's work
+    drafts.setLanguage(lang);
     setLanguage(lang);
-    setCode(DEFAULT_TEMPLATES[lang] || '');
+    setCode(drafts.load(lang) ?? DEFAULT_TEMPLATES[lang] ?? '');
     try {
       const tplData = await fetchProblemTemplatesRequest({
         problemKey: selectedProblemKey || 'custom',
