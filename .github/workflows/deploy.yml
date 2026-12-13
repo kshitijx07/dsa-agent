@@ -81,8 +81,10 @@ jobs:
           EXTERNAL_SECRETS_ROLE_ARN: ${{ vars.EXTERNAL_SECRETS_ROLE_ARN }}
           APP_SECRET_NAME: ${{ vars.APP_SECRET_NAME }}
           APP_ORIGIN: ${{ vars.APP_ORIGIN }}
+          DB_HOST: ${{ vars.DB_HOST }}
+          DB_MASTER_SECRET_ARN: ${{ vars.DB_MASTER_SECRET_ARN }}
         run: |
-          for v in AWS_ROLE_TO_ASSUME S3_STATIC_BUCKET CLOUDFRONT_DISTRIBUTION_ID API_TARGET_GROUP_ARN EXTERNAL_SECRETS_ROLE_ARN APP_SECRET_NAME APP_ORIGIN; do
+          for v in AWS_ROLE_TO_ASSUME S3_STATIC_BUCKET CLOUDFRONT_DISTRIBUTION_ID API_TARGET_GROUP_ARN EXTERNAL_SECRETS_ROLE_ARN APP_SECRET_NAME APP_ORIGIN DB_HOST DB_MASTER_SECRET_ARN; do
             if [ -z "${!v}" ]; then
               echo "Missing required secret/var: $v" >&2
               exit 1
@@ -151,19 +153,22 @@ jobs:
           EXTERNAL_SECRETS_ROLE_ARN: ${{ vars.EXTERNAL_SECRETS_ROLE_ARN }}
           APP_SECRET_NAME: ${{ vars.APP_SECRET_NAME }}
           APP_ORIGIN: ${{ vars.APP_ORIGIN }}
+          DB_HOST: ${{ vars.DB_HOST }}
+          DB_MASTER_SECRET_ARN: ${{ vars.DB_MASTER_SECRET_ARN }}
         run: |
           aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
           # Create/refresh dsa-swarm-secrets from AWS Secrets Manager before anything that needs it.
           sed -e "s|REPLACE_WITH_EXTERNAL_SECRETS_ROLE_ARN|$EXTERNAL_SECRETS_ROLE_ARN|g" \
               -e "s|REPLACE_WITH_AWS_REGION|$AWS_REGION|g" \
-              -e "s|REPLACE_WITH_APP_SECRET_NAME|$APP_SECRET_NAME|g" k8s/external-secrets.yaml | kubectl apply -f -
-          kubectl wait --for=condition=Ready externalsecret/dsa-swarm-secrets --timeout=120s
+              -e "s|REPLACE_WITH_APP_SECRET_NAME|$APP_SECRET_NAME|g" \
+              -e "s|REPLACE_WITH_DB_MASTER_SECRET_ARN|$DB_MASTER_SECRET_ARN|g" k8s/external-secrets.yaml | kubectl apply -f -
+          kubectl wait --for=condition=Ready externalsecret/dsa-swarm-secrets externalsecret/dsa-db-credentials --timeout=120s
           kubectl delete job dsa-db-migrate --ignore-not-found
-          sed "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" k8s/migrate-job.yaml | kubectl apply -f -
+          sed -e "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" -e "s|REPLACE_WITH_DB_HOST|$DB_HOST|g" k8s/migrate-job.yaml | kubectl apply -f -
           kubectl wait --for=condition=complete job/dsa-db-migrate --timeout=180s
           # Put the real image into the manifests before applying them (never roll out the placeholder).
-          sed -e "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" -e "s|REPLACE_WITH_APP_ORIGIN|$APP_ORIGIN|g" k8s/deployment.yaml | kubectl apply -f -
-          sed "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" k8s/worker-deployment.yaml | kubectl apply -f -
+          sed -e "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" -e "s|REPLACE_WITH_APP_ORIGIN|$APP_ORIGIN|g" -e "s|REPLACE_WITH_DB_HOST|$DB_HOST|g" k8s/deployment.yaml | kubectl apply -f -
+          sed -e "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" -e "s|REPLACE_WITH_DB_HOST|$DB_HOST|g" k8s/worker-deployment.yaml | kubectl apply -f -
           kubectl apply -f k8s/service.yaml
           sed "s|REPLACE_WITH_API_TARGET_GROUP_ARN|$API_TARGET_GROUP_ARN|g" k8s/target-group-binding.yaml | kubectl apply -f -
           kubectl apply -f k8s/hpa.yaml

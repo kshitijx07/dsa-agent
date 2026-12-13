@@ -10,11 +10,18 @@ Traffic path: **CloudFront → ALB → API pods** (pod IPs registered by `k8s/ta
 
 ```bash
 cd terraform
+# Redis password: generate once, keep it in your password manager, never commit it.
+export TF_VAR_redis_auth_token="$(openssl rand -hex 32)"
 terraform init
 terraform plan     # read it before applying
 terraform apply
 terraform output   # values used in the steps below
 ```
+
+Redis only accepts TLS (`rediss://`) with that password. The database password is created and
+rotated by RDS itself; the app reads it from the cluster (step 2 does **not** need `DATABASE_URL`).
+Right after a rotation, new database connections can fail for about 1-2 minutes until the
+mounted secret updates; existing connections keep working.
 
 ## 2. Put the real app settings into AWS Secrets Manager
 
@@ -26,10 +33,9 @@ this step never gets overwritten.
 
    ```json
    {
-     "DATABASE_URL": "postgresql://<user>:<password>@<rds endpoint>:5432/<db>",
      "JWT_SECRET": "<output of: openssl rand -base64 48>",
      "GEMINI_API_KEY": "<key>",
-     "REDIS_URL": "redis://<elasticache endpoint>:6379",
+     "REDIS_URL": "rediss://:<redis auth token>@<terraform output redis_endpoint>:6379",
      "SQS_QUEUE_URL": "<terraform output sqs_queue_url>",
      "PINECONE_API_KEY": "",
      "PINECONE_INDEX_NAME": ""
@@ -84,6 +90,8 @@ keep the existing node-role entry.
 | Variable | `API_TARGET_GROUP_ARN` | Terraform `api_target_group_arn` |
 | Variable | `EXTERNAL_SECRETS_ROLE_ARN` | Terraform `external_secrets_role_arn` |
 | Variable | `APP_SECRET_NAME` | Terraform `app_secret_name` |
+| Variable | `DB_HOST` | Terraform `db_host` |
+| Variable | `DB_MASTER_SECRET_ARN` | Terraform `db_master_secret_arn` |
 | Variable | `APP_ORIGIN` | Terraform `app_origin` (e.g. `https://dxxxx.cloudfront.net`; the API refuses to start without it) |
 | Variable | `AWS_REGION` | Optional, default `us-east-1` |
 | Variable | `EKS_CLUSTER_NAME` | Optional, default `dsa-swarm-eks-prod` |

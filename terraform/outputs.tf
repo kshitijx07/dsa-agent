@@ -38,6 +38,16 @@ output "external_secrets_role_arn" {
   value       = module.eks.external_secrets_role_arn
 }
 
+output "db_host" {
+  description = "RDS endpoint address (set as GitHub variable DB_HOST)"
+  value       = module.rds_postgres.db_address
+}
+
+output "db_master_secret_arn" {
+  description = "RDS-managed master password secret (set as GitHub variable DB_MASTER_SECRET_ARN)"
+  value       = module.rds_postgres.db_master_secret_arn
+}
+
 output "app_secret_name" {
   description = "Secrets Manager secret holding the app settings (set as GitHub variable APP_SECRET_NAME)"
   value       = module.secrets.secret_name

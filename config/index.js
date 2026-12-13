@@ -22,6 +22,14 @@ const ConfigSchema = z.object({
   // PostgreSQL & Vector Store
   databaseUrl: z.string().default('postgresql://postgres:postgres@localhost:5432/dsa_intelligence'),
   pgPoolMax: z.coerce.number().int().positive().default(15),
+  // In AWS the database is given in parts and the password is read from a file on every new connection,
+  // so an RDS password rotation needs no restart. When DB_HOST is set these win over DATABASE_URL.
+  dbHost: z.string().optional(),
+  dbPort: z.coerce.number().int().positive().default(5432),
+  dbName: z.string().default('dsa_intelligence'),
+  dbUser: z.string().optional(),
+  dbPasswordFile: z.string().optional(),
+  dbSsl: z.enum(['disable', 'require']).default('disable'),
   vectorStoreBackend: z
     .enum(['pgvector'], {
       errorMap: () => ({
@@ -114,6 +122,12 @@ export function loadConfig(env = process.env) {
 
     databaseUrl: env.DATABASE_URL,
     pgPoolMax: env.PG_POOL_MAX,
+    dbHost: env.DB_HOST || undefined,
+    dbPort: env.DB_PORT,
+    dbName: env.DB_NAME,
+    dbUser: env.DB_USER,
+    dbPasswordFile: env.DB_PASSWORD_FILE,
+    dbSsl: env.DB_SSL,
     vectorStoreBackend: env.VECTOR_STORE_BACKEND,
 
     pineconeApiKey: env.PINECONE_API_KEY,
@@ -204,6 +218,7 @@ export function loadConfig(env = process.env) {
   // Test runs must never touch the development database or Redis DB 0, even when .env.test is missing.
   const isTestRun = Boolean(env.NODE_TEST_CONTEXT);
   const dbName = (() => {
+    if (env.DB_HOST) return parsed.dbName;
     try {
       return new URL(env.DATABASE_URL || '').pathname.slice(1);
     } catch {

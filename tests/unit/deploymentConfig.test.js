@@ -110,7 +110,7 @@ describe('Fix 5.1: dsa-swarm-secrets is created from AWS Secrets Manager, with n
     }
   });
 
-  it('the sync uses its own service account; that role can read only the app secret', () => {
+  it('the sync uses its own service account; that role can read only the app secret and the RDS password secret', () => {
     const docs = k8sDocs('k8s/external-secrets.yaml');
     const sa = docs.find((d) => /^kind:\s*ServiceAccount/m.test(d));
     const saName = field(sa, /^\s{2}name:\s*(\S+)/m);
@@ -125,7 +125,8 @@ describe('Fix 5.1: dsa-swarm-secrets is created from AWS Secrets Manager, with n
     assert.ok(role, 'eks module defines an external_secrets IAM role');
     assert.ok(role.includes(`system:serviceaccount:\${var.app_namespace}:${saName}`), 'trust is limited to that service account');
     const pol = tfBlock(eks, 'aws_iam_role_policy', 'external_secrets_read_app_secret');
-    assert.match(pol, /Resource\s*=\s*var\.app_secret_arn/);
+    // Exactly these two secrets (6.7 M5 added the RDS-managed password secret), nothing else.
+    assert.match(pol, /Resource\s*=\s*\[var\.app_secret_arn, var\.db_master_secret_arn\]/);
     assert.doesNotMatch(pol, /Resource\s*=\s*"\*"/);
   });
 

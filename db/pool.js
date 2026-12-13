@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 import config from '../config/index.js';
 import { logger } from '../core/utils/logger.js';
@@ -19,15 +20,32 @@ export function assertDatabaseAllowed(cfg = config) {
   }
 }
 
+/**
+ * Pool settings. With DB_HOST (AWS) the password is a function: pg calls it for every new connection, so
+ * after RDS rotates the password (and the mounted secret file updates) new connections use the new one.
+ * DB_SSL=require encrypts the connection (like libpq sslmode=require; the RDS CA is not in Node's store).
+ */
+export function buildPoolOptions(cfg = config) {
+  const common = { max: cfg.pgPoolMax, idleTimeoutMillis: 30000, connectionTimeoutMillis: 5000 };
+  if (!cfg.dbHost) return { ...common, connectionString: cfg.databaseUrl };
+  if (!cfg.dbUser || !cfg.dbPasswordFile) {
+    throw new Error('DB_HOST is set, so DB_USER and DB_PASSWORD_FILE are required.');
+  }
+  return {
+    ...common,
+    host: cfg.dbHost,
+    port: cfg.dbPort,
+    database: cfg.dbName,
+    user: cfg.dbUser,
+    password: async () => (await readFile(cfg.dbPasswordFile, 'utf8')).trim(),
+    ssl: cfg.dbSsl === 'require' ? { rejectUnauthorized: false } : false,
+  };
+}
+
 export function getPool() {
   if (!pool) {
     assertDatabaseAllowed();
-    pool = new Pool({
-      connectionString: config.databaseUrl,
-      max: config.pgPoolMax,
-      idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 5000,
-    });
+    pool = new Pool(buildPoolOptions(config));
 
     pool.on('error', (err) => {
       logger.error({ event: 'pg_pool_error', message: err.message });

@@ -41,6 +41,8 @@ module "eks" {
   private_subnet_ids = module.vpc.private_subnet_ids
   sqs_queue_arn      = module.sqs.queue_arn
   app_secret_arn     = module.secrets.secret_arn
+
+  db_master_secret_arn = module.rds_postgres.db_master_secret_arn
 }
 
 # 4. Amazon S3 Static Asset Bucket
@@ -85,6 +87,7 @@ module "elasticache" {
   environment        = var.environment
   vpc_id             = module.vpc.vpc_id
   private_subnet_ids = module.vpc.private_subnet_ids
+  auth_token         = var.redis_auth_token
 }
 
 # 8. Amazon SQS Queue

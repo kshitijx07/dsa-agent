@@ -69,6 +69,24 @@ spec:
               value: "REPLACE_WITH_APP_ORIGIN"
             - name: AWS_REGION
               value: "us-east-1"
+            # Database in parts; the password is a mounted file that updates when RDS rotates it.
+            - name: DB_HOST
+              value: "REPLACE_WITH_DB_HOST"
+            - name: DB_NAME
+              value: "dsa_intelligence"
+            - name: DB_SSL
+              value: "require"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: dsa-db-credentials
+                  key: DB_USER
+            - name: DB_PASSWORD_FILE
+              value: "/var/run/secrets/db/DB_PASSWORD"
+          volumeMounts:
+            - name: db-credentials
+              mountPath: /var/run/secrets/db
+              readOnly: true
           resources:
             requests:
               cpu: "100m"
@@ -88,3 +106,7 @@ spec:
               port: 3001
             initialDelaySeconds: 5
             periodSeconds: 5
+      volumes:
+        - name: db-credentials
+          secret:
+            secretName: dsa-db-credentials

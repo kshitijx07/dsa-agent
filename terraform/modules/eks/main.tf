@@ -141,10 +141,10 @@ resource "aws_iam_role_policy" "external_secrets_read_app_secret" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid      = "ReadAppSecretOnly"
+        Sid      = "ReadAppAndDbSecretsOnly"
         Effect   = "Allow"
         Action   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
-        Resource = var.app_secret_arn
+        Resource = [var.app_secret_arn, var.db_master_secret_arn]
       }
     ]
   })
@@ -195,6 +195,10 @@ variable "vpc_id" { type = string }
 variable "private_subnet_ids" { type = list(string) }
 variable "sqs_queue_arn" { type = string }
 variable "app_secret_arn" { type = string }
+variable "db_master_secret_arn" {
+  description = "RDS-managed master user secret (rotated by RDS); read by External Secrets"
+  type        = string
+}
 variable "app_namespace" {
   description = "Kubernetes namespace of the app (the k8s/ manifests use the default namespace)"
   type        = string

@@ -56,3 +56,69 @@ describe('M4: re-running a deploy of the same commit does not fail on the ECR pu
     assert.match(iam, /"ecr:DescribeImages"/);
   });
 });
+
+describe('M5: the app keeps working after RDS rotates its password', () => {
+  it('with DB_HOST set, each new connection reads the password file again', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const { buildPoolOptions } = await import('../../db/pool.js');
+    const dir = mkdtempSync(join(tmpdir(), 'dbpw-'));
+    const file = join(dir, 'DB_PASSWORD');
+    writeFileSync(file, 'first-password\n');
+    const opts = buildPoolOptions({
+      databaseUrl: 'postgresql://ignored', dbHost: 'db.internal', dbPort: 5432, dbName: 'dsa_intelligence',
+      dbUser: 'dsa_admin', dbPasswordFile: file, dbSsl: 'require', pgPoolMax: 5,
+    });
+    assert.equal(opts.connectionString, undefined, 'parts win over DATABASE_URL');
+    assert.equal(opts.host, 'db.internal');
+    assert.equal(opts.user, 'dsa_admin');
+    assert.equal(typeof opts.password, 'function');
+    assert.equal(await opts.password(), 'first-password');
+    writeFileSync(file, 'rotated-password\n');
+    assert.equal(await opts.password(), 'rotated-password', 'picked up without a restart');
+    assert.ok(opts.ssl, 'TLS on for RDS');
+  });
+
+  it('without DB_HOST the local DATABASE_URL is used as before', async () => {
+    const { buildPoolOptions } = await import('../../db/pool.js');
+    const opts = buildPoolOptions({ databaseUrl: 'postgresql://u:p@localhost:5432/x', pgPoolMax: 3 });
+    assert.equal(opts.connectionString, 'postgresql://u:p@localhost:5432/x');
+  });
+
+  it('the cluster gets the rotating RDS credentials, not a fixed DATABASE_URL', async () => {
+    const { readFileSync } = await import('node:fs');
+    const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const es = read('k8s/external-secrets.yaml');
+    assert.match(es, /name: dsa-db-credentials[\s\S]*key: REPLACE_WITH_DB_MASTER_SECRET_ARN\s+property: password/);
+    for (const f of ['k8s/deployment.yaml', 'k8s/worker-deployment.yaml', 'k8s/migrate-job.yaml']) {
+      const m = read(f);
+      assert.match(m, /name: DB_HOST\s+value: "REPLACE_WITH_DB_HOST"/, f);
+      assert.match(m, /name: DB_PASSWORD_FILE\s+value: "\/var\/run\/secrets\/db\/DB_PASSWORD"/, f);
+      assert.match(m, /secretName: dsa-db-credentials/, f);
+    }
+    const eks = read('terraform/modules/eks/main.tf');
+    assert.match(eks, /Resource = \[var\.app_secret_arn, var\.db_master_secret_arn\]/);
+    assert.match(read('terraform/main.tf'), /db_master_secret_arn\s*=\s*module\.rds_postgres\.db_master_secret_arn/);
+    const wf = read('.github/workflows/deploy.yml');
+    assert.match(wf, /for v in [^;]*\bDB_HOST\b[^;]*\bDB_MASTER_SECRET_ARN\b/);
+    assert.match(wf, /s\|REPLACE_WITH_DB_HOST\|\$DB_HOST\|g[^\n]*k8s\/migrate-job\.yaml/);
+  });
+});
+
+describe('M6: Redis in AWS needs TLS and a password', () => {
+  it('ElastiCache encrypts traffic and storage and requires an auth token', async () => {
+    const { readFileSync } = await import('node:fs');
+    const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const tf = read('terraform/modules/elasticache/main.tf');
+    assert.doesNotMatch(tf, /resource "aws_elasticache_cluster"/, 'a single cluster cannot have an auth token');
+    assert.match(tf, /resource "aws_elasticache_replication_group" "redis"/);
+    assert.match(tf, /transit_encryption_enabled\s*=\s*true/);
+    assert.match(tf, /at_rest_encryption_enabled\s*=\s*true/);
+    assert.match(tf, /auth_token\s*=\s*var\.auth_token/);
+    const root = read('terraform/variables.tf');
+    assert.match(root, /variable "redis_auth_token" \{[^}]*sensitive\s*=\s*true/s);
+    assert.match(read('terraform/main.tf'), /auth_token\s*=\s*var\.redis_auth_token/);
+    assert.match(read('DEPLOY.md'), /"REDIS_URL": "rediss:\/\/:<redis auth token>@/);
+  });
+});
