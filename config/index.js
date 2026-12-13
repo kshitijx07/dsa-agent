@@ -14,6 +14,9 @@ dotenv.config({ path: envFileFor() });
 const ConfigSchema = z.object({
   nodeEnv: z.enum(['development', 'test', 'production']).default('development'),
   port: z.coerce.number().int().positive().default(3001),
+  // Number of reverse proxies (load balancer, ingress) in front of the app. 0 = trust none, so
+  // X-Forwarded-For is ignored. Behind exactly one ALB set 1. Too high lets clients fake their IP.
+  trustProxy: z.coerce.number().int().min(0).max(5).default(0),
   logLevel: z.string().default('info'),
 
   // PostgreSQL & Vector Store
@@ -100,6 +103,7 @@ export function loadConfig(env = process.env) {
   const parsed = ConfigSchema.parse({
     nodeEnv: env.NODE_ENV,
     port: env.PORT,
+    trustProxy: env.TRUST_PROXY,
     logLevel: env.LOG_LEVEL,
 
     databaseUrl: env.DATABASE_URL,

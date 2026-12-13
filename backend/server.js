@@ -183,6 +183,8 @@ export function createApp(service = dsaService, deps = {}) {
   const authSvc = deps.authService || authService;
   const platSvc = deps.platformService || platformService;
   const app = express();
+  // Without this, behind the load balancer every client has the balancer's IP (one shared rate limit).
+  app.set('trust proxy', deps.trustProxy ?? config.trustProxy);
 
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(
