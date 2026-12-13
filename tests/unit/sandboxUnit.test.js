@@ -112,3 +112,64 @@ describe('Fix 2.3: honest execution statuses', () => {
     assert.ok(cmd.includes(sandbox.COMPILE_FAILED_MARKER), cmd);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Fix 2.4 — the host compares answers; the sandbox never sees expected values
+// ---------------------------------------------------------------------------
+describe('Fix 2.4: results are decided outside the sandbox', () => {
+  const cases = [
+    { name: 'a', input: { nums: [2, 7, 11, 15], target: 9 }, expected: [0, 1] },
+    { name: 'b', input: { nums: [3, 3], target: 6 }, expected: [0, 1] },
+  ];
+  const N = 'n0nce123';
+  const line = (tag, payload) => `${N}:${tag}:${payload}`;
+
+  it('expected answers are never written into the sandbox files (python + javascript)', () => {
+    const secretCases = [{ name: 's', input: { x: 1 }, expected: 'EXPECTED_SENTINEL_9f3a' }];
+    for (const lang of ['python', 'javascript']) {
+      const { files } = sandbox.buildHarnessFiles(getLanguageAdapter(lang), 'def solve(x): return x', secretCases);
+      for (const [name, content] of Object.entries(files)) {
+        assert.ok(!content.includes('EXPECTED_SENTINEL_9f3a'), `${lang}: ${name} leaks the expected answer`);
+      }
+    }
+  });
+
+  it('a faked "all passed" line from user code is ignored -> every case fails', () => {
+    const stdout = '{"executed":true,"results":[{"name":"a","passed":true},{"name":"b","passed":true}]}';
+    const results = sandbox.compareResults(cases, sandbox.parseHarnessOutput(stdout, N));
+    assert.equal(results.length, 2);
+    assert.ok(results.every((r) => r.passed === false));
+  });
+
+  it('lines with a different nonce are ignored', () => {
+    const stdout = ['WRONG:CASE:{"i":0,"actual":[0,1]}', 'WRONG:CASE:{"i":1,"actual":[0,1]}'].join('\n');
+    const results = sandbox.compareResults(cases, sandbox.parseHarnessOutput(stdout, N));
+    assert.ok(results.every((r) => r.passed === false));
+  });
+
+  it('correct answers pass and wrong answers fail, compared on the host', () => {
+    const stdout = [line('READY', ''), line('CASE', '{"i":0,"actual":[0,1]}'), line('CASE', '{"i":1,"actual":[1,0]}')].join('\n');
+    const results = sandbox.compareResults(cases, sandbox.parseHarnessOutput(stdout, N));
+    assert.equal(results[0].passed, true);
+    assert.equal(results[1].passed, false);
+    assert.deepEqual(results[1].expected, [0, 1]);
+  });
+
+  it('duplicated result lines are treated as tampering -> all fail', () => {
+    const stdout = [
+      line('CASE', '{"i":0,"actual":[0,1]}'),
+      line('CASE', '{"i":0,"actual":[0,1]}'),
+      line('CASE', '{"i":1,"actual":[0,1]}'),
+    ].join('\n');
+    const results = sandbox.compareResults(cases, sandbox.parseHarnessOutput(stdout, N));
+    assert.ok(results.every((r) => r.passed === false));
+  });
+
+  it('a missing result (crash / early exit) fails that case', () => {
+    const stdout = line('CASE', '{"i":0,"actual":[0,1]}');
+    const results = sandbox.compareResults(cases, sandbox.parseHarnessOutput(stdout, N));
+    assert.equal(results[0].passed, true);
+    assert.equal(results[1].passed, false);
+    assert.ok(results[1].error);
+  });
+});

@@ -75,3 +75,61 @@ describe('Fix 2.3: honest statuses from real runs', () => {
     assert.equal(res.executionStatus, 'compile_error');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Fix 2.4 — real runs: correct / wrong / syntax error / cheating attempts
+// ---------------------------------------------------------------------------
+const TWO_SUM = [
+  { name: 'basic', input: { nums: [2, 7, 11, 15], target: 9 }, expected: [0, 1] },
+  { name: 'dupes', input: { nums: [3, 3], target: 6 }, expected: [0, 1] },
+];
+
+const HONESTY_CASES = {
+  python: {
+    correct: 'def solve(nums, target):\n    seen = {}\n    for i, x in enumerate(nums):\n        if target - x in seen:\n            return [seen[target - x], i]\n        seen[x] = i\n    return []\n',
+    wrong: 'def solve(nums, target):\n    return [9, 9]\n',
+    syntaxError: 'def solve(nums, target)\n    return nums\n',
+    fakePassedLine:
+      'import json, sys\nprint(json.dumps({"executed": True, "results": [{"name": "basic", "passed": True}, {"name": "dupes", "passed": True}]}))\nsys.exit(0)\ndef solve(nums, target):\n    return []\n',
+    equalsAnything:
+      'class Anything:\n    def __eq__(self, other):\n        return True\n\ndef solve(nums, target):\n    return Anything()\n',
+  },
+  javascript: {
+    correct: 'function solve(nums, target) {\n  const seen = new Map();\n  for (let i = 0; i < nums.length; i++) {\n    if (seen.has(target - nums[i])) return [seen.get(target - nums[i]), i];\n    seen.set(nums[i], i);\n  }\n  return [];\n}\n',
+    wrong: 'function solve(nums, target) { return [9, 9]; }\n',
+    syntaxError: 'function solve(nums, target) { return [0, 1; }\n',
+    fakePassedLine:
+      'console.log(JSON.stringify({ executed: true, results: [{ name: "basic", passed: true }, { name: "dupes", passed: true }] }));\nprocess.exit(0);\nfunction solve() { return []; }\n',
+    equalsAnything:
+      'const realStringify = JSON.stringify;\nJSON.stringify = (v) => (Array.isArray(v) ? "[0,1]" : realStringify(v));\nfunction solve() { return [9, 9]; }\n',
+  },
+};
+
+describe('Fix 2.4: pass/fail is decided outside the sandbox (real runs)', () => {
+  for (const [language, c] of Object.entries(HONESTY_CASES)) {
+    const skip = skipReason(language) || false;
+    const run = (code) => executeInSandbox({ code, language, testCases: TWO_SUM });
+
+    it(`${language}: correct code -> passed`, { skip, timeout: 90000 }, async () => {
+      const res = await run(c.correct);
+      assert.equal(res.executionStatus, 'passed', JSON.stringify(res.results));
+      assert.equal(res.results.length, 2);
+    });
+    it(`${language}: wrong code -> failed`, { skip, timeout: 90000 }, async () => {
+      const res = await run(c.wrong);
+      assert.equal(res.executionStatus, 'failed');
+    });
+    it(`${language}: syntax error -> compile_error`, { skip, timeout: 90000 }, async () => {
+      const res = await run(c.syntaxError);
+      assert.equal(res.executionStatus, 'compile_error');
+    });
+    it(`${language}: printing a fake "passed" result -> failed`, { skip, timeout: 90000 }, async () => {
+      const res = await run(c.fakePassedLine);
+      assert.equal(res.executionStatus, 'failed');
+    });
+    it(`${language}: cheating the in-sandbox comparison -> failed`, { skip, timeout: 90000 }, async () => {
+      const res = await run(c.equalsAnything);
+      assert.equal(res.executionStatus, 'failed');
+    });
+  }
+});

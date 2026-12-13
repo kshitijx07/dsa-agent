@@ -6,7 +6,9 @@ import path from 'node:path';
 import config from '../config/index.js';
 import { getLanguageAdapter, EXEC_SCRATCH_DIR } from './languages.js';
 
-export { EXEC_SCRATCH_DIR };
+import { buildHarnessFiles, parseHarnessOutput, compareResults, newNonce } from './harness.js';
+
+export { EXEC_SCRATCH_DIR, buildHarnessFiles, parseHarnessOutput, compareResults };
 import { DETERMINISTIC_TEST_SUITES } from './testSuites.js';
 import { logger } from '../core/utils/logger.js';
 
@@ -21,19 +23,17 @@ const COMPILE_BUDGET_MS = 20000;
 // Printed to stderr by the container shell when compilation fails (user code never ran).
 export const COMPILE_FAILED_MARKER = '__DSA_SANDBOX_COMPILE_FAILED__';
 
-/**
- * Final status of a run. "passed" requires that at least one test produced a result
- * and that every test passed. Code with no tests can never be "passed".
- *   mode: 'tests' (test cases were run) | 'program' (no test cases; plain program run)
- */
-const HARNESS_LANGUAGES = new Set(['python', 'javascript']);
-
 const STATUS_MESSAGES = {
   no_tests: 'Your code ran, but there were no test cases to check it against, so it was not marked as passed.',
   compile_error: 'Your code did not compile. See the compiler output for details.',
   timeout: 'Your code ran longer than the time limit and was stopped.',
 };
 
+/**
+ * Final status of a run. "passed" requires that at least one test produced a result
+ * and that every test passed. Code with no tests can never be "passed".
+ *   mode: 'tests' (test cases were run) | 'program' (no test cases; plain program run)
+ */
 export function decideStatus({ mode, timedOut = false, compileFailed = false, exitCode = 0, results = [] }) {
   if (timedOut) return 'timeout';
   if (compileFailed) return 'compile_error';
@@ -174,36 +174,6 @@ export async function forceRemoveContainer(containerName) {
   return runProcess('docker', ['rm', '-f', containerName], { timeoutMs: 15000, maxOutputBytes: 4096 });
 }
 
-function buildTestHarnessCode(language, userCode, testCases) {
-  if (!Array.isArray(testCases) || testCases.length === 0) return userCode;
-  if (language === 'javascript') {
-    return `${userCode}\n\nconst __cases = ${JSON.stringify(testCases)};
-const __fn = typeof solve === 'function' ? solve : (typeof twoSum === 'function' ? twoSum : null);
-if (!__fn) { console.log(JSON.stringify({ executed: true, results: [] })); process.exit(0); }
-const __results = __cases.map(tc => {
-  const args = Object.values(tc.input || {});
-  const actual = __fn(...args);
-  const passed = JSON.stringify(actual) === JSON.stringify(tc.expected);
-  return { name: tc.name, passed, expected: tc.expected, actual };
-});
-console.log(JSON.stringify({ executed: true, results: __results }));`;
-  }
-  if (language === 'python') {
-    return `import json\n${userCode}\n\n__cases = json.loads(${JSON.stringify(JSON.stringify(testCases))})
-__fn = globals().get('solve')
-if __fn is None:
-    print(json.dumps({"executed": True, "results": []}))
-else:
-    __results = []
-    for tc in __cases:
-        args = list((tc.get("input") or {}).values())
-        actual = __fn(*args)
-        __results.append({"name": tc.get("name"), "passed": actual == tc.get("expected"), "expected": tc.get("expected"), "actual": actual})
-    print(json.dumps({"executed": True, "results": __results}))`;
-  }
-  return userCode;
-}
-
 /**
  * Executes submitted code ONLY in an isolated Docker ephemeral container when SANDBOX_MODE=docker.
  * Never executes arbitrary code in the Node.js Express or LangGraph process.
@@ -237,13 +207,16 @@ export async function executeInSandbox({
   const cases = testCases || (problemKey ? DETERMINISTIC_TEST_SUITES[problemKey] : null) || [];
   // 'tests' only when there are cases AND this language has a test harness; otherwise the
   // code is run as a plain program and can at best be "no_tests".
-  const mode = cases.length > 0 && HARNESS_LANGUAGES.has(adapter.id) ? 'tests' : 'program';
-  const runnableSource = mode === 'tests' ? buildTestHarnessCode(adapter.id, code, cases) : code;
-  const fileName = adapter.id === 'java' ? 'Main.java' : `solution.${adapter.extension}`;
+  const { files, entryFile: fileName, mode } = buildHarnessFiles(adapter, code, cases);
+  // In test mode the first stdin line is the per-run nonce the runner tags its results with.
+  const nonce = mode === 'tests' ? newNonce() : null;
+  const programStdin = mode === 'tests' ? `${nonce}\n` : stdin;
 
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dsa-sandbox-'));
   try {
-    await fs.writeFile(path.join(tempDir, fileName), runnableSource, 'utf8');
+    for (const [name, content] of Object.entries(files)) {
+      await fs.writeFile(path.join(tempDir, name), content, 'utf8');
+    }
 
     const containerName = `dsa-sbx-${crypto.randomUUID()}`;
     const dockerArgs = buildDockerSandboxArgs({
@@ -260,7 +233,7 @@ export async function executeInSandbox({
     const proc = await runProcess('docker', dockerArgs, {
       timeoutMs: hostDeadlineMs(adapter, config.sandboxTimeoutMs),
       maxOutputBytes: config.sandboxMaxOutputBytes,
-      stdin,
+      stdin: programStdin,
     });
 
     // Killing the `docker` client does NOT stop the container. Remove it explicitly.
@@ -275,22 +248,20 @@ export async function executeInSandbox({
     const killedByInnerTimeout = proc.exitCode === 137 && proc.durationMs >= config.sandboxTimeoutMs;
     const timedOut = proc.timedOut || killedByInnerTimeout;
 
-    let parsedResults = [];
-    try {
-      const lastLine = proc.stdout.trim().split(/\r?\n/).pop();
-      if (lastLine && lastLine.startsWith('{')) {
-        const parsed = JSON.parse(lastLine);
-        if (Array.isArray(parsed.results)) {
-          parsedResults = parsed.results;
-        }
-      }
-    } catch {
-      // Plain stdout program output; keep raw stdout
-    }
+    // Verdicts are computed HERE from the runner's tagged answers; nothing the sandbox
+    // claims about pass/fail is trusted.
+    const harness = mode === 'tests' ? parseHarnessOutput(proc.stdout, nonce) : null;
+    const results = harness ? compareResults(cases, harness) : [];
 
-    const compileFailed = Boolean(adapter.compileCmd) && String(proc.stderr || '').includes(COMPILE_FAILED_MARKER);
-    const executionStatus = decideStatus({ mode, timedOut, compileFailed, exitCode: proc.exitCode, results: parsedResults });
-    const message = STATUS_MESSAGES[executionStatus] || null;
+    const compileFailed =
+      (Boolean(adapter.compileCmd) && String(proc.stderr || '').includes(COMPILE_FAILED_MARKER)) ||
+      Boolean(harness?.compileError);
+    const executionStatus = decideStatus({ mode, timedOut, compileFailed, exitCode: proc.exitCode, results });
+    const message =
+      (executionStatus === 'compile_error' && harness?.compileError) ||
+      (executionStatus === 'failed' && (harness?.noEntry || harness?.loadError)) ||
+      STATUS_MESSAGES[executionStatus] ||
+      null;
     logger.info({
       event: 'sandbox_execution',
       traceId,
@@ -307,10 +278,10 @@ export async function executeInSandbox({
       timedOut,
       containerName,
       truncated: proc.truncated,
-      stdout: proc.stdout,
+      stdout: harness ? harness.userStdout : proc.stdout,
       stderr: proc.stderr,
       durationMs: proc.durationMs,
-      results: parsedResults,
+      results,
       message,
     };
   } finally {
