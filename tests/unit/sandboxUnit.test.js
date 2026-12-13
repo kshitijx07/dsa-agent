@@ -173,3 +173,79 @@ describe('Fix 2.4: results are decided outside the sandbox', () => {
     assert.ok(results[1].error);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Fix 2.5 — Java and C++ get real test harnesses with types from the test data
+// ---------------------------------------------------------------------------
+describe('Fix 2.5: Java and C++ test harnesses', () => {
+  const twoSum = [
+    { name: 'a', input: { nums: [2, 7, 11, 15], target: 9 }, expected: [0, 1] },
+    { name: 'b', input: { nums: [3, 3], target: 6 }, expected: [0, 1] },
+  ];
+
+  it('argument and return types are inferred from the test data', () => {
+    const sig = sandbox.inferSignature(twoSum);
+    assert.deepEqual(sig.params.map(sandbox.describeType), ['int[]', 'int']);
+    assert.equal(sandbox.describeType(sig.returns), 'int[]');
+    const mixed = sandbox.inferSignature([
+      { input: { grid: [[1, 2], [3]], big: 3000000000, s: 'ab', f: true, x: 1.5 }, expected: 2.5 },
+    ]);
+    assert.deepEqual(mixed.params.map(sandbox.describeType), ['int[][]', 'long', 'string', 'bool', 'double']);
+    assert.equal(sandbox.describeType(mixed.returns), 'double');
+  });
+
+  it('C++ and Java runs use the test harness (mode "tests"), and expected answers stay out', () => {
+    const secret = [{ name: 's', input: { x: 1 }, expected: 777123 }];
+    for (const lang of ['cpp', 'java']) {
+      const built = sandbox.buildHarnessFiles(getLanguageAdapter(lang), 'class Solution {}', secret);
+      assert.equal(built.mode, 'tests', `${lang} should run tests`);
+      for (const [name, content] of Object.entries(built.files)) {
+        assert.ok(!content.includes('777123'), `${lang}: ${name} leaks the expected answer`);
+      }
+    }
+  });
+
+  it('C++ harness passes typed local variables to Solution::solve', () => {
+    const { files } = sandbox.buildHarnessFiles(getLanguageAdapter('cpp'), 'class Solution {};', twoSum);
+    const src = Object.values(files).join('\n');
+    assert.match(src, /std::vector<int> a0 = \{2, 7, 11, 15\};/);
+    assert.match(src, /int a1 = 9;/);
+    assert.match(src, /Solution\(\)\.solve\(a0, a1\)|__sol\.solve\(a0, a1\)/);
+  });
+
+  it('code that defines its own main() runs as a plain program (no tests)', () => {
+    const cppMain = sandbox.buildHarnessFiles(getLanguageAdapter('cpp'), 'int main() { return 0; }', twoSum);
+    assert.equal(cppMain.mode, 'program');
+    const javaMain = sandbox.buildHarnessFiles(
+      getLanguageAdapter('java'),
+      'public class Main { public static void main(String[] a) {} }',
+      twoSum
+    );
+    assert.equal(javaMain.mode, 'program');
+  });
+
+  it('floating-point answers are compared with a small tolerance', () => {
+    const cases = [{ name: 'f', input: {}, expected: 0.3 }];
+    const N = 'n';
+    const results = sandbox.compareResults(cases, sandbox.parseHarnessOutput('n:CASE:{"i":0,"actual":0.30000000000000004}', N));
+    assert.equal(results[0].passed, true);
+  });
+});
+
+describe('Fix 2.5: C++ gets enough memory to compile; other languages unchanged', () => {
+  it('C++ runs with at least 256 MB; Python/JavaScript/Java keep the configured limit', () => {
+    assert.equal(sandbox.memoryLimitMb(getLanguageAdapter('cpp'), 128), 256);
+    for (const lang of ['python', 'javascript', 'java']) {
+      assert.equal(sandbox.memoryLimitMb(getLanguageAdapter(lang), 128), 128, lang);
+    }
+    // A higher configured limit is never lowered.
+    assert.equal(sandbox.memoryLimitMb(getLanguageAdapter('cpp'), 512), 512);
+  });
+
+  it('the generated C++ test code does not include <bits/stdc++.h>', () => {
+    const { files } = sandbox.buildHarnessFiles(getLanguageAdapter('cpp'), 'class Solution {};', [
+      { name: 'a', input: { x: 1 }, expected: 1 },
+    ]);
+    assert.ok(!files['solution.cpp'].includes('bits/stdc++.h'));
+  });
+});

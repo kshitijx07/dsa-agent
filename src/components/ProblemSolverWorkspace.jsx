@@ -49,8 +49,8 @@ function useIsLargeScreen() {
 const DEFAULT_TEMPLATES = {
   python: `def solve(nums, target):\n    seen = {}\n    for i, x in enumerate(nums):\n        if target - x in seen:\n            return [seen[target - x], i]\n        seen[x] = i\n    return []\n`,
   javascript: `function solve(nums, target) {\n  const seen = new Map();\n  for (let i = 0; i < nums.length; i++) {\n    const comp = target - nums[i];\n    if (seen.has(comp)) return [seen.get(comp), i];\n    seen.set(nums[i], i);\n  }\n  return [];\n}\n`,
-  cpp: `#include <bits/stdc++.h>\nusing namespace std;\nint main() {\n    // Write C++17 solution\n    return 0;\n}\n`,
-  java: `public class Main {\n    public static void main(String[] args) {\n        // Write Java 21 solution\n    }\n}\n`,
+  cpp: `#include <bits/stdc++.h>\nusing namespace std;\n\n// The tests call Solution().solve(...) with arguments from each test case.\nclass Solution {\npublic:\n    vector<int> solve(vector<int>& nums, int target) {\n        unordered_map<int, int> seen;\n        for (int i = 0; i < (int)nums.size(); i++) {\n            auto it = seen.find(target - nums[i]);\n            if (it != seen.end()) return {it->second, i};\n            seen[nums[i]] = i;\n        }\n        return {};\n    }\n};\n`,
+  java: `import java.util.*;\n\n// The tests call new Solution().solve(...) with arguments from each test case.\nclass Solution {\n    public int[] solve(int[] nums, int target) {\n        Map<Integer, Integer> seen = new HashMap<>();\n        for (int i = 0; i < nums.length; i++) {\n            Integer j = seen.get(target - nums[i]);\n            if (j != null) return new int[] { j, i };\n            seen.put(nums[i], i);\n        }\n        return new int[0];\n    }\n}\n`,
 };
 
 export default function ProblemSolverWorkspace({

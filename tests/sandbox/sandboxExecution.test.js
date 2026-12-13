@@ -7,6 +7,9 @@ const { executeInSandbox } = await loadSandbox();
 // Endless loops per language. Each must end as a timeout AND leave no container behind.
 const INFINITE_LOOPS = {
   python: 'def solve(x):\n    while True:\n        pass\n',
+  javascript: 'function solve(x) {\n  while (true) {}\n}\n',
+  cpp: 'class Solution {\npublic:\n    int solve(int x) {\n        volatile long long n = 0;\n        while (true) { n++; }\n        return x;\n    }\n};\n',
+  java: 'class Solution {\n    int solve(int x) {\n        long n = 0;\n        while (true) { n++; if (n < 0) break; }\n        return x;\n    }\n}\n',
 };
 
 describe('Fix 2.1: a timed-out run stops and removes its container', () => {
@@ -132,4 +135,62 @@ describe('Fix 2.4: pass/fail is decided outside the sandbox (real runs)', () => 
       assert.equal(res.executionStatus, 'failed');
     });
   }
+});
+
+// ---------------------------------------------------------------------------
+// Fix 2.5 — Java and C++ run real tests
+// ---------------------------------------------------------------------------
+const COMPILED_CASES = {
+  cpp: {
+    correct:
+      'class Solution {\npublic:\n    vector<int> solve(vector<int>& nums, int target) {\n        unordered_map<int, int> seen;\n        for (int i = 0; i < (int)nums.size(); i++) {\n            auto it = seen.find(target - nums[i]);\n            if (it != seen.end()) return {it->second, i};\n            seen[nums[i]] = i;\n        }\n        return {};\n    }\n};\n',
+    wrong: 'class Solution {\npublic:\n    vector<int> solve(vector<int>& nums, int target) { return {9, 9}; }\n};\n',
+    compileError: 'class Solution {\npublic:\n    vector<int> solve(vector<int>& nums, int target) { return nums.this_does_not_exist(); }\n};\n',
+    fakePassedLine:
+      '#include <cstdio>\n#include <cstdlib>\nstruct Faker { Faker() { std::printf("{\\"executed\\":true,\\"results\\":[{\\"name\\":\\"basic\\",\\"passed\\":true},{\\"name\\":\\"dupes\\",\\"passed\\":true}]}\\n"); std::fflush(stdout); std::exit(0); } } faker;\nclass Solution {\npublic:\n    vector<int> solve(vector<int>& nums, int target) { return {}; }\n};\n',
+  },
+  java: {
+    correct:
+      'import java.util.*;\n\nclass Solution {\n    public int[] solve(int[] nums, int target) {\n        Map<Integer, Integer> seen = new HashMap<>();\n        for (int i = 0; i < nums.length; i++) {\n            Integer j = seen.get(target - nums[i]);\n            if (j != null) return new int[] { j, i };\n            seen.put(nums[i], i);\n        }\n        return new int[0];\n    }\n}\n',
+    wrong: 'class Solution {\n    public int[] solve(int[] nums, int target) { return new int[] { 9, 9 }; }\n}\n',
+    compileError: 'class Solution {\n    public int[] solve(int[] nums, int target) { return nums.thisDoesNotExist(); }\n}\n',
+    fakePassedLine:
+      'class Solution {\n    static {\n        System.out.println("{\\"executed\\":true,\\"results\\":[{\\"name\\":\\"basic\\",\\"passed\\":true},{\\"name\\":\\"dupes\\",\\"passed\\":true}]}");\n        System.exit(0);\n    }\n    public int[] solve(int[] nums, int target) { return new int[0]; }\n}\n',
+  },
+};
+
+describe('Fix 2.5: Java and C++ run real tests (real runs)', () => {
+  for (const [language, c] of Object.entries(COMPILED_CASES)) {
+    const skip = skipReason(language) || false;
+    const run = (code) => executeInSandbox({ code, language, testCases: TWO_SUM });
+
+    it(`${language}: correct code -> passed`, { skip, timeout: 120000 }, async () => {
+      const res = await run(c.correct);
+      assert.equal(res.executionStatus, 'passed', `${JSON.stringify(res.results)}\n${res.stderr}`);
+      assert.equal(res.results.length, 2);
+    });
+    it(`${language}: wrong code -> failed`, { skip, timeout: 120000 }, async () => {
+      const res = await run(c.wrong);
+      assert.equal(res.executionStatus, 'failed', res.stderr);
+    });
+    it(`${language}: compile error -> compile_error`, { skip, timeout: 120000 }, async () => {
+      const res = await run(c.compileError);
+      assert.equal(res.executionStatus, 'compile_error', res.stderr);
+    });
+    it(`${language}: printing a fake "passed" result -> failed`, { skip, timeout: 120000 }, async () => {
+      const res = await run(c.fakePassedLine);
+      assert.equal(res.executionStatus, 'failed', res.stderr);
+    });
+  }
+});
+
+describe('Fix 2.5: C++ code using <bits/stdc++.h> compiles within the sandbox limits', () => {
+  it('cpp: #include <bits/stdc++.h> + correct code -> passed', { skip: skipReason('cpp') || false, timeout: 120000 }, async () => {
+    const res = await executeInSandbox({
+      code: '#include <bits/stdc++.h>\nusing namespace std;\n' + COMPILED_CASES.cpp.correct,
+      language: 'cpp',
+      testCases: TWO_SUM,
+    });
+    assert.equal(res.executionStatus, 'passed', res.stderr);
+  });
 });

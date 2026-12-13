@@ -27,18 +27,23 @@ export const LANGUAGE_ADAPTERS = Object.freeze({
     extension: 'cpp',
     dockerImage: 'gcc:13-bookworm',
     needsExecScratch: true,
+    // g++ is OOM-killed at 128 MB when compiling <bits/stdc++.h> (measured); 192/256 MB work.
+    minMemoryMb: 256,
     compileCmd: (fileName) => ['g++', '-std=c++17', '-O2', `/work/${fileName}`, '-o', `${EXEC_SCRATCH_DIR}/a.out`],
     runCmd: () => [`${EXEC_SCRATCH_DIR}/a.out`],
-    defaultTemplate: '#include <bits/stdc++.h>\nusing namespace std;\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    return 0;\n}\n',
+    defaultTemplate:
+      '#include <bits/stdc++.h>\nusing namespace std;\n\nclass Solution {\npublic:\n    // Tests call Solution().solve(...) with each test case\'s arguments.\n    int solve(vector<int>& data) {\n        // Write your solution here\n        return 0;\n    }\n};\n',
   },
   java: {
     id: 'java',
     label: 'Java 21',
     extension: 'java',
     dockerImage: 'eclipse-temurin:21-jdk-alpine',
-    compileCmd: (fileName) => ['javac', '-d', '/tmp', `/work/${fileName}`],
+    // Compiles every .java file: the user's Solution.java plus the generated test Main.java.
+    compileCmd: () => ['javac', '-d', '/tmp', '/work/*.java'],
     runCmd: () => ['java', '-cp', '/tmp', 'Main'],
-    defaultTemplate: 'public class Main {\n    public static void main(String[] args) {\n        // Write your solution here\n    }\n}\n',
+    defaultTemplate:
+      'import java.util.*;\n\nclass Solution {\n    // Tests call new Solution().solve(...) with each test case\'s arguments.\n    public int solve(int[] data) {\n        // Write your solution here\n        return 0;\n    }\n}\n',
   },
 });
 

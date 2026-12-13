@@ -6,11 +6,19 @@ import path from 'node:path';
 import config from '../config/index.js';
 import { getLanguageAdapter, EXEC_SCRATCH_DIR } from './languages.js';
 
-import { buildHarnessFiles, parseHarnessOutput, compareResults, newNonce } from './harness.js';
+import {
+  buildHarnessFiles,
+  parseHarnessOutput,
+  compareResults,
+  newNonce,
+  inferSignature,
+  describeType,
+} from './harness.js';
 
-export { EXEC_SCRATCH_DIR, buildHarnessFiles, parseHarnessOutput, compareResults };
 import { DETERMINISTIC_TEST_SUITES } from './testSuites.js';
 import { logger } from '../core/utils/logger.js';
+
+export { EXEC_SCRATCH_DIR, buildHarnessFiles, parseHarnessOutput, compareResults, inferSignature, describeType };
 
 const MAX_CODE_CHARS = 32000;
 
@@ -164,6 +172,11 @@ export function buildSandboxCommand(adapter, fileName, runTimeoutMs) {
   return guardedRun;
 }
 
+/** Memory for one run: the configured limit, raised to the language's minimum when it has one. */
+export function memoryLimitMb(adapter, configuredMb) {
+  return Math.max(Number(configuredMb) || 0, adapter.minMemoryMb || 0);
+}
+
 /** Total wall-clock budget for one `docker run`, measured on the host. */
 export function hostDeadlineMs(adapter, runTimeoutMs) {
   return runTimeoutMs + STARTUP_MARGIN_MS + (adapter.compileCmd ? COMPILE_BUDGET_MS : 0);
@@ -207,7 +220,7 @@ export async function executeInSandbox({
   const cases = testCases || (problemKey ? DETERMINISTIC_TEST_SUITES[problemKey] : null) || [];
   // 'tests' only when there are cases AND this language has a test harness; otherwise the
   // code is run as a plain program and can at best be "no_tests".
-  const { files, entryFile: fileName, mode } = buildHarnessFiles(adapter, code, cases);
+  const { files, entryFile: fileName, mode, note } = buildHarnessFiles(adapter, code, cases);
   // In test mode the first stdin line is the per-run nonce the runner tags its results with.
   const nonce = mode === 'tests' ? newNonce() : null;
   const programStdin = mode === 'tests' ? `${nonce}\n` : stdin;
@@ -223,7 +236,7 @@ export async function executeInSandbox({
       hostDir: tempDir,
       image: adapter.dockerImage,
       cmd: buildSandboxCommand(adapter, fileName, config.sandboxTimeoutMs),
-      memoryMb: config.sandboxMemoryMb,
+      memoryMb: memoryLimitMb(adapter, config.sandboxMemoryMb),
       cpuLimit: config.sandboxCpuLimit,
       pidsLimit: config.sandboxPidsLimit,
       containerName,
@@ -260,6 +273,7 @@ export async function executeInSandbox({
     const message =
       (executionStatus === 'compile_error' && harness?.compileError) ||
       (executionStatus === 'failed' && (harness?.noEntry || harness?.loadError)) ||
+      (executionStatus === 'no_tests' && note) ||
       STATUS_MESSAGES[executionStatus] ||
       null;
     logger.info({
