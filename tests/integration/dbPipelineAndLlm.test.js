@@ -120,6 +120,14 @@ describe('Phase 5, 6 & 11: LLMHarness, Connectors, RAG Pipeline & Isolated Postg
 
     // Verify clean CRUD + FK cascade + vector hybridSearch + SKIP LOCKED on isolated test DB
     const tag = `int-${Date.now()}`;
+    // Remove everything this run creates, so repeated runs on the persistent test database do not pile up
+    // identical documents (which pushed this run's document out of the top-10 search results).
+    t.after(async () => {
+      await pgQuery('DELETE FROM sources WHERE source_key = $1', [`pipe-${tag}`]); // cascades to documents/chunks
+      await pgQuery('DELETE FROM langgraph_checkpoints WHERE thread_id = $1', [`thread-${tag}`]);
+      await pgQuery('DELETE FROM conversations WHERE id = $1', [`thread-${tag}`]);
+      await pgQuery('DELETE FROM users WHERE email = ANY($1::text[])', [[`a-${tag}@test.local`, `b-${tag}@test.local`]]);
+    });
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dsa-pg-pipe-'));
     try {
       const mdFile = path.join(tmpDir, `bf-${tag}.md`);
