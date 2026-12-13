@@ -321,6 +321,8 @@ export default function ProblemSolverWorkspace({
     setValidation(null);
   };
 
+  const hasResults = Boolean(hints.length || editorialSlice || validation || analysis || swarmOutput);
+
   return (
     <>
       <PageHolidayTrack page="workspace" />
@@ -390,7 +392,7 @@ export default function ProblemSolverWorkspace({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-        <div className="lg:col-span-7 2xl:col-span-5 space-y-4 min-w-0">
+        <div className={`lg:col-span-7 ${hasResults ? '2xl:col-span-5' : '2xl:col-span-8'} space-y-4 min-w-0`}>
           <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
             <label className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">Problem</label>
             <textarea
@@ -585,8 +587,15 @@ export default function ProblemSolverWorkspace({
           </div>
         </div>
 
-        <div className="lg:col-span-5 2xl:col-span-7 grid grid-cols-1 2xl:grid-cols-7 gap-4 items-start min-w-0">
-          <div className="2xl:col-span-4 space-y-4 min-w-0">
+        <div
+          className={`${
+            hasResults
+              ? 'lg:col-span-5 2xl:col-span-7 grid grid-cols-1 2xl:grid-cols-7'
+              : 'hidden lg:grid lg:col-span-5 2xl:col-span-4 grid-cols-1'
+          } gap-4 items-start min-w-0`}
+        >
+          {hasResults && (
+            <div className="2xl:col-span-4 space-y-4 min-w-0">
           {hints.length > 0 && (
             <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
               <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
@@ -698,15 +707,10 @@ export default function ProblemSolverWorkspace({
               </div>
             </div>
           )}
-
-          {!hints.length && !editorialSlice && !validation && !analysis && !swarmOutput && (
-            <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] px-4 py-4 sm:py-5 text-center text-xs text-[var(--text-muted)]">
-              Choose Hint, Analyze, Validate, or Solve to inspect results.
             </div>
           )}
-          </div>
 
-          <aside className="hidden lg:block 2xl:col-span-3 surface-card rounded-2xl p-4 shadow-2xs min-w-0">
+          <aside className={`hidden lg:block ${hasResults ? '2xl:col-span-3' : ''} surface-card rounded-2xl p-4 shadow-2xs min-w-0`}>
             <LivePlatformsPanel
               compact
               active={isLargeScreen}
