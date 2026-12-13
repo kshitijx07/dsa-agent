@@ -39,3 +39,17 @@ describe('Fix 2.1: a timed-out run stops and removes its container', () => {
     });
   }
 });
+
+describe('Fix 2.2: C++ programs can actually run', () => {
+  const reason = skipReason('cpp');
+  it('cpp: a plain program compiles and runs (no "Permission denied")', { skip: reason || false, timeout: 120000 }, async () => {
+    const res = await executeInSandbox({
+      code: '#include <iostream>\nint main() { std::cout << "hello-from-cpp" << std::endl; return 0; }\n',
+      language: 'cpp',
+    });
+    assert.equal(res.executed, true);
+    assert.ok(!/Permission denied/i.test(res.stderr || ''), `stderr: ${res.stderr}`);
+    assert.equal(res.exitCode, 0, `stderr: ${res.stderr}`);
+    assert.match(res.stdout, /hello-from-cpp/);
+  });
+});

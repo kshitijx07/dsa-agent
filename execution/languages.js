@@ -1,3 +1,7 @@
+// /tmp in the sandbox is mounted noexec, so compiled binaries cannot run from there.
+// Compiled languages get this separate small tmpfs that allows execution (see sandboxRunner).
+export const EXEC_SCRATCH_DIR = '/sandbox-bin';
+
 export const LANGUAGE_ADAPTERS = Object.freeze({
   python: {
     id: 'python',
@@ -22,8 +26,9 @@ export const LANGUAGE_ADAPTERS = Object.freeze({
     label: 'C++17 (g++)',
     extension: 'cpp',
     dockerImage: 'gcc:13-bookworm',
-    compileCmd: (fileName) => ['g++', '-std=c++17', '-O2', `/work/${fileName}`, '-o', '/tmp/a.out'],
-    runCmd: () => ['/tmp/a.out'],
+    needsExecScratch: true,
+    compileCmd: (fileName) => ['g++', '-std=c++17', '-O2', `/work/${fileName}`, '-o', `${EXEC_SCRATCH_DIR}/a.out`],
+    runCmd: () => [`${EXEC_SCRATCH_DIR}/a.out`],
     defaultTemplate: '#include <bits/stdc++.h>\nusing namespace std;\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    return 0;\n}\n',
   },
   java: {

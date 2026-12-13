@@ -4,7 +4,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import config from '../config/index.js';
-import { getLanguageAdapter } from './languages.js';
+import { getLanguageAdapter, EXEC_SCRATCH_DIR } from './languages.js';
+
+export { EXEC_SCRATCH_DIR };
 import { DETERMINISTIC_TEST_SUITES } from './testSuites.js';
 import { logger } from '../core/utils/logger.js';
 
@@ -82,7 +84,16 @@ function runProcess(bin, args, { timeoutMs, maxOutputBytes, stdin = '' } = {}) {
   });
 }
 
-export function buildDockerSandboxArgs({ hostDir, image, cmd, memoryMb, cpuLimit, pidsLimit, containerName = null }) {
+export function buildDockerSandboxArgs({
+  hostDir,
+  image,
+  cmd,
+  memoryMb,
+  cpuLimit,
+  pidsLimit,
+  containerName = null,
+  execScratch = false,
+}) {
   return [
     'run',
     '--rm',
@@ -94,6 +105,9 @@ export function buildDockerSandboxArgs({ hostDir, image, cmd, memoryMb, cpuLimit
     '--read-only',
     '--tmpfs',
     '/tmp:rw,noexec,nosuid,size=32m',
+    // Only for compiled languages: a small exec-allowed dir for the compiled binary.
+    // uid/gid match --user so the unprivileged user can write the binary there.
+    ...(execScratch ? ['--tmpfs', `${EXEC_SCRATCH_DIR}:rw,exec,nosuid,size=64m,uid=65534,gid=65534,mode=0700`] : []),
     '--cap-drop=ALL',
     '--security-opt=no-new-privileges',
     '--user',
@@ -209,6 +223,7 @@ export async function executeInSandbox({
       cpuLimit: config.sandboxCpuLimit,
       pidsLimit: config.sandboxPidsLimit,
       containerName,
+      execScratch: Boolean(adapter.needsExecScratch),
     });
 
     const proc = await runProcess('docker', dockerArgs, {

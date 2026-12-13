@@ -48,3 +48,35 @@ describe('Fix 2.1: sandbox containers can always be found and stopped', () => {
     assert.ok(cpp > py, 'compiled languages need extra time to compile');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Fix 2.2 — compiled programs get an exec-allowed scratch dir; /tmp stays noexec
+// ---------------------------------------------------------------------------
+describe('Fix 2.2: C++ binaries run from an exec-allowed dir, other protections unchanged', () => {
+  const tmpfsMounts = (args) => args.flatMap((a, i) => (a === '--tmpfs' ? [args[i + 1]] : []));
+
+  it('C++ compiles into and runs from the exec-allowed sandbox dir, never /tmp', () => {
+    const cpp = getLanguageAdapter('cpp');
+    const cmd = sandbox.buildSandboxCommand(cpp, 'solution.cpp', 5000).join(' ');
+    assert.ok(cmd.includes(`-o ${sandbox.EXEC_SCRATCH_DIR}/`), `binary must be written to ${sandbox.EXEC_SCRATCH_DIR}: ${cmd}`);
+    assert.ok(!/\/tmp\/a\.out/.test(cmd), `binary must not be in noexec /tmp: ${cmd}`);
+  });
+
+  it('only compiled languages get the exec-allowed tmpfs; /tmp stays noexec for everyone', () => {
+    for (const lang of ['python', 'javascript', 'cpp', 'java']) {
+      const adapter = getLanguageAdapter(lang);
+      const mounts = tmpfsMounts(
+        sandbox.buildDockerSandboxArgs({ ...baseArgs, execScratch: Boolean(adapter.needsExecScratch) })
+      );
+      const tmp = mounts.find((m) => m.startsWith('/tmp:'));
+      assert.ok(tmp && tmp.includes('noexec'), `${lang}: /tmp must stay noexec`);
+      const scratch = mounts.find((m) => m.startsWith(`${sandbox.EXEC_SCRATCH_DIR}:`));
+      if (lang === 'cpp') {
+        assert.ok(scratch, 'cpp needs the exec scratch dir');
+        assert.ok(scratch.includes('nosuid') && /size=\d+m/.test(scratch), 'scratch dir must be nosuid and size-limited');
+      } else {
+        assert.equal(scratch, undefined, `${lang} must not get an exec-allowed dir`);
+      }
+    }
+  });
+});
