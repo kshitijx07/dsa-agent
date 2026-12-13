@@ -1,22 +1,12 @@
 import React, { useEffect, useState } from 'react';
+import { acquirePointerParallax } from '../utils/pointerParallax';
 
 /**
- * Shared lightweight pointer parallax hook for ambient 3D clay ornaments.
+ * Pointer parallax for the ambient 3D clay ornaments. The position lives in the CSS variables
+ * --tilt-x / --tilt-y (see utils/pointerParallax.js), so mouse movement causes no React re-render.
  */
 function usePointerParallax() {
-  const [tilt, setTilt] = useState({ x: 0, y: 0 });
-
-  useEffect(() => {
-    const onMove = (e) => {
-      const nx = (e.clientX / (window.innerWidth || 1) - 0.5) * 2;
-      const ny = (e.clientY / (window.innerHeight || 1) - 0.5) * 2;
-      setTilt({ x: nx, y: ny });
-    };
-    window.addEventListener('pointermove', onMove, { passive: true });
-    return () => window.removeEventListener('pointermove', onMove);
-  }, []);
-
-  return tilt;
+  useEffect(() => acquirePointerParallax(), []);
 }
 
 /**
@@ -555,7 +545,7 @@ export function ClayStocking3D({ size = 48, className = '', isDark = true }) {
  * automatic Light Mode Pastel Christmas colorway, and Dark Mode Aqua Splash colorway.
  */
 export function PageHolidayTrack({ page = 'chat' }) {
-  const tilt = usePointerParallax();
+  usePointerParallax();
   const isDark = useIsDarkMode();
 
   if (page === 'workspace') {
@@ -589,7 +579,7 @@ export function PageHolidayTrack({ page = 'chat' }) {
 
         <div
           className="absolute bottom-16 left-5 opacity-80 transition-transform duration-500 ease-out hidden 2xl:block"
-          style={{ transform: `translate3d(${tilt.x * -10}px, ${tilt.y * 10}px, 0)` }}
+          style={{ transform: `translate3d(calc(var(--tilt-x, 0) * -10px), calc(var(--tilt-y, 0) * 10px), 0)` }}
         >
           <div className="clay-3d-float">
             <ClayCodeStar3D size={42} isDark={isDark} />
@@ -630,7 +620,7 @@ export function PageHolidayTrack({ page = 'chat' }) {
 
         <div
           className="absolute bottom-14 left-5 opacity-90 transition-transform duration-500 ease-out hidden 2xl:block"
-          style={{ transform: `translate3d(${tilt.x * -12}px, ${tilt.y * 8}px, 0)` }}
+          style={{ transform: `translate3d(calc(var(--tilt-x, 0) * -12px), calc(var(--tilt-y, 0) * 8px), 0)` }}
         >
           <div className="clay-3d-float">
             <ClayMiniPineTree3D size={52} isDark={isDark} />
@@ -657,7 +647,7 @@ export function PageHolidayTrack({ page = 'chat' }) {
 
         <div
           className="absolute top-24 left-8 opacity-90 transition-transform duration-500 ease-out hidden md:block"
-          style={{ transform: `translate3d(${tilt.x * -12}px, ${tilt.y * -8}px, 0)` }}
+          style={{ transform: `translate3d(calc(var(--tilt-x, 0) * -12px), calc(var(--tilt-y, 0) * -8px), 0)` }}
         >
           <div className="clay-pendulum">
             <ClayStocking3D size={46} isDark={isDark} />
@@ -666,7 +656,7 @@ export function PageHolidayTrack({ page = 'chat' }) {
 
         <div
           className="absolute top-24 right-8 opacity-90 transition-transform duration-500 ease-out hidden md:block"
-          style={{ transform: `translate3d(${tilt.x * 12}px, ${tilt.y * -8}px, 0)` }}
+          style={{ transform: `translate3d(calc(var(--tilt-x, 0) * 12px), calc(var(--tilt-y, 0) * -8px), 0)` }}
         >
           <div className="clay-3d-gift">
             <ClayHollyCandyCandle variant="candle" size={50} isDark={isDark} />
@@ -693,7 +683,7 @@ export function PageHolidayTrack({ page = 'chat' }) {
 
         <div
           className="absolute top-28 left-6 opacity-85 transition-transform duration-500 ease-out hidden xl:block"
-          style={{ transform: `translate3d(${tilt.x * -10}px, ${tilt.y * -8}px, 0) rotateY(${tilt.x * 10}deg)` }}
+          style={{ transform: `translate3d(calc(var(--tilt-x, 0) * -10px), calc(var(--tilt-y, 0) * -8px), 0) rotateY(calc(var(--tilt-x, 0) * 10deg))` }}
         >
           <div className="clay-3d-float" style={{ animationDelay: '-1.5s' }}>
             <ClaySnowflakeBauble3D size={42} isDark={isDark} />
@@ -702,7 +692,7 @@ export function PageHolidayTrack({ page = 'chat' }) {
 
         <div
           className="absolute top-28 right-6 opacity-85 transition-transform duration-500 ease-out hidden xl:block"
-          style={{ transform: `translate3d(${tilt.x * 10}px, ${tilt.y * -8}px, 0) rotateY(${tilt.x * 10}deg)` }}
+          style={{ transform: `translate3d(calc(var(--tilt-x, 0) * 10px), calc(var(--tilt-y, 0) * -8px), 0) rotateY(calc(var(--tilt-x, 0) * 10deg))` }}
         >
           <div className="clay-3d-gift" style={{ animationDelay: '-2.2s' }}>
             <ClayMiniPineTree3D size={44} isDark={isDark} />
@@ -729,7 +719,7 @@ export function PageHolidayTrack({ page = 'chat' }) {
 
       <div
         className="absolute top-28 left-6 opacity-85 transition-transform duration-500 ease-out"
-        style={{ transform: `translate3d(${tilt.x * -12}px, ${tilt.y * -8}px, 0) rotateY(${tilt.x * 12}deg)` }}
+        style={{ transform: `translate3d(calc(var(--tilt-x, 0) * -12px), calc(var(--tilt-y, 0) * -8px), 0) rotateY(calc(var(--tilt-x, 0) * 12deg))` }}
       >
         <div className="clay-3d-float" style={{ animationDelay: '-1.5s' }}>
           <ClayHollyCandyCandle variant="candy" size={46} isDark={isDark} />
@@ -738,7 +728,7 @@ export function PageHolidayTrack({ page = 'chat' }) {
 
       <div
         className="absolute top-28 right-7 opacity-90 transition-transform duration-500 ease-out"
-        style={{ transform: `translate3d(${tilt.x * 14}px, ${tilt.y * -10}px, 0) rotateY(${tilt.x * 10}deg)` }}
+        style={{ transform: `translate3d(calc(var(--tilt-x, 0) * 14px), calc(var(--tilt-y, 0) * -10px), 0) rotateY(calc(var(--tilt-x, 0) * 10deg))` }}
       >
         <div className="clay-3d-gift" style={{ animationDelay: '-2.6s' }}>
           <ClaySnowflakeBauble3D size={46} isDark={isDark} />
@@ -752,7 +742,7 @@ export function PageHolidayTrack({ page = 'chat' }) {
  * Hero 3D floating Christmas figurines reacting smoothly to pointer parallax.
  */
 export default function Holiday3DScene({ variant = 'ambient' }) {
-  const tilt = usePointerParallax();
+  usePointerParallax();
   const isDark = useIsDarkMode();
 
   if (variant === 'hero') {
@@ -765,7 +755,7 @@ export default function Holiday3DScene({ variant = 'ambient' }) {
         <div
           className="transition-transform duration-300 ease-out"
           style={{
-            transform: `translate3d(${tilt.x * -14}px, ${tilt.y * -10}px, 0) rotateY(${tilt.x * 10}deg) rotateX(${tilt.y * -8}deg)`,
+            transform: `translate3d(calc(var(--tilt-x, 0) * -14px), calc(var(--tilt-y, 0) * -10px), 0) rotateY(calc(var(--tilt-x, 0) * 10deg)) rotateX(calc(var(--tilt-y, 0) * -8deg))`,
           }}
         >
           <div className="clay-3d-float">
@@ -776,7 +766,7 @@ export default function Holiday3DScene({ variant = 'ambient' }) {
         <div
           className="transition-transform duration-300 ease-out"
           style={{
-            transform: `translate3d(${tilt.x * 16}px, ${tilt.y * -12}px, 0) rotateY(${tilt.x * 12}deg) rotateX(${tilt.y * -8}deg)`,
+            transform: `translate3d(calc(var(--tilt-x, 0) * 16px), calc(var(--tilt-y, 0) * -12px), 0) rotateY(calc(var(--tilt-x, 0) * 12deg)) rotateX(calc(var(--tilt-y, 0) * -8deg))`,
           }}
         >
           <div className="clay-3d-gift">

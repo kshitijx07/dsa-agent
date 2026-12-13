@@ -44,3 +44,57 @@ describe('Fix 6.2: PDFs are read with pdf-parse directly (no @langchain/communit
     }
   });
 });
+
+// A fake window: records listeners and lets the test run animation frames by hand.
+function fakeWindow({ reducedMotion = false } = {}) {
+  const listeners = new Map();
+  const frames = [];
+  const props = {};
+  return {
+    innerWidth: 1000,
+    innerHeight: 500,
+    listeners,
+    props,
+    frames,
+    matchMedia: (q) => ({ matches: reducedMotion && q.includes('reduce') }),
+    addEventListener: (type, fn) => listeners.set(type, (listeners.get(type) || 0) + 1) && (fakeWindow.last = fn),
+    removeEventListener: (type) => listeners.set(type, (listeners.get(type) || 1) - 1),
+    requestAnimationFrame: (fn) => frames.push(fn),
+    cancelAnimationFrame: () => {},
+    root: { style: { setProperty: (k, v) => { props[k] = v; props.writes = (props.writes || 0) + 1; } } },
+  };
+}
+
+describe('Fix 6.3: mouse movement no longer re-renders the holiday scenes', () => {
+  it('two scenes share one pointer listener, and many moves cause one update per frame', async () => {
+    const { acquirePointerParallax } = await import('../../src/utils/pointerParallax.js');
+    const win = fakeWindow();
+    const releaseA = acquirePointerParallax({ win, root: win.root });
+    const releaseB = acquirePointerParallax({ win, root: win.root });
+    assert.equal(win.listeners.get('pointermove'), 1, 'one listener for both scenes');
+    for (let i = 0; i < 100; i++) fakeWindow.last({ clientX: 750, clientY: 125 });
+    assert.equal(win.frames.length, 1, 'one animation frame requested for 100 moves');
+    win.frames.shift()();
+    assert.equal(win.props.writes, 2, 'two CSS variables written once');
+    assert.equal(win.props['--tilt-x'], '0.500');
+    assert.equal(win.props['--tilt-y'], '-0.500');
+    releaseA();
+    assert.equal(win.listeners.get('pointermove'), 1, 'still listening while one scene is shown');
+    releaseB();
+    assert.equal(win.listeners.get('pointermove'), 0, 'listener removed when no scene is shown');
+  });
+
+  it('respects "reduce motion": no listener at all', async () => {
+    const { acquirePointerParallax } = await import('../../src/utils/pointerParallax.js');
+    const win = fakeWindow({ reducedMotion: true });
+    const release = acquirePointerParallax({ win, root: win.root });
+    assert.equal(win.listeners.get('pointermove') || 0, 0);
+    release();
+  });
+
+  it('the scene component keeps no tilt in React state', () => {
+    const src = readFileSync(new URL('../../src/components/Holiday3DScene.jsx', import.meta.url), 'utf8');
+    assert.doesNotMatch(src, /setTilt|tilt\.x|tilt\.y/);
+    assert.match(src, /var\(--tilt-x/);
+  });
+});

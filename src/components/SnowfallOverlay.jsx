@@ -2,9 +2,16 @@ import React, { useEffect, useRef } from 'react';
 
 export default function SnowfallOverlay({ enabled = true, darkMode = true }) {
   const canvasRef = useRef(null);
+  // Read by the running animation, so switching light/dark recolours the flakes instead of restarting the snow.
+  const darkModeRef = useRef(darkMode);
+  useEffect(() => {
+    darkModeRef.current = darkMode;
+  }, [darkMode]);
 
   useEffect(() => {
     if (!enabled) return undefined;
+    // "Reduce motion" users get the static aurora only, no falling snow.
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return undefined;
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
     const ctx = canvas.getContext('2d');
@@ -34,6 +41,7 @@ export default function SnowfallOverlay({ enabled = true, darkMode = true }) {
     }));
 
     const render = () => {
+      const darkMode = darkModeRef.current;
       ctx.clearRect(0, 0, width, height);
       for (const f of flakes) {
         f.phase += 0.012;
@@ -79,7 +87,7 @@ export default function SnowfallOverlay({ enabled = true, darkMode = true }) {
       cancelAnimationFrame(animationId);
       window.removeEventListener('resize', handleResize);
     };
-  }, [enabled, darkMode]);
+  }, [enabled]);
 
   if (!enabled) return null;
 
