@@ -142,14 +142,13 @@ jobs:
           kubectl delete job dsa-db-migrate --ignore-not-found
           sed "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" k8s/migrate-job.yaml | kubectl apply -f -
           kubectl wait --for=condition=complete job/dsa-db-migrate --timeout=180s
-          kubectl apply -f k8s/deployment.yaml
-          kubectl apply -f k8s/worker-deployment.yaml
+          # Put the real image into the manifests before applying them (never roll out the placeholder).
+          sed "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" k8s/deployment.yaml | kubectl apply -f -
+          sed "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" k8s/worker-deployment.yaml | kubectl apply -f -
           kubectl apply -f k8s/service.yaml
           sed "s|REPLACE_WITH_API_TARGET_GROUP_ARN|$API_TARGET_GROUP_ARN|g" k8s/target-group-binding.yaml | kubectl apply -f -
           kubectl apply -f k8s/hpa.yaml
           kubectl apply -f k8s/network-policy.yaml
-          kubectl set image deployment/dsa-swarm-api dsa-swarm-api="$IMAGE_URI"
-          kubectl set image deployment/dsa-ingestion-worker dsa-ingestion-worker="$IMAGE_URI"
           kubectl rollout status deployment/dsa-swarm-api --timeout=180s
           kubectl rollout status deployment/dsa-ingestion-worker --timeout=180s
 

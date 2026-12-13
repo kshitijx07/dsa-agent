@@ -147,3 +147,56 @@ describe('Fix 5.1: dsa-swarm-secrets is created from AWS Secrets Manager, with n
     assert.match(read('terraform/outputs.tf'), /output\s+"app_secret_name"/);
   });
 });
+
+// The deploy step's shell script, with `\` line continuations joined.
+function deployScript() {
+  return read('.github/workflows/deploy.yml').replace(/\\\n\s*/g, ' ');
+}
+
+describe('Fix 5.3: the GitHub deploy role has only what the deploy needs', () => {
+  it('CloudFront invalidation is limited to the one distribution', () => {
+    const oidc = read('terraform/modules/iam_oidc/main.tf');
+    assert.doesNotMatch(oidc, /distribution\/\*/);
+    assert.match(oidc, /distribution\/\$\{var\.cloudfront_distribution_id\}/);
+    assert.match(read('terraform/main.tf'), /cloudfront_distribution_id\s*=\s*module\.cloudfront_alb\.cloudfront_distribution_id/);
+  });
+
+  it('inside the cluster the deployer gets a namespaced Role: no Secrets, no wildcards, no RBAC', () => {
+    const docs = k8sDocs('k8s/admin/deployer-rbac.yaml');
+    const role = docs.find((d) => /^kind:\s*Role\s*$/m.test(d));
+    const binding = docs.find((d) => /^kind:\s*RoleBinding\s*$/m.test(d));
+    assert.ok(role && binding, 'a Role and a RoleBinding (not cluster-wide)');
+    assert.ok(!docs.some((d) => /^kind:\s*Cluster/m.test(d)), 'no ClusterRole/ClusterRoleBinding');
+    assert.doesNotMatch(role, /"\*"|'\*'|\[\s*\*\s*\]/, 'no wildcard verbs or resources');
+    assert.doesNotMatch(role, /resources:[^\n]*\bsecrets\b/, 'cannot read Secrets');
+    const rules = role.slice(role.indexOf('rules:'));
+    assert.doesNotMatch(rules, /rbac\.authorization\.k8s\.io/, 'cannot grant itself more rights');
+    assert.match(binding, /kind:\s*Group\s*\n\s*name:\s*dsa-deployers/);
+    // Every kind the deploy applies is covered by the Role.
+    const resourceFor = { Deployment: 'deployments', Job: 'jobs', Service: 'services', HorizontalPodAutoscaler: 'horizontalpodautoscalers',
+      NetworkPolicy: 'networkpolicies', TargetGroupBinding: 'targetgroupbindings', ServiceAccount: 'serviceaccounts',
+      SecretStore: 'secretstores', ExternalSecret: 'externalsecrets' };
+    for (const kind of new Set(K8S_FILES.flatMap(k8sDocs).map((d) => field(d, /^kind:\s*(\S+)/m)))) {
+      assert.ok(resourceFor[kind], `known kind ${kind}`);
+      assert.match(role, new RegExp(`\\b${resourceFor[kind]}\\b`), `Role covers ${kind}`);
+    }
+  });
+
+  it('the aws-auth entry mapping the GitHub role to that group is written down', () => {
+    const rbac = read('k8s/admin/deployer-rbac.yaml');
+    assert.match(rbac, /eksctl create iamidentitymapping[^\n]*--group dsa-deployers/);
+    assert.match(rbac, /rolearn:\s*arn:aws:iam::<ACCOUNT_ID>:role\/dsa-github-actions-role-<ENV>/);
+    assert.doesNotMatch(deployScript(), /k8s\/admin\//, 'the pipeline never applies its own permissions');
+  });
+
+  it('the deploy applies every manifest, and never one with an unreplaced placeholder', () => {
+    const script = deployScript();
+    for (const f of K8S_FILES) {
+      const placeholders = [...new Set(read(f).match(/REPLACE_WITH_[A-Z_]+/g) || [])];
+      const line = script.split('\n').find((l) => l.includes(f) && /kubectl apply/.test(l));
+      assert.ok(line, `${f} is applied by the deploy`);
+      for (const p of placeholders) assert.ok(line.includes(`s|${p}|`), `${f}: ${p} is replaced before kubectl apply`);
+    }
+    assert.doesNotMatch(script, /kubectl set image/, 'image is set in the manifest, not patched afterwards');
+  });
+});

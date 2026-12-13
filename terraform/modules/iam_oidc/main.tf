@@ -71,16 +71,18 @@ resource "aws_iam_role_policy" "github_actions_deploy" {
         ]
       },
       {
-        Sid    = "EKSAndCloudFrontDeploy"
-        Effect = "Allow"
-        Action = [
-          "eks:DescribeCluster",
-          "cloudfront:CreateInvalidation"
-        ]
-        Resource = [
-          "arn:aws:eks:${var.aws_region}:${data.aws_caller_identity.current.account_id}:cluster/dsa-swarm-eks-${var.environment}",
-          "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/*"
-        ]
+        # Only lets the pipeline fetch a kubeconfig. What it may do inside the cluster is set by
+        # k8s/admin/deployer-rbac.yaml (namespaced Role, mapped to this IAM role via aws-auth).
+        Sid      = "EKSDescribeCluster"
+        Effect   = "Allow"
+        Action   = ["eks:DescribeCluster"]
+        Resource = "arn:aws:eks:${var.aws_region}:${data.aws_caller_identity.current.account_id}:cluster/dsa-swarm-eks-${var.environment}"
+      },
+      {
+        Sid      = "CloudFrontInvalidateAppOnly"
+        Effect   = "Allow"
+        Action   = ["cloudfront:CreateInvalidation"]
+        Resource = "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/${var.cloudfront_distribution_id}"
       }
     ]
   })
@@ -93,3 +95,4 @@ output "github_actions_role_arn" {
 variable "environment" { type = string }
 variable "github_repo_full" { type = string }
 variable "aws_region" { type = string }
+variable "cloudfront_distribution_id" { type = string }

@@ -111,6 +111,8 @@ module "iam_oidc" {
   environment      = var.environment
   aws_region       = var.aws_region
   github_repo_full = var.github_repo
+
+  cloudfront_distribution_id = module.cloudfront_alb.cloudfront_distribution_id
 }
 
 # 12. Amazon RDS PostgreSQL 16 (pgvector-compatible)

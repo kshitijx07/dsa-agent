@@ -1,0 +1,64 @@
+# What the GitHub Actions deploy role may do INSIDE the cluster: manage the app's objects in the
+# default namespace, nothing else (no Secrets, no RBAC, nothing cluster-wide).
+#
+# ONE-TIME ADMIN SETUP: a cluster admin applies this file; the deploy pipeline never applies k8s/admin/.
+#   kubectl apply -f k8s/admin/deployer-rbac.yaml
+#
+# Then map the GitHub Actions IAM role (Terraform output `github_actions_role_arn`) to the group
+# below in the cluster's aws-auth ConfigMap. Either:
+#   eksctl create iamidentitymapping --cluster dsa-swarm-eks-<ENV> --region <REGION> --arn <github_actions_role_arn> --username github-deployer --group dsa-deployers
+# or `kubectl edit configmap aws-auth -n kube-system` and ADD (keep the existing node-role entry!) under mapRoles:
+#   - rolearn: arn:aws:iam::<ACCOUNT_ID>:role/dsa-github-actions-role-<ENV>
+#     username: github-deployer
+#     groups:
+#       - dsa-deployers
+#
+# Note: whoever can create Deployments can start pods that use dsa-swarm-secrets; that is inherent to
+# deploying the app. The Role still cannot read Secrets through the API.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dsa-deployer
+  namespace: default
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["services", "serviceaccounts"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  - apiGroups: ["external-secrets.io"]
+    resources: ["secretstores", "externalsecrets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["elbv2.k8s.aws"]
+    resources: ["targetgroupbindings"]
+    verbs: ["get", "list", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dsa-deployer
+  namespace: default
+subjects:
+  - kind: Group
+    name: dsa-deployers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: dsa-deployer
+  apiGroup: rbac.authorization.k8s.io
