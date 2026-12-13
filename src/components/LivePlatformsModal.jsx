@@ -12,7 +12,6 @@ export default function LivePlatformsModal({
   isOpen,
   onClose,
   onProblemImported,
-  onRefreshStats,
 }) {
   const [platformTab, setPlatformTab] = useState('codeforces');
   const [cfTag, setCfTag] = useState('dp');
@@ -89,7 +88,6 @@ export default function LivePlatformsModal({
         rating: item.rating,
         topics: item.topics || [],
       });
-      onRefreshStats?.();
       onProblemImported?.(data.problem);
       onClose?.();
     } catch (err) {
@@ -116,7 +114,6 @@ export default function LivePlatformsModal({
         topics,
         statement: lcStatement,
       });
-      onRefreshStats?.();
       onProblemImported?.(data.problem);
       onClose?.();
     } catch (err) {

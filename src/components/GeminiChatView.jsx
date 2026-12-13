@@ -158,7 +158,7 @@ function readImageAsAttachment(file) {
   });
 }
 
-export default function GeminiChatView({ initialPrompt = '', user = null, onOpenAuth = null }) {
+export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPrompt = null, user = null, onOpenAuth = null }) {
   const [threadId, setThreadId] = useState(() => `thread-${Date.now()}`);
   const [conversations, setConversations] = useState([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -223,8 +223,11 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
   }, [loadConversations, loadLearnerMemory]);
 
   useEffect(() => {
-    if (initialPrompt) setInputQuery(initialPrompt);
-  }, [initialPrompt]);
+    if (initialPrompt) {
+      setInputQuery(initialPrompt);
+      onConsumeInitialPrompt?.();
+    }
+  }, [initialPrompt, onConsumeInitialPrompt]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });

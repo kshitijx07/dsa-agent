@@ -16,7 +16,6 @@ export default function ProblemSolverWorkspace({
   initialProblemKey = '',
   user = null,
   onOpenAuth = null,
-  onRefreshStats = null,
 }) {
   const [problems, setProblems] = useState([]);
   const [platformsModalOpen, setPlatformsModalOpen] = useState(false);
@@ -443,7 +442,7 @@ export default function ProblemSolverWorkspace({
 
           {!hints.length && !validation && !analysis && !swarmOutput && (
             <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] p-10 text-center text-xs text-[var(--text-muted)]">
-              Select an action (`Hint`, `Analyze`, `Validate`, or `Solve`) to inspect results.
+              Choose Hint, Analyze, Validate, or Solve to inspect results.
             </div>
           )}
         </div>
@@ -453,7 +452,6 @@ export default function ProblemSolverWorkspace({
         isOpen={platformsModalOpen}
         onClose={() => setPlatformsModalOpen(false)}
         onProblemImported={handleProblemImported}
-        onRefreshStats={onRefreshStats}
       />
     </div>
   );

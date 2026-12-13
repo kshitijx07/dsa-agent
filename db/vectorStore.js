@@ -563,17 +563,23 @@ export class PostgresPgvectorStore {
   }
 
   async deleteUserNote({ documentId, userId }) {
-    if (!userId || userId === 'anonymous') return { deleted: false };
+    if (!userId || userId === 'anonymous' || !documentId) return { deleted: false };
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(documentId));
     return withTransaction(async (client) => {
       const docRes = await client.query(
-        `UPDATE documents
-         SET is_deleted = TRUE, updated_at = NOW()
-         WHERE id = $1 AND owner_user_id = $2 AND visibility = 'private' AND is_deleted = FALSE
-         RETURNING id, title`,
+        isUuid
+          ? `UPDATE documents
+             SET is_deleted = TRUE, updated_at = NOW()
+             WHERE id = $1 AND owner_user_id = $2 AND visibility = 'private' AND is_deleted = FALSE
+             RETURNING id, title`
+          : `UPDATE documents
+             SET is_deleted = TRUE, updated_at = NOW()
+             WHERE external_id = $1 AND owner_user_id = $2 AND visibility = 'private' AND is_deleted = FALSE
+             RETURNING id, title`,
         [documentId, userId]
       );
       if (docRes.rows.length === 0) return { deleted: false };
-      await client.query('UPDATE chunks SET is_deleted = TRUE, updated_at = NOW() WHERE document_id = $1', [documentId]);
+      await client.query('UPDATE chunks SET is_deleted = TRUE, updated_at = NOW() WHERE document_id = $1', [docRes.rows[0].id]);
       return { deleted: true, document: docRes.rows[0] };
     });
   }
@@ -671,17 +677,23 @@ export class PineconeVectorStore {
   }
 
   async deleteUserNote({ documentId, userId }) {
-    if (!userId || userId === 'anonymous') return { deleted: false };
+    if (!userId || userId === 'anonymous' || !documentId) return { deleted: false };
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(documentId));
     return withTransaction(async (client) => {
       const docRes = await client.query(
-        `UPDATE documents
-         SET is_deleted = TRUE, updated_at = NOW()
-         WHERE id = $1 AND owner_user_id = $2 AND visibility = 'private' AND is_deleted = FALSE
-         RETURNING id, title`,
+        isUuid
+          ? `UPDATE documents
+             SET is_deleted = TRUE, updated_at = NOW()
+             WHERE id = $1 AND owner_user_id = $2 AND visibility = 'private' AND is_deleted = FALSE
+             RETURNING id, title`
+          : `UPDATE documents
+             SET is_deleted = TRUE, updated_at = NOW()
+             WHERE external_id = $1 AND owner_user_id = $2 AND visibility = 'private' AND is_deleted = FALSE
+             RETURNING id, title`,
         [documentId, userId]
       );
       if (docRes.rows.length === 0) return { deleted: false };
-      await client.query('UPDATE chunks SET is_deleted = TRUE, updated_at = NOW() WHERE document_id = $1', [documentId]);
+      await client.query('UPDATE chunks SET is_deleted = TRUE, updated_at = NOW() WHERE document_id = $1', [docRes.rows[0].id]);
       return { deleted: true, document: docRes.rows[0] };
     });
   }

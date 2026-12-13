@@ -90,14 +90,6 @@ export default function App() {
   const [chatSeedPrompt, setChatSeedPrompt] = useState('');
   const [workspaceSeedCode, setWorkspaceSeedCode] = useState('');
   const [user, setUser] = useState(() => getStoredUser());
-  const [stats, setStats] = useState({
-    backend: 'pgvector',
-    dimension: 768,
-    totalRecordCount: 0,
-    documentsCount: 0,
-    problemsCount: 5,
-    sandboxMode: 'disabled',
-  });
 
   const navigateTo = (nextTab) => {
     setActiveTabState(nextTab);
@@ -123,7 +115,8 @@ export default function App() {
     };
     const onUnauthorized = () => {
       setUser(null);
-      openAuth('login');
+      setActiveTabState('login');
+      window.history.pushState({ tab: 'login' }, '', '/login');
     };
     window.addEventListener('popstate', onPopState);
     window.addEventListener('auth:unauthorized', onUnauthorized);
@@ -131,7 +124,7 @@ export default function App() {
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener('auth:unauthorized', onUnauthorized);
     };
-  });
+  }, []);
 
   useEffect(() => {
     if (darkMode) document.documentElement.classList.add('dark');
@@ -142,15 +135,6 @@ export default function App() {
       // ignore
     }
   }, [darkMode]);
-
-  const refreshStats = () => {
-    authFetch('/api/v1/stats')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data) setStats((prev) => ({ ...prev, ...data }));
-      })
-      .catch(() => {});
-  };
 
   useEffect(() => {
     if (getStoredToken()) {
@@ -165,14 +149,11 @@ export default function App() {
         })
         .catch(() => {});
     }
-
-    refreshStats();
   }, []);
 
   const handleLogout = async () => {
     await logoutRequest();
     setUser(null);
-    refreshStats();
   };
 
   const launchInChat = (prompt) => {
@@ -193,7 +174,6 @@ export default function App() {
         setDarkMode={setDarkMode}
         activeTab={activeTab}
         setActiveTab={navigateTo}
-        stats={stats}
         user={user}
         onOpenAuth={openAuth}
         onLogout={handleLogout}
@@ -207,7 +187,6 @@ export default function App() {
               onModeChange={(nextMode) => navigateTo(nextMode === 'signup' ? 'signup' : 'login')}
               onAuthSuccess={(session) => {
                 setUser(session.user);
-                refreshStats();
                 navigateTo(returnTab && returnTab !== 'login' && returnTab !== 'signup' ? returnTab : 'chat');
               }}
               onCancel={() => navigateTo(returnTab && returnTab !== 'login' && returnTab !== 'signup' ? returnTab : 'chat')}
@@ -216,6 +195,7 @@ export default function App() {
           {activeTab === 'chat' && (
             <GeminiChatView
               initialPrompt={chatSeedPrompt}
+              onConsumeInitialPrompt={() => setChatSeedPrompt('')}
               user={user}
               onOpenAuth={openAuth}
             />
@@ -225,18 +205,15 @@ export default function App() {
               initialCode={workspaceSeedCode}
               user={user}
               onOpenAuth={openAuth}
-              onRefreshStats={refreshStats}
             />
           )}
           {activeTab === 'feed' && (
             <KnowledgeExplorer
               cards={SAMPLE_DSA_CARDS}
-              stats={stats}
               user={user}
               onOpenAuth={openAuth}
               onSelectCard={setSelectedCard}
               onAnalyzeCode={launchInWorkspace}
-              onRefreshStats={refreshStats}
               onAskTopic={(title) => launchInChat(`Explain ${title} with complexity and example code.`)}
             />
           )}
@@ -244,26 +221,37 @@ export default function App() {
       </main>
 
       {selectedCard && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="max-w-xl w-full rounded-3xl surface-card p-6 space-y-4 shadow-2xl">
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setSelectedCard(null)}
+        >
+          <div
+            className="max-w-xl w-full rounded-3xl surface-card p-6 space-y-4 shadow-2xl border border-[var(--border-subtle)]"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold">{selectedCard.title}</h3>
-              <button onClick={() => setSelectedCard(null)} className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)]">
+              <h3 className="text-lg font-semibold text-[var(--text-primary)]">{selectedCard.title}</h3>
+              <button
+                type="button"
+                onClick={() => setSelectedCard(null)}
+                className="p-1.5 rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-zinc-400">{selectedCard.description}</p>
-            <pre className="p-3.5 rounded-2xl bg-zinc-950 border border-zinc-800 font-mono text-xs text-emerald-300 overflow-x-auto">
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{selectedCard.description}</p>
+            <pre className="p-3.5 rounded-2xl bg-[var(--code-bg)] border border-[var(--border-subtle)] font-mono text-xs text-[#EEF2F2] overflow-x-auto">
               {selectedCard.code}
             </pre>
             <div className="flex justify-end gap-2">
               <button
+                type="button"
                 onClick={() => {
                   const title = selectedCard.title;
                   setSelectedCard(null);
                   launchInChat(`Explain ${title} step by step.`);
                 }}
-                className="px-4 py-2 rounded-xl bg-blue-600 text-xs font-bold"
+                className="px-4 py-2 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold hover:opacity-90 transition-opacity"
               >
                 Explore in Chat
               </button>

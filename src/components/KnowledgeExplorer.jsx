@@ -31,7 +31,6 @@ export default function KnowledgeExplorer({
   onOpenAuth,
   onSelectCard,
   onAnalyzeCode,
-  onRefreshStats,
   onAskTopic,
 }) {
   // User-Scoped Private Notes ("Bring Your Own Notes") RAG State
@@ -77,7 +76,6 @@ export default function KnowledgeExplorer({
       }
       await uploadNoteRequest(payload);
       await loadPersonalNotes();
-      onRefreshStats?.();
     } catch (err) {
       setNoteError(err.message || 'Note upload failed.');
     } finally {
@@ -89,7 +87,6 @@ export default function KnowledgeExplorer({
     try {
       await deleteNoteRequest(documentId);
       setPrivateNotes((prev) => prev.filter((n) => n.id !== documentId));
-      onRefreshStats?.();
     } catch (err) {
       setNoteError(err.message || 'Could not remove note.');
     }
