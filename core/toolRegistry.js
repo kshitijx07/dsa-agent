@@ -163,6 +163,74 @@ const TOOLS = [
         traceId: ctx.traceId,
       }),
   },
+  // --- Personal tools: retrieval over the caller's own data (never shared, never another user's). ---
+  {
+    name: 'find_my_past_solutions',
+    personal: true,
+    description: 'Search YOUR own past accepted or saved solutions for ones similar to a problem or idea (private to you).',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Problem statement, title, or technique' },
+        topK: { type: 'number', description: 'How many to return (1-5, default 3)' },
+      },
+      required: ['query'],
+    },
+    input: z.object({ query: z.string().min(1).max(4000), topK: z.number().int().min(1).max(5).optional().default(3) }),
+    output: z.object({ matches: z.array(z.any()) }),
+    run: async (a, ctx) => {
+      const res = await ctx.service.queryKnowledgeBase({
+        query: sanitizeText(a.query),
+        topK: a.topK,
+        userId: ctx.userId,
+        filters: { visibility: 'private', docType: 'submission' },
+        traceId: ctx.traceId,
+      });
+      return { matches: res.matches || [] };
+    },
+  },
+  {
+    name: 'search_my_notes',
+    personal: true,
+    description: 'Search YOUR uploaded notes, cheat sheets and synced GitHub files (private to you), not the shared textbook.',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Concept, technique, or question' },
+        topK: { type: 'number', description: 'How many to return (1-5, default 3)' },
+      },
+      required: ['query'],
+    },
+    input: z.object({ query: z.string().min(1).max(4000), topK: z.number().int().min(1).max(5).optional().default(3) }),
+    output: z.object({ matches: z.array(z.any()) }),
+    run: async (a, ctx) => {
+      const res = await ctx.service.queryKnowledgeBase({
+        query: sanitizeText(a.query),
+        topK: a.topK + 3, // past solutions are filtered out below
+        userId: ctx.userId,
+        filters: { visibility: 'private' },
+        traceId: ctx.traceId,
+      });
+      return { matches: (res.matches || []).filter((m) => m.docType !== 'submission').slice(0, a.topK) };
+    },
+  },
+  {
+    name: 'get_my_learning_profile',
+    personal: true,
+    description: 'YOUR learning memory: weak topics, bug types you repeat, and topics due for review.',
+    jsonSchema: { type: 'object', properties: {} },
+    input: z.object({}),
+    output: z.object({ weakTopics: z.array(z.any()), dueReviews: z.array(z.any()), recurringBugs: z.array(z.any()) }),
+    run: async (_a, ctx) => {
+      const p = await ctx.service.getLearnerMemory(ctx.userId);
+      return {
+        weakTopics: p.weakTopics || [],
+        dueReviews: p.dueReviews || [],
+        recurringBugs: p.recurringBugs || [],
+        summaryText: p.summaryText || '',
+      };
+    },
+  },
 ];
 
 export const TOOL_REGISTRY = Object.freeze(TOOLS.map((t) => Object.freeze(t)));
