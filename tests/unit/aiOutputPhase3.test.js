@@ -157,3 +157,127 @@ describe('Fix 3.1: stream scrubber edge cases', () => {
     assert.equal(out.length, 0);
   });
 });
+
+const { LLMHarness } = await import('../../prompts/llmHarness.js');
+const { ProblemSolutionSchema, CodeAnalysisSchema } = await import('../../prompts/schemas.js');
+const { getPromptTemplate } = await import('../../prompts/templates/index.js');
+
+/** A real LLMHarness whose model call returns the given replies in order. */
+function scriptedHarness(replies) {
+  const h = new LLMHarness({ apiKeys: ['test-dummy-key-not-real'] });
+  h.calls = [];
+  h.generate = async (args) => {
+    h.calls.push(args);
+    const text = replies[Math.min(h.calls.length - 1, replies.length - 1)];
+    return { text, tokens: 5, model: 'mock' };
+  };
+  return h;
+}
+
+const GOOD_SOLUTION = JSON.stringify({
+  recognizedPatterns: ['Hash Map'],
+  approachSummary: 'Store each value and look up target - x.',
+  alternativeApproaches: ['Brute force O(n^2)'],
+  pseudocode: 'for x in nums: ...',
+  implementation: 'def solve(nums, target): ...',
+  timeComplexity: 'O(n)',
+  spaceComplexity: 'O(n)',
+  progressiveHints: ['Think about complements', 'Use a dictionary', 'Store index'],
+  edgeCases: ['empty array'],
+});
+const SOLVER_REQUIRED = ['approachSummary', 'timeComplexity', 'spaceComplexity', 'progressiveHints'];
+const call = (h, extra = {}) =>
+  h.generateStructured({
+    contents: [{ role: 'user', parts: [{ text: 'Solve two sum' }] }],
+    systemInstruction: 'sys',
+    schema: ProblemSolutionSchema,
+    requiredFields: SOLVER_REQUIRED,
+    fallbackValue: { approachSummary: 'FALLBACK' },
+    ...extra,
+  });
+
+describe('Fix 3.2: wrong-shaped or empty structured output is retried, then falls back', () => {
+  it('wrong field names -> one corrective retry -> the good reply is used', async () => {
+    const h = scriptedHarness([JSON.stringify({ approach: 'hash map', code: 'x', complexity: 'O(n)' }), GOOD_SOLUTION]);
+    const res = await call(h);
+    assert.equal(h.calls.length, 2);
+    assert.equal(res.data.approachSummary, 'Store each value and look up target - x.');
+    assert.equal(res.tokens, 10, 'tokens of both attempts are counted');
+    const retryText = JSON.stringify(h.calls[1].contents);
+    for (const f of SOLVER_REQUIRED) assert.ok(retryText.includes(f), `retry message names ${f}`);
+  });
+
+  it('empty object twice -> fallback, never an all-empty "valid" result', async () => {
+    const h = scriptedHarness(['{}', '{}']);
+    const res = await call(h);
+    assert.equal(h.calls.length, 2);
+    assert.equal(res.data.approachSummary, 'FALLBACK');
+    assert.equal(res.model, 'fallback-heuristic');
+  });
+
+  it('empty text -> retry', async () => {
+    const h = scriptedHarness(['', GOOD_SOLUTION]);
+    const res = await call(h);
+    assert.equal(h.calls.length, 2);
+    assert.equal(res.data.timeComplexity, 'O(n)');
+  });
+
+  it('a correct first reply uses exactly one model call', async () => {
+    const h = scriptedHarness([GOOD_SOLUTION]);
+    await call(h);
+    assert.equal(h.calls.length, 1);
+  });
+
+  it('the hints caller accepts a hints-only reply', async () => {
+    const h = scriptedHarness([JSON.stringify({ progressiveHints: ['a', 'b', 'c'] })]);
+    const res = await call(h, { requiredFields: ['progressiveHints'] });
+    assert.equal(h.calls.length, 1);
+    assert.deepEqual(res.data.progressiveHints, ['a', 'b', 'c']);
+  });
+
+  it('a model/network failure is not retried here (the harness already retries those)', async () => {
+    const h = scriptedHarness([]);
+    h.generate = async () => {
+      h.calls.push(1);
+      throw new Error('upstream 503');
+    };
+    const res = await call(h);
+    assert.equal(h.calls.length, 1);
+    assert.equal(res.data.approachSummary, 'FALLBACK');
+  });
+
+  it('the graph problem solver gets the fallback, not empty fields, when the model keeps answering wrongly', async () => {
+    // Only the problem solver talks to the (badly behaving) model; other steps use their normal fallbacks.
+    const h = scriptedHarness(['{"answer": "use a hash map"}']);
+    const deps = fakeDeps({ streamParts: ['ok\n'] });
+    const realStructured = h.generateStructured.bind(h);
+    const llmHarness = {
+      ...deps.llmHarness,
+      generateStructured: (args) =>
+        args.schema === ProblemSolutionSchema ? realStructured(args) : deps.llmHarness.generateStructured(args),
+    };
+    const swarm = createMultiAgentSwarm({ ...deps, llmHarness });
+    const result = await swarm.invoke({
+      userQuery: 'Solve two sum in python',
+      language: 'python',
+      threadId: 't3',
+      userId: 'u3',
+      traceId: 'tr3',
+    });
+    assert.ok(result.problemSolution, 'problem solver should run for a solve request');
+    assert.ok(result.problemSolution.approachSummary.length > 0, 'approachSummary must not be empty');
+    assert.ok(result.problemSolution.timeComplexity.length > 0, 'timeComplexity must not be empty');
+  });
+});
+
+describe('Fix 3.2: prompts name the exact output fields', () => {
+  for (const [name, schema] of [
+    ['problem_solver', ProblemSolutionSchema],
+    ['code_analyzer', CodeAnalysisSchema],
+  ]) {
+    it(`${name} prompt lists every field of its schema`, () => {
+      const system = getPromptTemplate(name).system;
+      for (const key of Object.keys(schema.shape)) assert.ok(system.includes(key), `${name} prompt is missing "${key}"`);
+    });
+  }
+});

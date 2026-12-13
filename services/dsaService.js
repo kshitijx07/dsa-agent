@@ -935,6 +935,7 @@ export class DsaApplicationService {
       ],
       systemInstruction: tpl.system,
       schema: CodeAnalysisSchema,
+      requiredFields: ['timeComplexity', 'spaceComplexity'],
       maxOutputTokens: 1000,
       traceId,
       fallbackValue: staticFallback,
@@ -1030,6 +1031,7 @@ export class DsaApplicationService {
       ],
       systemInstruction: tpl.system,
       schema: ProblemSolutionSchema,
+      requiredFields: ['progressiveHints'],
       maxOutputTokens: 800,
       traceId,
       fallbackValue: {

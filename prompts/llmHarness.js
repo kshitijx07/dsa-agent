@@ -50,6 +50,37 @@ export function extractJsonObject(rawText) {
   return JSON.parse(candidate);
 }
 
+function isEmptyField(value) {
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === 'string') return value.trim() === '';
+  return value === undefined || value === null;
+}
+
+/** "name (string), list (array of strings)" from a zod object schema. */
+export function describeSchemaFields(schema) {
+  const typeName = (t) => {
+    let def = t?._def;
+    while (def && (def.typeName === 'ZodDefault' || def.typeName === 'ZodOptional')) def = def.innerType?._def;
+    if (def?.typeName === 'ZodArray') return `array of ${typeName(def.type)}s`;
+    return { ZodString: 'string', ZodNumber: 'number', ZodBoolean: 'boolean' }[def?.typeName] || 'value';
+  };
+  return Object.entries(schema.shape || {})
+    .map(([k, t]) => `${k} (${typeName(t)})`)
+    .join(', ');
+}
+
+function correctionMessage(schema, requiredFields, err) {
+  const reason = err instanceof SyntaxError ? 'it was not valid JSON' : String(err.message).slice(0, 200);
+  return [
+    `Your previous reply was rejected because ${reason}.`,
+    'Reply again with ONLY one JSON object: no prose and no code fences.',
+    `Use exactly these keys: ${describeSchemaFields(schema)}.`,
+    requiredFields.length ? `These must not be empty: ${requiredFields.join(', ')}.` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 export class LLMHarness {
   constructor(opts = {}) {
     this.rotator = new KeyRotator(opts.apiKeys || config.geminiApiKeys);
@@ -322,25 +353,54 @@ export class LLMHarness {
     throw lastError || new Error('All LLM stream provider attempts failed');
   }
 
-  async generateStructured({ contents, systemInstruction, schema, maxOutputTokens = 900, traceId = 'N/A', fallbackValue = null }) {
-    try {
-      const res = await this.generate({
-        contents,
-        systemInstruction,
-        maxOutputTokens,
-        temperature: 0.1,
-        traceId,
-      });
-      const parsedJson = extractJsonObject(res.text);
-      const validated = schema.parse(parsedJson);
-      return { data: validated, tokens: res.tokens, model: res.model };
-    } catch (err) {
-      logger.warn({ event: 'structured_output_fallback', traceId, error: err.message });
-      if (fallbackValue !== null) {
-        return { data: schema.parse(fallbackValue), tokens: 0, model: 'fallback-heuristic' };
+  /**
+   * Asks the model for JSON and validates it. A reply that is not JSON, does not match the schema, or
+   * leaves a requiredFields entry empty gets ONE corrective retry that names the exact fields; after that
+   * the fallbackValue is used. Model/network errors are not retried here (generate() already retries them).
+   */
+  async generateStructured({
+    contents,
+    systemInstruction,
+    schema,
+    maxOutputTokens = 900,
+    traceId = 'N/A',
+    fallbackValue = null,
+    requiredFields = [],
+  }) {
+    let tokens = 0;
+    let attemptContents = contents;
+    let lastError = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      let res;
+      try {
+        res = await this.generate({ contents: attemptContents, systemInstruction, maxOutputTokens, temperature: 0.1, traceId });
+      } catch (err) {
+        lastError = err;
+        break;
       }
-      throw err;
+      tokens += res.tokens || 0;
+      try {
+        const validated = schema.parse(extractJsonObject(res.text));
+        const missing = requiredFields.filter((f) => isEmptyField(validated[f]));
+        if (missing.length > 0) throw new Error(`required fields are missing or empty: ${missing.join(', ')}`);
+        return { data: validated, tokens, model: res.model };
+      } catch (err) {
+        lastError = err;
+        logger.warn({ event: 'structured_output_rejected', traceId, attempt, error: String(err.message).slice(0, 300) });
+        attemptContents = [
+          ...contents,
+          ...(String(res.text || '').trim()
+            ? [{ role: 'model', parts: [{ text: String(res.text).slice(0, 2000) }] }]
+            : []),
+          { role: 'user', parts: [{ text: correctionMessage(schema, requiredFields, err) }] },
+        ];
+      }
     }
+    logger.warn({ event: 'structured_output_fallback', traceId, error: lastError?.message });
+    if (fallbackValue !== null) {
+      return { data: schema.parse(fallbackValue), tokens, model: 'fallback-heuristic' };
+    }
+    throw lastError;
   }
 }
 

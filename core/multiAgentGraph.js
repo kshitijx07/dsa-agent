@@ -620,6 +620,7 @@ export function createMultiAgentSwarm(deps = {}) {
       ],
       systemInstruction: tpl.system,
       schema: ProblemSolutionSchema,
+      requiredFields: ['approachSummary', 'timeComplexity', 'spaceComplexity', 'progressiveHints'],
       maxOutputTokens: 1300,
       traceId: state.traceId,
       fallbackValue: {
@@ -690,6 +691,7 @@ export function createMultiAgentSwarm(deps = {}) {
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       systemInstruction: tpl.system,
       schema: CodeAnalysisSchema,
+      requiredFields: ['timeComplexity', 'spaceComplexity'],
       maxOutputTokens: 1000,
       traceId: state.traceId,
       fallbackValue: {
