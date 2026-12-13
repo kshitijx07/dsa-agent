@@ -16,6 +16,7 @@ import {
   Compass,
   BookOpen,
   Check,
+  GraduationCap,
 } from 'lucide-react';
 import {
   authFetch,
@@ -25,7 +26,9 @@ import {
   sliceEditorialRequest,
 } from '../utils/apiClient';
 import { createDraftStore } from '../utils/workspaceDrafts';
+import { readChatStream } from '../utils/sseStream';
 import MarkdownRenderer from './MarkdownRenderer';
+import CoachReport, { CoachProgress } from './CoachReport';
 import LivePlatformsModal, { LivePlatformsPanel } from './LivePlatformsModal';
 import { PageHolidayTrack } from './Holiday3DScene';
 
@@ -99,6 +102,14 @@ export default function ProblemSolverWorkspace({
   const [loadingAction, setLoadingAction] = useState('');
   const [actionError, setActionError] = useState('');
   const [needsAuth, setNeedsAuth] = useState(false);
+  const [coachResult, setCoachResult] = useState(null);
+  const [coachStep, setCoachStep] = useState(null);
+  const [revealSolution, setRevealSolution] = useState(false);
+
+  useEffect(() => {
+    // A coach report belongs to one problem.
+    setCoachResult(null);
+  }, [selectedProblemKey]);
 
   useEffect(() => {
     // Code sent from the chat is applied once; reopening the tab restores the draft instead.
@@ -237,6 +248,49 @@ export default function ProblemSolverWorkspace({
     }
   };
 
+  // Coach: one agent run over this attempt (tests + diagnosis + your notes, past solutions and history + textbook).
+  const handleCoach = async () => {
+    setActionError('');
+    setNeedsAuth(false);
+    if (!user) {
+      setActionError('Sign in to use the Coach: it works from your own notes, past solutions and learning history.');
+      setNeedsAuth(true);
+      return;
+    }
+    setLoadingAction('coach');
+    setCoachResult(null);
+    setCoachStep('guard');
+    try {
+      const res = await authFetch('/api/v1/coach/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          problemKey: selectedProblemKey || null,
+          problemStatement: customStatement,
+          code,
+          language,
+          revealSolution,
+        }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw Object.assign(new Error(errData.error || `Request failed (${res.status})`), { status: res.status });
+      }
+      const result = await readChatStream(res.body, {
+        onProgress: (evt) => {
+          if (evt?.type === 'coach_step' && evt.step) setCoachStep(evt.step);
+        },
+      });
+      if (!result?.report) throw new Error('The coach did not return a report. Please try again.');
+      setCoachResult(result);
+    } catch (err) {
+      handleErr(err);
+    } finally {
+      setLoadingAction('');
+      setCoachStep(null);
+    }
+  };
+
   const handleValidateSandbox = async () => {
     setLoadingAction('validate');
     setActionError('');
@@ -343,7 +397,9 @@ export default function ProblemSolverWorkspace({
     setValidation(null);
   };
 
-  const hasResults = Boolean(hints.length || editorialSlice || validation || analysis || swarmOutput);
+  const hasResults = Boolean(
+    hints.length || editorialSlice || validation || analysis || swarmOutput || coachResult || loadingAction === 'coach'
+  );
 
   return (
     <>
@@ -539,6 +595,20 @@ export default function ProblemSolverWorkspace({
                 </button>
                 <button
                   type="button"
+                  onClick={handleCoach}
+                  disabled={Boolean(loadingAction) || !code.trim()}
+                  title="Runs your tests, finds the bug, checks your notes and past solutions, and cites the textbook"
+                  className="px-3.5 py-1.5 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-xs font-semibold flex items-center gap-1 hover:opacity-90 transition-opacity disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
+                >
+                  {loadingAction === 'coach' ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <GraduationCap className="w-3.5 h-3.5" />
+                  )}
+                  Coach me
+                </button>
+                <button
+                  type="button"
                   onClick={handleSolveWithSwarm}
                   disabled={Boolean(loadingAction)}
                   className="px-3.5 py-1.5 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-xs font-semibold flex items-center gap-1 hover:opacity-90 transition-opacity"
@@ -551,6 +621,24 @@ export default function ProblemSolverWorkspace({
                   Solve
                 </button>
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)]">
+              <span>
+                <span className="font-semibold text-[var(--primary-link)]">Coach me</span> runs your tests, finds the bug,
+                checks your own notes and past solutions, and cites the textbook.
+                {!user && ' Sign in to use it.'}
+              </span>
+              <span className="flex items-center gap-1.5 shrink-0">
+                <input
+                  id="coach-reveal-solution"
+                  type="checkbox"
+                  checked={revealSolution}
+                  onChange={(e) => setRevealSolution(e.target.checked)}
+                  className="accent-[var(--primary)]"
+                />
+                <label htmlFor="coach-reveal-solution">Also show the full solution</label>
+              </span>
             </div>
 
             {saveNotice && (
@@ -618,6 +706,8 @@ export default function ProblemSolverWorkspace({
         >
           {hasResults && (
             <div className="2xl:col-span-4 space-y-4 min-w-0">
+          {loadingAction === 'coach' && <CoachProgress currentStep={coachStep} />}
+          {coachResult && <CoachReport data={coachResult} onOpenProblem={(key) => handleSelectProblem(key)} />}
           {hints.length > 0 && (
             <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
               <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
