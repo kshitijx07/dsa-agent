@@ -231,6 +231,32 @@ const TOOLS = [
       };
     },
   },
+  {
+    name: 'coach_my_attempt',
+    personal: true,
+    description:
+      'Coach YOUR attempt at a problem in one go: runs the tests, finds the bug and complexity, checks your past solutions, notes and repeated mistakes, cites the textbook, and schedules your review. Gives the missing idea, not the full solution.',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        code: { type: 'string', description: 'Your attempt' },
+        language: { type: 'string', enum: LANGS },
+        problemKey: { type: 'string', description: 'Catalog problem key (see search_dsa_problems), if any' },
+        problemStatement: { type: 'string', description: 'The problem text, when there is no problemKey' },
+        revealSolution: { type: 'boolean', description: 'Also include a corrected solution (default false)' },
+      },
+      required: ['code', 'language'],
+    },
+    input: z.object({
+      code: z.string().min(1).max(12000),
+      language: z.enum(LANGS),
+      problemKey: z.string().max(120).optional().nullable().default(null),
+      problemStatement: z.string().max(8000).optional().default(''),
+      revealSolution: z.boolean().optional().default(false),
+    }),
+    output: z.object({ report: z.any(), trail: z.array(z.any()) }),
+    run: (a, ctx) => ctx.service.coachAttempt({ ...a, userId: ctx.userId, traceId: ctx.traceId }),
+  },
 ];
 
 export const TOOL_REGISTRY = Object.freeze(TOOLS.map((t) => Object.freeze(t)));

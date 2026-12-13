@@ -124,6 +124,14 @@ const ValidateSchema = z.object({
   execute: z.boolean().optional().default(true),
 });
 
+const CoachRequestSchema = z.object({
+  problemKey: z.string().max(120).nullable().optional().default(null),
+  problemStatement: z.string().max(8000).optional().default(''),
+  code: z.string().min(1).max(12000), // the same limit as the validate/analyze tools the coach calls
+  language: z.enum(['cpp', 'java', 'python', 'javascript']),
+  revealSolution: z.boolean().optional().default(false),
+});
+
 const IngestionSyncSchema = z.object({
   sourceKey: z.string().min(1).max(120),
   name: z.string().min(1).max(200).optional(),
@@ -391,6 +399,46 @@ export function createApp(service = dsaService, deps = {}) {
 
   apiRouter.post('/chat', handleChat);
   apiRouter.post('/chat/stream', handleChatStream);
+
+  // Coach: one agent run over the learner's attempt. Always runs as the signed-in user.
+  apiRouter.post('/coach', requireAuth, async (req, res, next) => {
+    try {
+      const payload = CoachRequestSchema.parse(req.body || {});
+      res.json(await service.coachAttempt({ ...payload, userId: req.user.id, traceId: req.traceId }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/coach/stream', requireAuth, async (req, res, next) => {
+    try {
+      const payload = CoachRequestSchema.parse(req.body || {});
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+      const writeEvent = (eventName, data) => res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+
+      writeEvent('start', { traceId: req.traceId });
+      const result = await service.coachAttempt({
+        ...payload,
+        userId: req.user.id,
+        traceId: req.traceId,
+        onEvent: (evt) => writeEvent('agent_progress', evt),
+      });
+      writeEvent('complete', result);
+      res.end();
+    } catch (err) {
+      if (res.headersSent) {
+        logger.error({ event: 'coach_stream_error', traceId: req.traceId, message: err.message });
+        res.write(`event: error\ndata: ${JSON.stringify({ error: publicErrorMessage(err), traceId: req.traceId })}\n\n`);
+        res.end();
+      } else {
+        next(err);
+      }
+    }
+  });
 
   apiRouter.post('/mcp/query', async (req, res, next) => {
     try {

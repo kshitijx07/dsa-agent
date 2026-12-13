@@ -17,6 +17,7 @@ import { evaluateInputGuardrail, scrubSensitiveOutput } from '../prompts/guardra
 import { CodeAnalysisSchema, ProblemSolutionSchema, MicroQuizSchema, EditorialSliceSchema } from '../prompts/schemas.js';
 import { executeInSandbox } from '../execution/sandboxRunner.js';
 import { logger } from '../core/utils/logger.js';
+import { createCoachGraph } from '../core/coachGraph.js';
 import { getLanguageAdapter, ALLOWED_LANGUAGES } from '../execution/languages.js';
 import { cacheService, cosineSimilarity } from './cacheService.js';
 import { metricsService } from './metricsService.js';
@@ -1273,6 +1274,61 @@ export class DsaApplicationService {
       }
     }
     return { ...execRes, savedToMemory, traceId };
+  }
+
+  /**
+   * Coach: one agent run over a learner's attempt (see core/coachGraph.js). It runs the tests, diagnoses
+   * the code, looks up the learner's own past solutions, notes and repeated mistakes, grounds the advice
+   * in the textbook, updates learner memory, and returns one report plus the trail of tool calls.
+   */
+  async coachAttempt({
+    userId = 'anonymous',
+    problemKey = null,
+    problemStatement = '',
+    code = '',
+    language = 'python',
+    revealSolution = false,
+    traceId = `coach-${Date.now()}`,
+    onEvent = null,
+  }) {
+    const start = Date.now();
+    if (!userId || userId === 'anonymous') {
+      throw Object.assign(new Error('Sign in to use the Coach: it works from your own notes, solutions and history.'), { statusCode: 401 });
+    }
+    const adapter = getLanguageAdapter(language);
+
+    let problem = { key: null, title: 'Custom problem', statement: String(problemStatement || ''), topics: [], difficulty: 'medium' };
+    if (problemKey) {
+      const res = await pgQuery('SELECT problem_key, title, statement, topics, difficulty FROM dsa_problems WHERE problem_key = $1', [problemKey]);
+      const row = res.rows[0];
+      if (!row) throw Object.assign(new Error(`Problem not found: ${problemKey}`), { statusCode: 404 });
+      problem = { key: row.problem_key, title: row.title, statement: row.statement || '', topics: row.topics || [], difficulty: row.difficulty || 'medium' };
+    }
+
+    const graph = createCoachGraph({
+      service: this,
+      llm: this.llmHarness,
+      llmAvailable: this.llmHarness !== defaultLlmHarness || config.geminiApiKeys.length > 0,
+      learnerMemory: this.learnerMemory,
+      findSimilarProblems: (args) => this.findSimilarProblems(args),
+      onEvent,
+    });
+    const out = await graph.invoke({ userId, problem, code: String(code), language: adapter.id, revealSolution: Boolean(revealSolution), traceId });
+
+    metricsService.inc('coachRuns');
+    await this.recordAudit({
+      traceId,
+      actor: 'API',
+      agentOrTool: 'Coach',
+      status: out.report?.verdict?.status === 'blocked' ? 'BLOCKED' : 'SUCCESS',
+      durationMs: Date.now() - start,
+      userId,
+      inputPreview: `${problem.key || 'custom'} [${adapter.id}]`,
+      outputPreview: String(out.report?.verdict?.label || '').slice(0, 200),
+      metadata: { tools: (out.trail || []).map((t) => `${t.tool}:${t.status}`) },
+    });
+    // Only the report and the trail leave the service: never the raw analysis or other graph state.
+    return { traceId, problemKey: problem.key, problemTitle: problem.title, report: out.report, trail: out.trail || [] };
   }
 
   async triggerSourceSync({ sourceConfig, mode = 'incremental', asyncQueue = false, triggeredBy = 'system' }) {

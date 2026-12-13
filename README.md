@@ -123,7 +123,7 @@ flowchart TD
 
     subgraph AppLayer["Application, Orchestration & AI Harness"]
         API["Express API v1 (backend/server.js)\nHelmet, CORS, 4MB Limit, Sanitizer, TraceID, JWT/RBAC, Hybrid RateLimiter"]
-        MCP["MCP Stdio Server (backend/mcp-server.js)\n10 Zod Tools, Guardrails, Resources, Prompts"]
+        MCP["MCP Stdio Server (backend/mcp-server.js)\n11 Zod Tools, Guardrails, Resources, Prompts"]
         Svc["DsaApplicationService (services/dsaService.js)\nSemantic Cache, Learner Memory, Private Notes, Submissions, Quiz, Editorial Slice"]
         Graph["9-Node LangGraph Swarm (core/multiAgentGraph.js)\nGuardrail -> Vision -> Intent -> Plan -> [Retrieve || Analyze] -> Solve -> Validate -> Synthesize"]
         Harness["LLM Harness (prompts/)\nVersioned Templates, ContextBuilder, KeyRotator, CircuitBreaker, Gemini + Stream"]
@@ -455,7 +455,7 @@ Tracks inputs (`userQuery`, `submittedCode`, `language`, `hintMode`, `revealSolu
 
 ## 10. Model Context Protocol (MCP): In-Chat & Stdio IDE Integration
 
-[`backend/mcp-server.js`](backend/mcp-server.js) exposes **10 Zod-validated tools** sharing `dsaService` (`40` req/min rate limiter, guardrails, output scrubbing, and `audit_logs` persistence):
+[`backend/mcp-server.js`](backend/mcp-server.js) exposes **11 Zod-validated tools** sharing `dsaService` (`40` req/min rate limiter, guardrails, output scrubbing, and `audit_logs` persistence):
 
 1. `query_dsa_knowledge_base` — Hybrid dense + lexical search
 2. `search_dsa_problems` — Catalog filter (`q`, `difficulty`, `topic`)
@@ -566,7 +566,7 @@ c:\Users\kshit\Desktop\langhgraph
 ├── config/index.js                  # Zod-validated centralized configuration loader
 ├── backend/
 │   ├── server.js                    # Express API v1, Auth/RBAC, SSE streaming, SPA fallback
-│   ├── mcp-server.js                # Stdio MCP Server (10 Zod tools + resources + prompts)
+│   ├── mcp-server.js                # Stdio MCP Server (11 Zod tools + resources + prompts)
 │   └── middleware/                  # auth.js, rateLimiter.js, sanitizer.js, trace.js
 ├── core/
 │   ├── indexer.js                   # Seed PDF CLI indexer
