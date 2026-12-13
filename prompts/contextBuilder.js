@@ -16,8 +16,12 @@ export function neutralizePromptInjection(raw) {
   return cleaned;
 }
 
+// Anything that looks like one of our wrapper tags (any case or spacing) inside untrusted text.
+const WRAPPER_TAG = /<(\s*\/?\s*)(untrusted_)/gi;
+
 export function wrapUntrustedBlock(label, text) {
-  const safe = neutralizePromptInjection(text);
+  // Defuse fake wrapper tags so the text cannot "close" its block and pose as instructions.
+  const safe = neutralizePromptInjection(text).replace(WRAPPER_TAG, '\u2039$1$2');
   return `<untrusted_${label}>\n${safe}\n</untrusted_${label}>`;
 }
 
