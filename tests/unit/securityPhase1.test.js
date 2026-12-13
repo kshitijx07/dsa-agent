@@ -299,3 +299,129 @@ describe('Fix 1.4: production refuses weak or placeholder JWT secrets', async ()
     assert.equal(cfg.nodeEnv, 'development');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Fix 1.5 — users may add new problems but never overwrite existing ones
+// ---------------------------------------------------------------------------
+function fakeProblemsTable() {
+  const rows = new Map([
+    ['two-sum', { problem_key: 'two-sum', title: 'Two Sum', source_platform: 'curated', statement: 'ORIGINAL curated statement' }],
+  ]);
+  async function query(sql, params = []) {
+    if (/INSERT INTO dsa_problems/i.test(sql)) {
+      const key = params[0];
+      const existing = rows.get(key);
+      if (existing) {
+        if (/DO UPDATE/i.test(sql)) {
+          Object.assign(existing, { title: params[1], source_platform: params[2], statement: params[7] });
+          return { rows: [existing] };
+        }
+        return { rows: [] }; // ON CONFLICT DO NOTHING
+      }
+      const row = { problem_key: key, title: params[1], source_platform: params[2], statement: params[7] };
+      rows.set(key, row);
+      return { rows: [row] };
+    }
+    if (/SELECT[\s\S]*FROM dsa_problems/i.test(sql)) {
+      const row = rows.get(params[0]);
+      return { rows: row ? [row] : [] };
+    }
+    throw new Error(`unexpected SQL in fake: ${sql.slice(0, 60)}`);
+  }
+  return { rows, query };
+}
+
+describe('Fix 1.5: built-in problems cannot be overwritten by normal users', async () => {
+  const { PlatformService } = await import('../../services/platformService.js');
+
+  async function startApp(table) {
+    const users = {
+      'user-token': { id: 'u-user', email: 'u@dsa.dev', name: 'U', role: 'user' },
+      'admin-token': { id: 'u-admin', email: 'a@dsa.dev', name: 'A', role: 'admin' },
+    };
+    const fakeAuth = {
+      async verifyAccessToken(token) {
+        if (!users[token]) throw Object.assign(new Error('bad token'), { statusCode: 401 });
+        return { user: users[token], claims: {} };
+      },
+    };
+    const server = createApp({}, {
+      authService: fakeAuth,
+      platformService: new PlatformService({ query: table.query }),
+      checkDatabaseHealth: async () => ({ healthy: true, pgvectorInstalled: true }),
+      authMode: 'optional', // prove the route itself requires login, even when the app does not
+    }).listen(0);
+    const base = `http://127.0.0.1:${server.address().port}/api`;
+    const post = (body, token) =>
+      fetch(`${base}/platforms/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify(body),
+      });
+    return { server, post };
+  }
+
+  const overwrite = { problemKey: 'two-sum', title: 'Hacked', platform: 'codeforces', statement: 'HACKED statement' };
+
+  it('a logged-out caller is refused with 401', async () => {
+    const table = fakeProblemsTable();
+    const { server, post } = await startApp(table);
+    try {
+      const res = await post({ title: 'New Problem', platform: 'codeforces' });
+      assert.equal(res.status, 401);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('a normal user re-importing an existing key leaves the built-in problem unchanged', async () => {
+    const table = fakeProblemsTable();
+    const { server, post } = await startApp(table);
+    try {
+      const res = await post(overwrite, 'user-token');
+      assert.ok(res.status < 300, `expected success, got ${res.status}`);
+      const body = await res.json();
+      assert.equal(body.problem.statement, 'ORIGINAL curated statement');
+      assert.equal(table.rows.get('two-sum').title, 'Two Sum');
+      assert.equal(table.rows.get('two-sum').statement, 'ORIGINAL curated statement');
+    } finally {
+      server.close();
+    }
+  });
+
+  it('a normal user can still add a brand-new problem', async () => {
+    const table = fakeProblemsTable();
+    const { server, post } = await startApp(table);
+    try {
+      const res = await post({ problemKey: 'cf-1900a', title: 'Cover in Water', platform: 'codeforces' }, 'user-token');
+      assert.equal(res.status, 201);
+      assert.equal(table.rows.get('cf-1900a').title, 'Cover in Water');
+    } finally {
+      server.close();
+    }
+  });
+
+  it('a normal user cannot use platform "curated" (403)', async () => {
+    const table = fakeProblemsTable();
+    const { server, post } = await startApp(table);
+    try {
+      const res = await post({ problemKey: 'my-fake-curated', title: 'Fake', platform: 'curated' }, 'user-token');
+      assert.equal(res.status, 403);
+      assert.equal(table.rows.has('my-fake-curated'), false);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('an admin can update an existing problem', async () => {
+    const table = fakeProblemsTable();
+    const { server, post } = await startApp(table);
+    try {
+      const res = await post({ ...overwrite, title: 'Two Sum (revised)', statement: 'Revised by admin' }, 'admin-token');
+      assert.ok(res.status < 300);
+      assert.equal(table.rows.get('two-sum').statement, 'Revised by admin');
+    } finally {
+      server.close();
+    }
+  });
+});

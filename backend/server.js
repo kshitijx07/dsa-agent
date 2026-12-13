@@ -603,12 +603,14 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
-  apiRouter.post('/platforms/import', async (req, res, next) => {
+  // Logged-in users may add NEW problems; only admins may change existing ones or add 'curated'.
+  apiRouter.post('/platforms/import', requireAuth, async (req, res, next) => {
     try {
       const payload = PlatformImportSchema.parse(req.body || {});
       const problem = await platSvc.importProblemToCatalog({
         ...payload,
-        userId: req.user?.id || 'anonymous',
+        userId: req.user.id,
+        actorRole: req.user.role,
       });
       res.status(201).json({ problem });
     } catch (err) {

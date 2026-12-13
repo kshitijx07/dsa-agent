@@ -66,6 +66,7 @@ export function normalizeLeetCodeUrl(rawUrl) {
 export class PlatformService {
   constructor(deps = {}) {
     this.fetchFn = deps.fetchFn || globalThis.fetch;
+    this.query = deps.query || pgQuery;
   }
 
   async fetchCodeforcesProblems({ tag = '', q = '', minRating = null, maxRating = null, limit = 20 } = {}) {
@@ -197,7 +198,13 @@ export class PlatformService {
     constraintsText = '',
     hints = [],
     userId = 'anonymous',
+    actorRole = 'user',
   }) {
+    const isAdmin = actorRole === 'admin';
+    if (platform === 'curated' && !isAdmin) {
+      throw Object.assign(new Error('Only admins can add curated problems.'), { statusCode: 403 });
+    }
+
     let resolvedUrl = sourceUrl;
     let resolvedTitle = String(title || '').trim();
     let slug = null;
@@ -234,11 +241,10 @@ export class PlatformService {
       throw Object.assign(new Error(guard.safeMessage), { statusCode: 400 });
     }
 
-    const res = await pgQuery(
-      `INSERT INTO dsa_problems (
-         problem_key, title, source_platform, source_url, difficulty, rating, topics, statement, constraints_text, hints, metadata
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb, $11::jsonb)
-       ON CONFLICT (problem_key) DO UPDATE SET
+    // Only admins may change an existing problem. For everyone else an existing key is
+    // left untouched (ON CONFLICT DO NOTHING) and the stored problem is returned as-is.
+    const onConflict = isAdmin
+      ? `ON CONFLICT (problem_key) DO UPDATE SET
          title = EXCLUDED.title,
          source_platform = EXCLUDED.source_platform,
          source_url = COALESCE(EXCLUDED.source_url, dsa_problems.source_url),
@@ -248,7 +254,14 @@ export class PlatformService {
          statement = EXCLUDED.statement,
          constraints_text = EXCLUDED.constraints_text,
          hints = CASE WHEN jsonb_array_length(EXCLUDED.hints) > 0 THEN EXCLUDED.hints ELSE dsa_problems.hints END,
-         updated_at = NOW()
+         updated_at = NOW()`
+      : 'ON CONFLICT (problem_key) DO NOTHING';
+
+    const res = await this.query(
+      `INSERT INTO dsa_problems (
+         problem_key, title, source_platform, source_url, difficulty, rating, topics, statement, constraints_text, hints, metadata
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb, $11::jsonb)
+       ${onConflict}
        RETURNING *`,
       [
         cleanKey,
@@ -264,6 +277,12 @@ export class PlatformService {
         JSON.stringify({ importedBy: userId, importedAt: new Date().toISOString() }),
       ]
     );
+
+    if (!res.rows[0]) {
+      const existing = await this.query('SELECT * FROM dsa_problems WHERE problem_key = $1 LIMIT 1', [cleanKey]);
+      logger.info({ event: 'platform_problem_import_existing_kept', problemKey: cleanKey, userId });
+      return existing.rows[0];
+    }
 
     logger.info({ event: 'platform_problem_imported', problemKey: cleanKey, platform, userId });
     return res.rows[0];
