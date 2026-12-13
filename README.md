@@ -18,6 +18,7 @@
 ## Table of Contents
 
 1. [Executive Overview](#1-executive-overview)
+   - [Why not just LeetCode + a chat AI? (Coach me)](#why-not-just-leetcode--a-chat-ai-coach-me)
 2. [Engineering Philosophy & Problem vs. Solution](#2-engineering-philosophy--problem-vs-solution)
 3. [End-to-End RAG & GenAI Use Cases (14 Capabilities)](#3-end-to-end-rag--genai-use-cases-14-capabilities)
 4. [System Architecture & Diagrams](#4-system-architecture--diagrams)
@@ -68,6 +69,54 @@ Instead of a single-prompt LLM wrapper, it wires together:
 - **14 Production RAG & Agentic Flows:** From user-uploaded private notes, GitHub DSA repo sync, and past solved submissions memory to anti-spoiler editorial slicing, similar problem ladders, starter template injection, parallel "X vs Y" concept comparison, and spaced-repetition micro-quizzes.
 - **Unified Interface Layer:** Express REST API v1 + Server-Sent Events (SSE) token/node streaming (`backend/server.js`), Gemini-style **in-chat MCP Tools** + external **stdio MCP server** (`backend/mcp-server.js`), and interactive CLI (`core/cliQuery.js`) all share `services/dsaService.js`.
 - **Dual-Theme Winter UI + Responsive IDE Architecture (React 19):** **Dark Mode Aqua Splash** (`#80C9CB` on `#1C2223` / `#303A3B`) and **Light Mode Pastel Christmas Editorial** (`#FAFBF9` / `#FFFFFF`, Pine `#7DC49D`, Cranberry `#DF6B74`, Gold `#D9B15A`) with pre-paint theme hydration (`index.html`), mode-aware 3D clay artifacts (`Holiday3DScene.jsx`), northern-lights auroras, and adaptive responsive layouts verified from `375px` mobile to `1920px+` ultrawide displays.
+
+### Why not just LeetCode + a chat AI? (Coach me)
+
+On a judge site plus a chat AI you do each step yourself: run the tests, paste the error into a chat, look for
+your old notes, remember that you made the same mistake last month. The chat AI cannot run your code against
+the tests, has never seen your notes, forgets you between chats, and usually pastes the whole answer.
+
+**Coach me** is one button in the Workspace that does all of it in a single agent run on your attempt:
+
+| Step | What the coach does | Piece of the stack |
+|:---|:---|:---|
+| 1. Run | Runs your code on the problem's tests in the locked-down sandbox | Tool: `validate_solution` |
+| 2. Diagnose | Finds the bug type and the complexity | Tool: `analyze_code` |
+| 3. Recall | Looks up **your** past solutions, **your** notes, and the mistakes you repeat | Private RAG + memory tools: `find_my_past_solutions`, `search_my_notes`, `get_my_learning_profile` |
+| 4. Ground | Finds the one missing idea in the textbook, with a page citation | Hybrid RAG: `query_dsa_knowledge_base` |
+| 5. Remember | Records the result, schedules your next review, picks the next problem | Learner memory (SM-2) + similar-problem search |
+
+The result is one **Coach Report**: the failing test, the one idea you are missing (not the full solution),
+where it comes from (*Textbook p.N / My notes / My past solution*), "you have made this mistake before",
+your similar past solution, and a visible **trail of every tool call** with timings.
+
+| | Judge site + chat AI | Coach me |
+|:---|:---|:---|
+| Runs your code on the tests before answering | No, it guesses from reading | Yes, and says "Verified by running N tests" only when it really ran |
+| Knows your notes and past solutions | No | Yes, private to your account |
+| Remembers your repeated mistakes | No | Yes, and tells you when it happens again |
+| Gives away the answer | Usually | Only if you tick "Also show the full solution" |
+| Shows where an idea comes from | Rarely | Every source is listed and can be opened |
+| Shows how it worked | No | Tool trail in the report |
+
+How the three GenAI pieces fit together (`core/coachGraph.js`):
+
+- **MCP tools.** The coach never calls services directly. It calls the same registry (`core/toolRegistry.js`)
+  that the MCP server exposes, so the app and an editor run identical code. The whole coach is also one MCP
+  tool, `coach_my_attempt` (set `MCP_USER_ID` for the stdio server; without it personal tools refuse).
+- **RAG.** Two kinds in one run: the shared textbook, and your own notes and solved submissions, always
+  filtered by the signed-in user.
+- **Harness.** A LangGraph graph (`guard -> runTests -> diagnose -> recall -> ground -> remember -> writeReport`)
+  with rules enforced in code and tests: every tool call has a time limit and is logged; a failed tool is
+  marked and the run continues; the verdict, sources and repeat counts come from tools, and the model only
+  words the advice; code that uses system or network APIs is never run; with no AI key the report is built
+  from the tool results alone and says so.
+
+API: `POST /api/v1/coach` and `POST /api/v1/coach/stream` (SSE, one `agent_progress` event per step). Both need a login.
+
+Limits, stated plainly: without an AI key the bug diagnosis is rule-based (from the failing test and the
+sandbox error) and the complexity is a labelled rough estimate; if the sandbox is off the report says
+"Not run" and never "Verified".
 
 ---
 
