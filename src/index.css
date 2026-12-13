@@ -178,6 +178,114 @@ body {
   animation: bulbTwinkle 2.9s ease-in-out 1.6s infinite;
 }
 
+@keyframes glideLeftToRight3d {
+  0% {
+    transform: translate3d(-110px, 0, 0);
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.9;
+  }
+  50% {
+    transform: translate3d(50vw, -4px, 0);
+    opacity: 0.9;
+  }
+  92% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(calc(100vw + 110px), 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes glideRightToLeft3d {
+  0% {
+    transform: translate3d(calc(100vw + 110px), 0, 0);
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.9;
+  }
+  50% {
+    transform: translate3d(50vw, -4px, 0);
+    opacity: 0.9;
+  }
+  92% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(-110px, 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes rollWheel3d {
+  from {
+    transform: rotateZ(0deg);
+  }
+  to {
+    transform: rotateZ(360deg);
+  }
+}
+
+@keyframes rollWheelReverse3d {
+  from {
+    transform: rotateZ(360deg);
+  }
+  to {
+    transform: rotateZ(0deg);
+  }
+}
+
+@keyframes pendulumSwing3d {
+  0%, 100% {
+    transform: rotateZ(-7deg) rotateY(-8deg);
+  }
+  50% {
+    transform: rotateZ(7deg) rotateY(8deg);
+  }
+}
+
+.clay-track-ltr {
+  will-change: transform, opacity;
+  animation: glideLeftToRight3d var(--track-duration, 28s) linear infinite;
+}
+
+.clay-track-rtl {
+  will-change: transform, opacity;
+  animation: glideRightToLeft3d var(--track-duration, 30s) linear infinite;
+}
+
+.clay-roll-cw {
+  transform-origin: center center;
+  animation: rollWheel3d var(--roll-duration, 7s) linear infinite;
+}
+
+.clay-roll-ccw {
+  transform-origin: center center;
+  animation: rollWheelReverse3d var(--roll-duration, 7s) linear infinite;
+}
+
+.clay-pendulum {
+  transform-origin: top center;
+  transform-style: preserve-3d;
+  animation: pendulumSwing3d 4.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .clay-track-ltr,
+  .clay-track-rtl,
+  .clay-roll-cw,
+  .clay-roll-ccw,
+  .clay-pendulum,
+  .clay-3d-float,
+  .clay-3d-gift,
+  .clay-3d-roll {
+    animation: none !important;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

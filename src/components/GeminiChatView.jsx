@@ -16,7 +16,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import BrandLogo from './BrandLogo';
-import Holiday3DScene from './Holiday3DScene';
+import Holiday3DScene, { PageHolidayTrack } from './Holiday3DScene';
 import {
   buildAuthHeaders,
   listConversationsRequest,
@@ -626,6 +626,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 relative">
+        <PageHolidayTrack page="chat" />
         <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5">
           <button
             type="button"

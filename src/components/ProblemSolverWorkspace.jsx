@@ -26,6 +26,7 @@ import {
 } from '../utils/apiClient';
 import MarkdownRenderer from './MarkdownRenderer';
 import LivePlatformsModal from './LivePlatformsModal';
+import { PageHolidayTrack } from './Holiday3DScene';
 
 const DEFAULT_TEMPLATES = {
   python: `def solve(nums, target):\n    seen = {}\n    for i, x in enumerate(nums):\n        if target - x in seen:\n            return [seen[target - x], i]\n        seen[x] = i\n    return []\n`,
@@ -299,7 +300,9 @@ export default function ProblemSolverWorkspace({
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-[var(--text-primary)]">
+    <>
+      <PageHolidayTrack page="workspace" />
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-7 pb-14 space-y-5 text-[var(--text-primary)] relative z-10">
       <div className="surface-card rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
         <div className="flex flex-wrap items-center gap-2.5 text-sm font-semibold">
           <Code2 className="w-4 h-4 text-[var(--primary-link)]" />
@@ -683,6 +686,7 @@ export default function ProblemSolverWorkspace({
         onClose={() => setPlatformsModalOpen(false)}
         onProblemImported={handleProblemImported}
       />
-    </div>
+      </div>
+    </>
   );
 }

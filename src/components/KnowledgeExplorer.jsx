@@ -10,6 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import PinterestCard from './PinterestCard';
+import { PageHolidayTrack } from './Holiday3DScene';
 import {
   listNotesRequest,
   uploadNoteRequest,
@@ -157,7 +158,9 @@ export default function KnowledgeExplorer({
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-[var(--text-primary)]">
+    <>
+      <PageHolidayTrack page="knowledge" />
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-7 pb-14 space-y-5 text-[var(--text-primary)] relative z-10">
       {/* User-Scoped Bring Your Own Notes (Private RAG) */}
       <div className="surface-card rounded-2xl p-5 space-y-3 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -366,6 +369,7 @@ export default function KnowledgeExplorer({
           />
         ))}
       </div>
-    </div>
+      </div>
+    </>
   );
 }

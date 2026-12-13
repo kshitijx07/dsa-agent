@@ -1,5 +1,4 @@
 import React, { useEffect, useRef } from 'react';
-import Holiday3DScene from './Holiday3DScene';
 
 export default function SnowfallOverlay({ enabled = true, darkMode = true }) {
   const canvasRef = useRef(null);
@@ -146,9 +145,6 @@ export default function SnowfallOverlay({ enabled = true, darkMode = true }) {
           <circle cx="1364" cy="22" r="5" fill="#E6C77A" opacity="0.22" />
         </svg>
       </div>
-
-      {/* Ambient Interactive 3D Floating Holiday Artifacts */}
-      <Holiday3DScene variant="ambient" />
 
       {/* Falling Snow + Polar Star Sparkles */}
       <canvas

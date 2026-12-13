@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Eye, EyeOff, ArrowLeft, RefreshCw, AlertCircle } from 'lucide-react';
 import BrandLogo from './BrandLogo';
+import { PageHolidayTrack } from './Holiday3DScene';
 import { loginRequest, registerRequest } from '../utils/apiClient';
 
 export default function AuthPage({
@@ -63,8 +64,9 @@ export default function AuthPage({
   };
 
   return (
-    <div className="min-h-[calc(100vh-3.5rem)] bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center px-4 py-10 transition-colors">
-      <div className="w-full max-w-sm space-y-6">
+    <div className="min-h-[calc(100vh-3.5rem)] bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center px-4 py-10 transition-colors relative overflow-hidden">
+      <PageHolidayTrack page="auth" />
+      <div className="w-full max-w-sm space-y-6 relative z-10">
         <div className="text-center space-y-2">
           <BrandLogo size={44} className="mx-auto shadow-md" />
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
