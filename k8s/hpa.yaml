@@ -16,9 +16,4 @@ spec:
         target:
           type: Utilization
           averageUtilization: 75
-    - type: Resource
-      resource:
-        name: memory
-        target:
-          type: Utilization
-          averageUtilization: 80
+  # CPU only: Node keeps memory it once used, so a memory target would add pods and never remove them.

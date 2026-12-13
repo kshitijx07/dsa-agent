@@ -122,3 +122,17 @@ describe('M6: Redis in AWS needs TLS and a password', () => {
     assert.match(read('DEPLOY.md'), /"REDIS_URL": "rediss:\/\/:<redis auth token>@/);
   });
 });
+
+describe('M7: network policies are enforced; autoscaling can scale back down', () => {
+  it('the EKS network plugin enforces NetworkPolicy and the HPA scales on CPU only', async () => {
+    const { readFileSync } = await import('node:fs');
+    const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const eks = read('terraform/modules/eks/main.tf');
+    const addon = eks.match(/resource "aws_eks_addon" "vpc_cni" \{[\s\S]*?\n\}/)?.[0] || '';
+    assert.match(addon, /addon_name\s*=\s*"vpc-cni"/);
+    assert.match(addon, /enableNetworkPolicy\s*=\s*"true"/);
+    const hpa = read('k8s/hpa.yaml');
+    assert.match(hpa, /name: cpu/);
+    assert.doesNotMatch(hpa, /name: memory/, 'Node keeps its memory after load, so a memory target never scales down');
+  });
+});

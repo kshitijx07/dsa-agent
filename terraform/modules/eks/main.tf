@@ -154,6 +154,17 @@ output "external_secrets_role_arn" {
   value = aws_iam_role.external_secrets.arn
 }
 
+# Without this the VPC CNI ignores Kubernetes NetworkPolicy objects (k8s/network-policy.yaml would do nothing).
+resource "aws_eks_addon" "vpc_cni" {
+  cluster_name                = aws_eks_cluster.main.name
+  addon_name                  = "vpc-cni"
+  resolve_conflicts_on_create = "OVERWRITE"
+  resolve_conflicts_on_update = "OVERWRITE"
+  configuration_values = jsonencode({
+    enableNetworkPolicy = "true"
+  })
+}
+
 resource "aws_eks_node_group" "nodes" {
   cluster_name    = aws_eks_cluster.main.name
   node_group_name = "dsa-swarm-nodes-${var.environment}"
