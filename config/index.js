@@ -66,7 +66,7 @@ const ConfigSchema = z.object({
   awsRegion: z.string().default('us-east-1'),
 
   // Auth, RBAC, CORS & Rate Limiting
-  authMode: z.enum(['optional', 'required']).default('optional'),
+  authMode: z.enum(['optional', 'required']).default('required'),
   jwtSecret: z.string().min(16).default('dev-insecure-change-me-32-chars-minimum!'),
   jwtExpiresInSeconds: z.coerce.number().int().positive().default(86400),
   defaultAdminEmail: z.string().optional().default(''),
@@ -143,7 +143,7 @@ export function loadConfig(env = process.env) {
     sqsQueueUrl: env.SQS_QUEUE_URL,
     awsRegion: env.AWS_REGION,
 
-    authMode: env.AUTH_MODE || (env.API_AUTH_REQUIRED === 'true' ? 'required' : 'optional'),
+    authMode: env.AUTH_MODE || 'required',
     jwtSecret: env.JWT_SECRET,
     jwtExpiresInSeconds: env.JWT_EXPIRES_IN_SECONDS,
     defaultAdminEmail: env.DEFAULT_ADMIN_EMAIL,

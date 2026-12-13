@@ -65,7 +65,7 @@ describe('Phase 3 & 8: API Route Matrix, Boundary Errors & Real MCP Stdio Protoc
       return { problem: { problem_key: 'two-sum', title: 'Two Sum' }, relatedKnowledge: [], similarProblems: [], pastSubmissions: [], starterTemplates: [] };
     };
 
-    const app = createApp(svc, { authService: authSvc, checkDatabaseHealth: async () => ({ healthy: true, pgvectorInstalled: true }) });
+    const app = createApp(svc, { authMode: 'optional', authService: authSvc, checkDatabaseHealth: async () => ({ healthy: true, pgvectorInstalled: true }) });
     const server = app.listen(0);
 
     try {

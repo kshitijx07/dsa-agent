@@ -52,29 +52,31 @@ export default function Header({
       <div className="w-full max-w-[1720px] mx-auto px-2.5 sm:px-5 lg:px-6 h-full flex items-center justify-between gap-2 sm:gap-3 relative z-10">
         <button
           type="button"
-          onClick={() => setActiveTab('chat')}
+          onClick={() => setActiveTab(user ? 'chat' : 'landing')}
           className="flex items-center gap-2 text-sm font-semibold tracking-tight text-[var(--text-primary)] hover:opacity-85 transition-opacity shrink-0"
         >
           <BrandLogo size={26} />
-          <span className="hidden sm:inline">DSA Studio</span>
+          <span className={user ? 'hidden sm:inline' : 'inline'}>DSA Studio</span>
         </button>
 
-        <nav className="flex items-center gap-0.5 sm:gap-1 bg-[var(--bg-muted-surface)]/45 dark:bg-[var(--bg-surface)] p-0.5 sm:p-1 rounded-full border border-[var(--border-subtle)] shrink-0">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveTab(item.id)}
-              className={`px-2.5 sm:px-3.5 py-1 rounded-full text-[11px] sm:text-xs font-medium transition-all whitespace-nowrap ${
-                activeTab === item.id
-                  ? 'bg-[var(--primary)] text-[var(--primary-ink)] font-semibold shadow-2xs'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
+        {user && (
+          <nav className="flex items-center gap-0.5 sm:gap-1 bg-[var(--bg-muted-surface)]/45 dark:bg-[var(--bg-surface)] p-0.5 sm:p-1 rounded-full border border-[var(--border-subtle)] shrink-0">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`px-2.5 sm:px-3.5 py-1 rounded-full text-[11px] sm:text-xs font-medium transition-all whitespace-nowrap ${
+                  activeTab === item.id
+                    ? 'bg-[var(--primary)] text-[var(--primary-ink)] font-semibold shadow-2xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+        )}
 
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           {user ? (
@@ -105,14 +107,14 @@ export default function Header({
                 <button
                   type="button"
                   onClick={() => onOpenAuth('login')}
-                  className="px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] font-semibold sm:font-medium sm:bg-transparent sm:text-[var(--text-primary)] sm:hover:bg-[var(--bg-surface)] sm:border sm:border-[var(--border-subtle)] text-[11px] sm:text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  className="px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full hover:bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] sm:text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 transition-colors whitespace-nowrap"
                 >
                   <LogIn className="w-3.5 h-3.5 hidden sm:block" /> Sign in
                 </button>
                 <button
                   type="button"
                   onClick={() => onOpenAuth('signup')}
-                  className="hidden sm:inline-flex px-3.5 py-1.5 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] hover:opacity-90 text-xs font-semibold transition-opacity whitespace-nowrap"
+                  className="px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] hover:opacity-90 text-[11px] sm:text-xs font-semibold transition-opacity whitespace-nowrap"
                 >
                   Sign up
                 </button>

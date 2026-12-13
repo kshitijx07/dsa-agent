@@ -6,6 +6,7 @@ import { loginRequest, registerRequest } from '../utils/apiClient';
 
 export default function AuthPage({
   initialMode = 'login',
+  notice = '',
   onModeChange,
   onAuthSuccess,
   onCancel,
@@ -83,6 +84,12 @@ export default function AuthPage({
           onSubmit={handleSubmit}
           className="rounded-2xl sm:rounded-3xl surface-card p-5 sm:p-6 space-y-4 shadow-sm dark:shadow-none"
         >
+          {notice && !error && (
+            <div className="p-3 rounded-2xl bg-[var(--primary-soft)] border border-[var(--primary)]/35 text-xs text-[var(--primary-link)] text-center font-medium">
+              {notice}
+            </div>
+          )}
+
           {error && (
             <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-300 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -200,7 +207,7 @@ export default function AuthPage({
               onClick={onCancel}
               className="inline-flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
             >
-              <ArrowLeft className="w-3.5 h-3.5" /> Back
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to overview
             </button>
           )}
         </div>

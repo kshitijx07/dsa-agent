@@ -230,7 +230,7 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
-  apiRouter.use(createAuthMiddleware(authSvc));
+  apiRouter.use(createAuthMiddleware(authSvc, { authMode: deps.authMode }));
   apiRouter.use(apiRateLimiter);
 
   apiRouter.post('/auth/logout', async (req, res, next) => {

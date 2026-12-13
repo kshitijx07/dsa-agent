@@ -676,6 +676,42 @@ export function PageHolidayTrack({ page = 'chat' }) {
     );
   }
 
+  if (page === 'landing') {
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden hidden lg:block select-none"
+        style={{ perspective: '1200px' }}
+      >
+        <div className="absolute top-[3.65rem] left-0 opacity-80 clay-track-ltr" style={{ '--track-duration': '36s', animationDelay: '-6s' }}>
+          <ClaySantaSled3D size={56} isDark={isDark} />
+        </div>
+
+        <div className="absolute bottom-1 left-0 clay-track-rtl opacity-85" style={{ '--track-duration': '30s', animationDelay: '-11s' }}>
+          <ClaySnowmanSled3D size={42} isDark={isDark} />
+        </div>
+
+        <div
+          className="absolute top-28 left-6 opacity-85 transition-transform duration-500 ease-out hidden xl:block"
+          style={{ transform: `translate3d(${tilt.x * -10}px, ${tilt.y * -8}px, 0) rotateY(${tilt.x * 10}deg)` }}
+        >
+          <div className="clay-3d-float" style={{ animationDelay: '-1.5s' }}>
+            <ClaySnowflakeBauble3D size={42} isDark={isDark} />
+          </div>
+        </div>
+
+        <div
+          className="absolute top-28 right-6 opacity-85 transition-transform duration-500 ease-out hidden xl:block"
+          style={{ transform: `translate3d(${tilt.x * 10}px, ${tilt.y * -8}px, 0) rotateY(${tilt.x * 10}deg)` }}
+        >
+          <div className="clay-3d-gift" style={{ animationDelay: '-2.2s' }}>
+            <ClayMiniPineTree3D size={44} isDark={isDark} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Default: 'chat'
   return (
     <div

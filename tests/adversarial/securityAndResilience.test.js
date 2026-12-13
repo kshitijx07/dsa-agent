@@ -108,9 +108,24 @@ describe('Adversarial, Security & Failure-Mode Tests', () => {
       const port = server.address().port;
       const base = `http://127.0.0.1:${port}/api/v1`;
 
-      // Unauthenticated caller cannot access /auth/me or admin /ingestion/sync
+      // Strict AUTH_MODE=required: unauthenticated callers blocked on all app routes
       const unauthMe = await fetch(`${base}/auth/me`);
       assert.equal(unauthMe.status, 401);
+
+      for (const [method, endpoint, body] of [
+        ['POST', '/chat', { question: 'Explain BFS' }],
+        ['GET', '/problems', null],
+        ['POST', '/hints', { problemStatement: 'Two Sum' }],
+        ['POST', '/mcp/query', { query: 'binary search' }],
+        ['GET', '/platforms/codeforces/problems', null],
+      ]) {
+        const res = await fetch(`${base}${endpoint}`, {
+          method,
+          headers: body ? { 'Content-Type': 'application/json' } : {},
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        assert.equal(res.status, 401, `${method} ${endpoint} should require login`);
+      }
 
       const unauthSync = await fetch(`${base}/ingestion/sync`, {
         method: 'POST',

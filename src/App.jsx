@@ -5,6 +5,7 @@ import GeminiChatView from './components/GeminiChatView';
 import ProblemSolverWorkspace from './components/ProblemSolverWorkspace';
 import KnowledgeExplorer from './components/KnowledgeExplorer';
 import AuthPage from './components/AuthPage';
+import LandingPage from './components/LandingPage';
 import SnowfallOverlay from './components/SnowfallOverlay';
 import { authFetch, getStoredUser, getStoredToken, clearAuthSession, logoutRequest } from './utils/apiClient';
 import { X } from 'lucide-react';
@@ -62,6 +63,7 @@ const PATH_TO_TAB = {
 };
 
 const TAB_TO_PATH = {
+  landing: '/',
   chat: '/',
   workspace: '/workspace',
   feed: '/knowledge',
@@ -69,8 +71,11 @@ const TAB_TO_PATH = {
   signup: '/signup',
 };
 
-function resolveTabFromPath(pathname) {
-  return PATH_TO_TAB[String(pathname || '/').toLowerCase()] || 'chat';
+function resolveTabFromPath(pathname, isAuthenticated = false) {
+  const path = String(pathname || '/').toLowerCase();
+  if (!isAuthenticated && path === '/') return 'landing';
+  if (isAuthenticated && (path === '/login' || path === '/signup')) return 'chat';
+  return PATH_TO_TAB[path] || (isAuthenticated ? 'chat' : 'landing');
 }
 
 export default function App() {
@@ -82,39 +87,79 @@ export default function App() {
       return true;
     }
   });
-  const [activeTab, setActiveTabState] = useState(() =>
-    typeof window !== 'undefined' ? resolveTabFromPath(window.location.pathname) : 'chat'
-  );
-  const [returnTab, setReturnTab] = useState('chat');
+  const [user, setUser] = useState(() => getStoredUser());
+  const [authNotice, setAuthNotice] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    const hasSession = Boolean(getStoredUser() && getStoredToken());
+    const resolved = resolveTabFromPath(window.location.pathname, hasSession);
+    return !hasSession && !['landing', 'login', 'signup'].includes(resolved)
+      ? 'Sign in or create an account to access DSA Studio.'
+      : '';
+  });
+  const [returnTab, setReturnTab] = useState(() => {
+    if (typeof window === 'undefined') return 'chat';
+    const reqTab = resolveTabFromPath(window.location.pathname, true);
+    return ['chat', 'workspace', 'feed'].includes(reqTab) ? reqTab : 'chat';
+  });
+  const [activeTab, setActiveTabState] = useState(() => {
+    if (typeof window === 'undefined') return 'landing';
+    const hasSession = Boolean(getStoredUser() && getStoredToken());
+    const resolved = resolveTabFromPath(window.location.pathname, hasSession);
+    if (!hasSession && !['landing', 'login', 'signup'].includes(resolved)) {
+      return 'login';
+    }
+    return resolved;
+  });
   const [selectedCard, setSelectedCard] = useState(null);
   const [chatSeedPrompt, setChatSeedPrompt] = useState('');
   const [workspaceSeedCode, setWorkspaceSeedCode] = useState('');
-  const [user, setUser] = useState(() => getStoredUser());
 
   const navigateTo = (nextTab) => {
-    setActiveTabState(nextTab);
+    const authed = Boolean(user || getStoredUser());
+    let finalTab = nextTab;
+    if (!authed && !['landing', 'login', 'signup'].includes(nextTab)) {
+      if (['chat', 'workspace', 'feed'].includes(nextTab)) {
+        setReturnTab(nextTab);
+      }
+      setAuthNotice('Sign in or create an account to access DSA Studio.');
+      finalTab = 'login';
+    } else if (nextTab === 'landing' && authed) {
+      finalTab = 'chat';
+    } else if (nextTab !== 'login' && nextTab !== 'signup') {
+      setAuthNotice('');
+    }
+    setActiveTabState(finalTab);
     if (typeof window !== 'undefined') {
-      const targetPath = TAB_TO_PATH[nextTab] || '/';
+      const targetPath = TAB_TO_PATH[finalTab] || '/';
       if (window.location.pathname !== targetPath) {
-        window.history.pushState({ tab: nextTab }, '', targetPath);
+        window.history.pushState({ tab: finalTab }, '', targetPath);
       }
     }
   };
 
-  const openAuth = (mode = 'login') => {
-    if (activeTab !== 'login' && activeTab !== 'signup') {
+  const openAuth = (mode = 'login', noticeMsg = '') => {
+    if (activeTab !== 'login' && activeTab !== 'signup' && activeTab !== 'landing') {
       setReturnTab(activeTab);
     }
+    setAuthNotice(noticeMsg);
     navigateTo(mode === 'signup' ? 'signup' : 'login');
   };
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const onPopState = () => {
-      setActiveTabState(resolveTabFromPath(window.location.pathname));
+      const hasSession = Boolean(getStoredUser() && getStoredToken());
+      const resolved = resolveTabFromPath(window.location.pathname, hasSession);
+      if (!hasSession && !['landing', 'login', 'signup'].includes(resolved)) {
+        setAuthNotice('Sign in or create an account to access DSA Studio.');
+        setActiveTabState('login');
+      } else {
+        setActiveTabState(resolved);
+      }
     };
     const onUnauthorized = () => {
       setUser(null);
+      setAuthNotice('Session expired or authentication required. Please sign in.');
       setActiveTabState('login');
       window.history.pushState({ tab: 'login' }, '', '/login');
     };
@@ -154,6 +199,12 @@ export default function App() {
   const handleLogout = async () => {
     await logoutRequest();
     setUser(null);
+    setAuthNotice('');
+    setSelectedCard(null);
+    setActiveTabState('landing');
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.pushState({ tab: 'landing' }, '', '/');
+    }
   };
 
   const launchInChat = (prompt) => {
@@ -181,41 +232,63 @@ export default function App() {
 
       <main className="relative z-10">
         <ErrorBoundary>
-          {(activeTab === 'login' || activeTab === 'signup') && (
-            <AuthPage
-              initialMode={activeTab}
-              onModeChange={(nextMode) => navigateTo(nextMode === 'signup' ? 'signup' : 'login')}
-              onAuthSuccess={(session) => {
-                setUser(session.user);
-                navigateTo(returnTab && returnTab !== 'login' && returnTab !== 'signup' ? returnTab : 'chat');
-              }}
-              onCancel={() => navigateTo(returnTab && returnTab !== 'login' && returnTab !== 'signup' ? returnTab : 'chat')}
-            />
-          )}
-          {activeTab === 'chat' && (
-            <GeminiChatView
-              initialPrompt={chatSeedPrompt}
-              onConsumeInitialPrompt={() => setChatSeedPrompt('')}
-              user={user}
-              onOpenAuth={openAuth}
-            />
-          )}
-          {activeTab === 'workspace' && (
-            <ProblemSolverWorkspace
-              initialCode={workspaceSeedCode}
-              user={user}
-              onOpenAuth={openAuth}
-            />
-          )}
-          {activeTab === 'feed' && (
-            <KnowledgeExplorer
-              cards={SAMPLE_DSA_CARDS}
-              user={user}
-              onOpenAuth={openAuth}
-              onSelectCard={setSelectedCard}
-              onAnalyzeCode={launchInWorkspace}
-              onAskTopic={(title) => launchInChat(`Explain ${title} with complexity and example code.`)}
-            />
+          {(!user || activeTab === 'landing' || activeTab === 'login' || activeTab === 'signup') ? (
+            activeTab === 'login' || activeTab === 'signup' ? (
+              <AuthPage
+                initialMode={activeTab}
+                notice={authNotice}
+                onModeChange={(nextMode) => navigateTo(nextMode === 'signup' ? 'signup' : 'login')}
+                onAuthSuccess={(session) => {
+                  setUser(session.user);
+                  setAuthNotice('');
+                  const next = returnTab && !['login', 'signup', 'landing'].includes(returnTab) ? returnTab : 'chat';
+                  setActiveTabState(next);
+                  if (typeof window !== 'undefined') {
+                    window.history.pushState({ tab: next }, '', TAB_TO_PATH[next] || '/');
+                  }
+                }}
+                onCancel={() => {
+                  setAuthNotice('');
+                  setActiveTabState('landing');
+                  if (typeof window !== 'undefined') {
+                    window.history.pushState({ tab: 'landing' }, '', '/');
+                  }
+                }}
+              />
+            ) : (
+              <LandingPage
+                onSignIn={() => openAuth('login')}
+                onSignUp={() => openAuth('signup')}
+              />
+            )
+          ) : (
+            <>
+              {activeTab === 'chat' && (
+                <GeminiChatView
+                  initialPrompt={chatSeedPrompt}
+                  onConsumeInitialPrompt={() => setChatSeedPrompt('')}
+                  user={user}
+                  onOpenAuth={openAuth}
+                />
+              )}
+              {activeTab === 'workspace' && (
+                <ProblemSolverWorkspace
+                  initialCode={workspaceSeedCode}
+                  user={user}
+                  onOpenAuth={openAuth}
+                />
+              )}
+              {activeTab === 'feed' && (
+                <KnowledgeExplorer
+                  cards={SAMPLE_DSA_CARDS}
+                  user={user}
+                  onOpenAuth={openAuth}
+                  onSelectCard={setSelectedCard}
+                  onAnalyzeCode={launchInWorkspace}
+                  onAskTopic={(title) => launchInChat(`Explain ${title} with complexity and example code.`)}
+                />
+              )}
+            </>
           )}
         </ErrorBoundary>
       </main>

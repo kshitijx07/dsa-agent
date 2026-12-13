@@ -61,7 +61,7 @@ describe('E2E Test: Complete User Journey (Query -> Retrieval -> Validation -> R
       },
     });
 
-    const app = createApp(service, { checkDatabaseHealth: async () => ({ healthy: true, pgvectorInstalled: true }) });
+    const app = createApp(service, { authMode: 'optional', checkDatabaseHealth: async () => ({ healthy: true, pgvectorInstalled: true }) });
     const server = app.listen(0);
     try {
       const port = server.address().port;

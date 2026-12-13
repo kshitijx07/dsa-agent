@@ -19,7 +19,7 @@ function extractAuthTokens(req) {
  * When `AUTH_MODE=optional` and `API_AUTH_REQUIRED=false`, anonymous requests proceed
  * with least-privilege `anonymous` identity; when required, unauthenticated callers get 401.
  */
-export function createAuthMiddleware(authSvc = authService) {
+export function createAuthMiddleware(authSvc = authService, options = {}) {
   return async function authMiddleware(req, res, next) {
     const { apiKey, bearerToken } = extractAuthTokens(req);
     const serviceToken = apiKey || (bearerToken && config.apiAuthKeys.includes(bearerToken) ? bearerToken : '');
@@ -56,7 +56,8 @@ export function createAuthMiddleware(authSvc = authService) {
       }
     }
 
-    const authRequired = config.apiAuthRequired || config.authMode === 'required';
+    const effectiveAuthMode = options.authMode || config.authMode;
+    const authRequired = config.apiAuthRequired || effectiveAuthMode === 'required';
     if (authRequired) {
       return res.status(401).json({
         error: 'Unauthorized: valid Bearer JWT or x-api-key required.',

@@ -157,6 +157,7 @@ describe('Integration Tests: LangGraph Swarm & Express API', () => {
     };
 
     const app = createApp(fakeService, {
+      authMode: 'optional',
       checkDatabaseHealth: async () => ({ healthy: true, pgvectorInstalled: true }),
     });
     const server = app.listen(0);
@@ -541,7 +542,9 @@ describe('Integration Tests: LangGraph Swarm & Express API', () => {
       });
       assert.equal(quizHttp.status, 200);
 
-      const tplHttp = await fetch(`http://127.0.0.1:${port}/api/v1/problems/two-sum/templates?language=cpp`);
+      const tplHttp = await fetch(`http://127.0.0.1:${port}/api/v1/problems/two-sum/templates?language=cpp`, {
+        headers: { Authorization: 'Bearer u-rag-jwt' },
+      });
       assert.equal(tplHttp.status, 200);
       const tplJson = await tplHttp.json();
       assert.ok(tplJson.templates.length >= 1);
@@ -555,7 +558,7 @@ describe('Integration Tests: LangGraph Swarm & Express API', () => {
 
       const edHttp = await fetch(`http://127.0.0.1:${port}/api/v1/problems/two-sum/editorial-slice`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer u-rag-jwt' },
         body: JSON.stringify({ code: 'def solve(): pass', language: 'python', editorialText: 'Use a hash map to look up target - nums[i] in O(1).' }),
       });
       assert.equal(edHttp.status, 200);
