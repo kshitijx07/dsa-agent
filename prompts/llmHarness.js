@@ -38,6 +38,18 @@ export class CircuitBreaker {
   }
 }
 
+/**
+ * Waits for a promise for at most ms, and always clears its timer. Note: @google/genai 0.2.0 cannot cancel
+ * an HTTP request, so a timed-out call is abandoned (not cancelled) on the server side.
+ */
+export function withTimeout(promise, ms, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 export function extractJsonObject(rawText) {
   const text = String(rawText || '').trim();
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -87,6 +99,7 @@ export class LLMHarness {
     this.primaryModel = opts.primaryModel || config.geminiModel;
     this.fallbackModel = opts.fallbackModel || config.geminiFallbackModel;
     this.timeoutMs = opts.timeoutMs || config.llmTimeoutMs;
+    this.clientFactory = opts.clientFactory || ((apiKey) => new GoogleGenAI({ apiKey }));
     this.maxRetries = opts.maxRetries || config.llmMaxRetries;
     this.breaker = new CircuitBreaker({ failureThreshold: 6, resetTimeoutMs: 25000 });
     this.usageTotals = { calls: 0, tokens: 0, failures: 0 };
@@ -98,10 +111,7 @@ export class LLMHarness {
     }
 
     const { key, index } = this.rotator.next();
-    const ai = new GoogleGenAI({ apiKey: key });
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error(`LLM request timed out after ${this.timeoutMs}ms`)), this.timeoutMs)
-    );
+    const ai = this.clientFactory(key);
 
     const callPromise = ai.models.generateContent({
       model,
@@ -114,7 +124,7 @@ export class LLMHarness {
     });
 
     try {
-      const response = await Promise.race([callPromise, timeoutPromise]);
+      const response = await withTimeout(callPromise, this.timeoutMs, `LLM request timed out after ${this.timeoutMs}ms`);
       const tokens = response.usageMetadata?.totalTokenCount || 0;
       this.usageTotals.calls += 1;
       this.usageTotals.tokens += tokens;
@@ -243,11 +253,13 @@ export class LLMHarness {
     }
 
     const { key, index } = this.rotator.next();
-    const ai = new GoogleGenAI({ apiKey: key });
+    const ai = this.clientFactory(key);
     const deadline = Date.now() + this.timeoutMs;
+    const timedOut = `LLM stream timed out after ${this.timeoutMs}ms`;
+    let iterator = null;
 
     try {
-      const stream = await ai.models.generateContentStream({
+      const stream = await withTimeout(ai.models.generateContentStream({
         model,
         contents,
         config: {
@@ -255,14 +267,17 @@ export class LLMHarness {
           maxOutputTokens,
           temperature,
         },
-      });
+      }), this.timeoutMs, timedOut);
 
       let fullText = '';
       let tokens = 0;
-      for await (const chunk of stream) {
-        if (Date.now() > deadline) {
-          throw new Error(`LLM stream timed out after ${this.timeoutMs}ms`);
-        }
+      iterator = stream[Symbol.asyncIterator]();
+      // Each wait for the next chunk is bounded by the time left, so a stream that goes silent cannot hang.
+      for (;;) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error(timedOut);
+        const { value: chunk, done } = await withTimeout(iterator.next(), remaining, timedOut);
+        if (done) break;
         const delta = chunk?.text || '';
         if (delta) {
           fullText += delta;
@@ -274,6 +289,7 @@ export class LLMHarness {
           tokens = chunk.usageMetadata.totalTokenCount;
         }
       }
+      iterator = null;
 
       this.usageTotals.calls += 1;
       this.usageTotals.tokens += tokens;
@@ -285,6 +301,8 @@ export class LLMHarness {
         keyIndex: index,
       };
     } catch (err) {
+      // Stop reading an abandoned stream (do not wait: a stalled stream may never settle).
+      iterator?.return?.().catch(() => {});
       err.keyIndex = index;
       throw err;
     }
