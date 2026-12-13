@@ -498,6 +498,7 @@ Tracks inputs (`userQuery`, `submittedCode`, `language`, `hintMode`, `revealSolu
 
 - **Prompt Injection & Secret Protection ([`prompts/guardrails.js`](prompts/guardrails.js)):** Blocks jailbreaks (`ignore previous instructions`, system prompt/secret exfiltration, OS exploit attempts) before LLM calls; wraps all external text/code/chunks inside `<untrusted_*>` tags ([`prompts/contextBuilder.js`](prompts/contextBuilder.js)); strips fabricated `[source:chunk]` citations (`verifyCitations`), scrubs leaked keys (`AIza*`, `AQ.*`, `sk-*`, PII), and injects an explicit static-only verification notice if runtime execution was not executed.
 - **Auth, Fail-Closed Config & RBAC ([`services/authService.js`](services/authService.js), [`config/index.js`](config/index.js), [`backend/middleware/auth.js`](backend/middleware/auth.js)):** Pure Node `crypto.scrypt` password hashing, `HS256` JWTs with `jti` revocation table (`revoked_tokens`), `user` vs `admin` roles, fail-closed startup guard (`SECURITY_CONFIG_ERROR`) when `NODE_ENV=production` lacks a non-default `JWT_SECRET`, and strict `403` ownership checks (`assertThreadAccess` + `ownerUserId` checkpoint metadata) across private threads, LangGraph checkpoints, notes, and submissions.
+- **Web & Data Hardening ([`backend/middleware/securityHeaders.js`](backend/middleware/securityHeaders.js), [`core/pgCheckpointer.js`](core/pgCheckpointer.js), [`db/migrate.js`](db/migrate.js)):** A Content-Security-Policy with no inline scripts; CORS limited to the origins in `CORS_ORIGINS`; `/api/v1/stats` is admin-only; each chat thread has one owner and other users get `403`; code that uses system, network or environment APIs is never sent to the sandbox; LLM calls and streams have time limits (`LLM_TIMEOUT_MS`); the graph has a step limit (`LANGGRAPH_RECURSION_LIMIT`); migrations take a database lock so two pods cannot run them at once.
 - **Isolated Code Sandbox ([`execution/sandboxRunner.js`](execution/sandboxRunner.js)):** Default safe `SANDBOX_MODE=disabled` (`static_only`). When `SANDBOX_MODE=docker`, spawns `--rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --user=65534:65534 --memory=128m --cpus=0.5 --pids-limit=32` ephemeral containers (C++ gets at least 256 MB for the compiler) across `python:3.12-alpine`, `node:22-alpine`, `gcc:13-bookworm`, and `eclipse-temurin:21-jdk-alpine`. Compiled programs run from a small exec-only tmpfs; timed-out containers are killed and removed. Java/C++ solutions use a LeetCode-style `class Solution` with a `solve(...)` method, and pass/fail is decided outside the container from the program's output.
 
 ---
@@ -513,6 +514,12 @@ Tracks inputs (`userQuery`, `submittedCode`, `language`, `hintMode`, `revealSolu
 5. `analyze_code` — Bug & edge-case debugging
 6. `generate_progressive_hints` — Tiered non-spoiler Socratic hints
 7. `validate_solution` — Sandbox / static validation
+8. `find_my_past_solutions` — *(personal)* search your own solved submissions
+9. `search_my_notes` — *(personal)* search your own uploaded notes and synced repos
+10. `get_my_learning_profile` — *(personal)* weak topics, due reviews, repeated mistakes
+11. `coach_my_attempt` — *(personal)* the full Coach run on your attempt (see [Coach me](#why-not-just-leetcode--a-chat-ai-coach-me))
+
+All 11 tools are defined once in [`core/toolRegistry.js`](core/toolRegistry.js); the MCP server, the app and the Coach call the same code. Personal tools act only for one user: the signed-in user in the app, or `MCP_USER_ID` for the stdio server. Without it they refuse.
 
 **Resources & Prompts:** `dsa://problems/catalog`, `dsa://architecture/overview`, `dsa_hint_first_tutor`, `dsa_code_review`.
 
@@ -524,11 +531,12 @@ Tracks inputs (`userQuery`, `submittedCode`, `language`, `hintMode`, `revealSolu
      "mcpServers": {
        "dsa-intelligence": {
          "command": "node",
-         "args": ["c:/Users/kshit/Desktop/langhgraph/backend/mcp-server.js"],
+         "args": ["/absolute/path/to/dsa-agent/backend/mcp-server.js"],
          "env": {
            "DATABASE_URL": "postgresql://postgres:postgres@127.0.0.1:5432/dsa_intelligence",
            "VECTOR_STORE_BACKEND": "pgvector",
-           "SANDBOX_MODE": "disabled"
+           "SANDBOX_MODE": "disabled",
+           "MCP_USER_ID": "<your user id, only if you want the personal tools>"
          }
        }
      }
@@ -546,7 +554,7 @@ Mounted under `/api/v1/*` with `/api/*` compatibility aliases (`X-Trace-Id` on e
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health/live` | Public | Process liveness probe (`uptimeSeconds`). |
 | `GET` | `/health/ready` | Public | Live PostgreSQL + `pgvector` readiness (`200` ready / `503` degraded). |
-| `GET` | `/api/v1/stats` | Optional | Chunk/document/problem counts, cache/queue/sandbox modes, metrics snapshot. |
+| `GET` | `/api/v1/stats` | `admin` only | Chunk/document/problem counts, cache/queue/sandbox modes, metrics snapshot. |
 | `POST` | `/api/v1/auth/register` | Public | Register (`scrypt` hash, returns `{ user, token }`; first user `admin`). |
 | `POST` | `/api/v1/auth/login` | Public | Credential login returning HS256 JWT. |
 | `POST` | `/api/v1/auth/logout` | Optional/JWT | Revokes `jti` in `revoked_tokens`. |
@@ -568,6 +576,8 @@ Mounted under `/api/v1/*` with `/api/*` compatibility aliases (`X-Trace-Id` on e
 | `POST` | `/api/v1/problems/:problemKey/editorial-slice` | Optional/Req | Anti-spoiler editorial matching against current code. |
 | `POST` | `/api/v1/hints` | Optional/Req | RAG-grounded progressive hints (`hintLevel: 1..3`) with citations. |
 | `POST` | `/api/v1/validate` | Optional/Req | Sandbox/static code check; auto-indexes passing code into Past-Submissions RAG. |
+| `POST` | `/api/v1/coach` | `requireAuth` | Coach run on an attempt: returns `{ report, trail }` (tests, diagnosis, your notes/past solutions, citations, next review). |
+| `POST` | `/api/v1/coach/stream` | `requireAuth` | Same run as SSE: `start`, one `agent_progress` per step, `complete`, `error`. |
 | `POST` | `/api/v1/submissions/save` | `requireAuth` | Manually save Workspace solution into private `doc_type='submission'` index. |
 | `GET` | `/api/v1/notes` | `requireAuth` | List user's private indexed notes, templates, and GitHub files. |
 | `POST` | `/api/v1/notes/upload` | `requireAuth` | Upload personal `.pdf`, `.md`, `.txt`, or source code to private RAG. |
@@ -595,6 +605,7 @@ Built under [`src/`](src/App.jsx) using **React 19, Vite 6, Tailwind CSS v4, and
 | **Auth Pages** | [`src/components/AuthPage.jsx`](src/components/AuthPage.jsx) | Dedicated `/login` & `/signup` pages (`100dvh` centered layout, `max-w-[400px]` -> `sm:max-w-md`) with validation, password toggle, and JWT persistence in [`src/utils/apiClient.js`](src/utils/apiClient.js). |
 | **Chat Studio & In-Chat MCP** | [`src/components/GeminiChatView.jsx`](src/components/GeminiChatView.jsx), [`src/components/MarkdownRenderer.jsx`](src/components/MarkdownRenderer.jsx) | Fixed overlay thread drawer (`w-72`) with backdrop on mobile (`< md`), persistent sidebar on `md+`, non-overlapping `shrink-0` top bar, `100dvh` viewport sizing, PNG/JPEG/WEBP attach & paste, Gemini-style **Tools** popover (7 MCP tools), SSE live node/token streaming, GFM tables, and LaTeX inline math. |
 | **Problem-Solving Workspace** | [`src/components/ProblemSolverWorkspace.jsx`](src/components/ProblemSolverWorkspace.jsx), [`src/components/LivePlatformsModal.jsx`](src/components/LivePlatformsModal.jsx) | **Adaptive Live Platforms & Results IDE:** On mobile/tablet (`< 1024px`), **Live Platforms** collapses into a compact toolbar button + bottom-sheet modal drawer (`LivePlatformsModal`); on laptop/desktop (`1024px–1535px`) it docks right (`5` cols) beneath on-demand AI Results; on ultrawide (`>= 1536px`) an idle `8/4` split shifts dynamically into a **3-column IDE** (`5/4/3`) when Hints, Editorial Slice, Analysis, Validation, or Solve outputs appear. |
+| **Coach Report** | [`src/components/CoachReport.jsx`](src/components/CoachReport.jsx), [`src/utils/coachView.js`](src/utils/coachView.js) | **Coach me** button in the Workspace: live step list while the agent works, then the report (verdict badge, missing idea, source chips that open the passage, repeated-mistake notice, similar past solution, review date, next problem, tool trail). Stacks to one column on phones. |
 | **Knowledge Studio** | [`src/components/KnowledgeExplorer.jsx`](src/components/KnowledgeExplorer.jsx), [`src/components/PinterestCard.jsx`](src/components/PinterestCard.jsx) | Responsive **My Study Notes (Private RAG)** (`2xl:grid-cols-4`), GitHub Repo sync, mobile-safe **Daily RAG Drill** MCQ/bug-hunt trainer (`SM-2`), and `1 / 2 / 3 / 4`-column DSA masonry cards. |
 | **3D Clay Artifacts & Atmosphere** | [`src/components/BrandLogo.jsx`](src/components/BrandLogo.jsx), [`src/components/Holiday3DScene.jsx`](src/components/Holiday3DScene.jsx), [`src/components/SnowfallOverlay.jsx`](src/components/SnowfallOverlay.jsx) | Reactive Light/Dark brand logo + 14 custom pointer-parallax & left/right gliding 3D clay SVG figurines (`PageHolidayTrack`), aurora curtains, and bottom snowbank silhouette. |
 
@@ -616,11 +627,13 @@ c:\Users\kshit\Desktop\langhgraph
 ├── backend/
 │   ├── server.js                    # Express API v1, Auth/RBAC, SSE streaming, SPA fallback
 │   ├── mcp-server.js                # Stdio MCP Server (11 Zod tools + resources + prompts)
-│   └── middleware/                  # auth.js, rateLimiter.js, sanitizer.js, trace.js
+│   └── middleware/                  # auth.js, rateLimiter.js, sanitizer.js, securityHeaders.js, trace.js
 ├── core/
 │   ├── indexer.js                   # Seed PDF CLI indexer
 │   ├── cliQuery.js                  # Interactive terminal CLI
 │   ├── multiAgentGraph.js           # 9-node LangGraph StateGraph (Vision, Dual-Compare, Parallel, Stream)
+│   ├── coachGraph.js                # Coach agent: test -> diagnose -> recall -> ground -> remember -> report
+│   ├── toolRegistry.js              # The 11 tools (schemas + run), shared by MCP server, app and Coach
 │   ├── pgCheckpointer.js            # Conversation ownership, turns & checkpoints in PostgreSQL
 │   └── utils/                       # logger.js, piiRedactor.js
 ├── db/
@@ -664,7 +677,7 @@ c:\Users\kshit\Desktop\langhgraph
 │   ├── App.jsx
 │   ├── index.css                    # Aqua Splash Light/Dark variables + aurora & twinkle animations
 │   ├── utils/apiClient.js           # authFetch, Bearer injection, platform/notes/quiz/editorial APIs
-│   └── components/                  # Header, BrandLogo, Holiday3DScene, SnowfallOverlay, AuthPage, GeminiChatView, MarkdownRenderer, ProblemSolverWorkspace, LivePlatformsModal, KnowledgeExplorer, PinterestCard, ErrorBoundary
+│   └── components/                  # Header, BrandLogo, Holiday3DScene, SnowfallOverlay, AuthPage, GeminiChatView, MarkdownRenderer, ProblemSolverWorkspace, CoachReport, LivePlatformsModal, KnowledgeExplorer, PinterestCard, ErrorBoundary
 ├── k8s/                             # Kubernetes manifests (deployment, worker, service, hpa, network-policy)
 ├── terraform/                       # AWS VPC, EKS, ECR, S3, CloudFront/ALB, WAF, ElastiCache, SQS, RDS, Secrets, OIDC
 └── tests/                           # unit (core + algorithms/regression: 32), adversarial (9), integration (13), e2e (1)
@@ -732,14 +745,18 @@ Evaluated across [`eval/goldenDataset.json`](eval/goldenDataset.json) (`6` curat
 
 | Check | Result |
 | :--- | :--- |
-| `npm test` (unit + adversarial) | 202/202 passed |
-| `npm run test:integration` (isolated `dsa_intelligence_test` DB, Redis DB 15) | 26/26 passed |
+| `npm test` (unit + adversarial) | 257/257 passed |
+| `npm run test:integration` (isolated `dsa_intelligence_test` DB, Redis DB 15) | 33/33 passed |
 | `npm run test:e2e` | 1/1 passed |
 | `npm run test:sandbox` (real Docker, Python/JS/Java/C++) | 27/27 passed, no containers left behind |
 | `npm run lint` (syntax only) / `npm run build` | passed / built, no chunk-size warning |
 | `npm audit --omit=dev --audit-level=critical` (CI gate) | passes (0 critical; 5 high remain in `@langchain/core`, `@langchain/langgraph`, `zod` and their deps, which need major upgrades) |
 | `terraform fmt` / `validate` (Terraform 1.9.8, as in CI) | passed |
 | Browser check (headless Chromium, 320–1280 px, dark and light) | no console errors, no sideways scrolling, every form field named, visible keyboard focus |
+
+| Coach, run for real (headless Chromium + real stdio MCP client, test database, Docker sandbox on, no AI key) | report shown at 375 and 1280 px, no console errors; `coach_my_attempt` returns the same report |
+
+Not covered by these runs: answer wording with a real Gemini key, and anything on real AWS.
 
 The offline retrieval scores in 16.1 come from a small corpus written to match the golden questions, so treat them as a smoke test, not a quality measure.
 
@@ -758,6 +775,10 @@ The offline retrieval scores in 16.1 come from a small corpus written to match t
 | `RETRIEVAL_DENSE_TOP_K` / `LEXICAL_TOP_K` / `FINAL_TOP_K` | `12` / `12` / `6` | Hybrid search candidate & context budgets (`RRF k=60`) |
 | `SEMANTIC_CACHE_THRESHOLD` / `SEMANTIC_CACHE_TTL_SECONDS` | `0.94` / `600` | Cosine match threshold and semantic cache TTL |
 | `SANDBOX_MODE` / `SANDBOX_TIMEOUT_MS` | `disabled` / `5000` | Set `docker` for isolated container execution |
+| `CORS_ORIGINS` | `""` | Comma-separated browser origins allowed to call the API (set it in production, e.g. to the CloudFront URL) |
+| `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD_FILE` / `DB_SSL` | unset | Alternative to `DATABASE_URL` (used on Kubernetes): the password is read from a mounted file, so a rotated password is picked up without a restart |
+| `LLM_TIMEOUT_MS` / `LANGGRAPH_RECURSION_LIMIT` | `18000` / `15` | Time limit for one model call and step limit for one graph run |
+| `MCP_USER_ID` | unset | User the stdio MCP server acts as for the personal tools; unset means they refuse |
 | `REDIS_URL` / `SQS_QUEUE_URL` | `""` | Optional Redis cache/rate-limiter and AWS SQS queue |
 | `AUTH_MODE` / `JWT_SECRET` / `REQUEST_BODY_LIMIT` | `required` / insecure dev value (the app refuses to start in production without a strong secret) / `4mb` | Auth enforcement mode, JWT signing secret (fail-closed in `NODE_ENV=production`), body size cap |
 
