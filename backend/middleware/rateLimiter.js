@@ -1,4 +1,5 @@
 import rateLimit from 'express-rate-limit';
+import { BoundedMap } from '../../core/utils/boundedMap.js';
 import config from '../../config/index.js';
 import { cacheService } from '../../services/cacheService.js';
 
@@ -6,10 +7,11 @@ import { cacheService } from '../../services/cacheService.js';
  * Redis-backed express-rate-limit store with graceful fallback to in-memory counters
  * when Redis is unconfigured or temporarily unreachable.
  */
-class HybridRedisRateLimitStore {
+export class HybridRedisRateLimitStore {
   constructor(windowMs) {
     this.windowMs = windowMs;
-    this.memoryHits = new Map();
+    // One entry per client key; entries expire with their window so idle IPs do not accumulate.
+    this.memoryHits = new BoundedMap({ maxEntries: 50000, ttlMs: windowMs });
     this.prefix = 'rl:dsa:';
   }
 

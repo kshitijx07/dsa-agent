@@ -1,8 +1,11 @@
 import crypto from 'node:crypto';
 import { query as pgQuery } from '../db/pool.js';
 import { logger } from '../core/utils/logger.js';
+import { BoundedMap } from './utils/boundedMap.js';
 
-const memoryFallbackStore = new Map();
+// Used only when Postgres is unreachable; capped so a long outage cannot exhaust memory.
+const memoryFallbackStore = new BoundedMap({ maxEntries: 2000, ttlMs: 24 * 60 * 60 * 1000 });
+export const memoryFallbackStoreForTests = memoryFallbackStore;
 
 export class PgCheckpointer {
   async ensureConversation({

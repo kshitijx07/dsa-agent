@@ -21,6 +21,7 @@ import { cacheService, cosineSimilarity } from './cacheService.js';
 import { metricsService } from './metricsService.js';
 import { learnerMemoryService, classifyBugPatterns } from './learnerMemoryService.js';
 import { matchCuratedTemplates } from './templateLibrary.js';
+import { BoundedMap } from '../core/utils/boundedMap.js';
 
 function inferStaticComplexityFallback(codeText = '') {
   const src = String(codeText || '');
@@ -67,7 +68,8 @@ export class DsaApplicationService {
     this.checkpointer = deps.checkpointer || defaultCheckpointer;
     this.jobQueue = deps.jobQueue || createJobQueue();
     this.learnerMemory = deps.learnerMemory || learnerMemoryService;
-    this.privateNotesByUser = new Map(); // Tenant-scoped offline fallback index
+    // Tenant-scoped offline fallback index: at most 500 users x 100 notes held in memory.
+    this.privateNotesByUser = new BoundedMap({ maxEntries: 500 });
     this.localEmbedFallback = new LocalHashEmbeddingProvider();
   }
 
@@ -519,7 +521,7 @@ export class DsaApplicationService {
 
     const existing = (this.privateNotesByUser.get(userId) || []).filter((d) => d.externalId !== externalId);
     existing.unshift(memDoc);
-    this.privateNotesByUser.set(userId, existing);
+    this.privateNotesByUser.set(userId, existing.slice(0, 100));
     metricsService.inc('privateNotesIndexed');
 
     return {

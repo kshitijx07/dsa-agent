@@ -1,5 +1,6 @@
 import { query as pgQuery } from '../db/pool.js';
 import { logger } from '../core/utils/logger.js';
+import { BoundedMap } from '../core/utils/boundedMap.js';
 
 const BUG_CLASS_RULES = [
   { key: 'integer_overflow', regex: /(overflow|32-bit|int_max|2\^31|long long|mid\s*=\s*\(l\s*\+\s*r\))/i },
@@ -62,7 +63,7 @@ export function computeNextSpacedReview({ easeFactor = 2.5, intervalDays = 1, re
 export class LearnerMemoryService {
   constructor(dbQuery = pgQuery) {
     this.dbQuery = dbQuery;
-    this.memoryByUser = new Map(); // userId -> Map<topic, row>
+    this.memoryByUser = new BoundedMap({ maxEntries: 1000 }); // userId -> topics (offline fallback only)
   }
 
   _normalizeTopic(topic) {
@@ -75,7 +76,7 @@ export class LearnerMemoryService {
 
   _getMemoryBucket(userId) {
     if (!this.memoryByUser.has(userId)) {
-      this.memoryByUser.set(userId, new Map());
+      this.memoryByUser.set(userId, new BoundedMap({ maxEntries: 200 }));
     }
     return this.memoryByUser.get(userId);
   }

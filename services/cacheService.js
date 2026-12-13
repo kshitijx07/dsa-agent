@@ -4,8 +4,12 @@ import config from '../config/index.js';
 import { query as pgQuery } from '../db/pool.js';
 import { formatPgVector } from '../db/vectorStore.js';
 import { logger } from '../core/utils/logger.js';
+import { BoundedMap } from '../core/utils/boundedMap.js';
 
-const memoryCache = new Map();
+// In-process cache (used when Redis is unavailable). Entries carry their own expiresAt; the size cap
+// stops keys that are never read again from piling up.
+const memoryCache = new BoundedMap({ maxEntries: 5000 });
+export const memoryCacheForTests = memoryCache;
 const semanticMemoryCache = [];
 const MAX_SEMANTIC_MEMORY_ITEMS = 150;
 
