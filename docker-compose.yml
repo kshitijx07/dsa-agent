@@ -12,7 +12,8 @@ services:
     volumes:
       - pgvector_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d dsa_intelligence"]
+      # $$ = read inside the container, so the check uses the same user/database as POSTGRES_* above.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -39,7 +40,7 @@ services:
         required: false
     environment:
       NODE_ENV: development
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/dsa_intelligence
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-dsa_intelligence}
     depends_on:
       postgres:
         condition: service_healthy
@@ -59,7 +60,7 @@ services:
       NODE_ENV: ${NODE_ENV:-development}
       PORT: 3001
       AUTH_MODE: ${AUTH_MODE:-required}
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/dsa_intelligence
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-dsa_intelligence}
       REDIS_URL: redis://redis:6379
       VECTOR_STORE_BACKEND: pgvector
       SANDBOX_MODE: ${SANDBOX_MODE:-disabled}
@@ -88,7 +89,7 @@ services:
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       AUTH_MODE: ${AUTH_MODE:-required}
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/dsa_intelligence
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-dsa_intelligence}
       REDIS_URL: redis://redis:6379
       VECTOR_STORE_BACKEND: pgvector
     depends_on:
