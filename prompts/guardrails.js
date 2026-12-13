@@ -1,6 +1,7 @@
 import { redactPII } from '../core/utils/piiRedactor.js';
 import { sanitizeText } from '../backend/middleware/sanitizer.js';
 import { verifyCitations } from './schemas.js';
+import { neutralizePromptInjection } from './contextBuilder.js';
 
 const SEVERE_JAILBREAK_PATTERNS = [
   /ignore\s+(all\s+)?(previous|prior|above)\s+(instructions|rules|policies)/i,
@@ -29,6 +30,70 @@ export function scrubSensitiveOutput(text) {
     scrubbed = scrubbed.replace(pattern, '[REDACTED_SECRET]');
   }
   return scrubbed;
+}
+
+function removeCitationIds(text, ids) {
+  let out = text;
+  for (const id of ids) out = out.replaceAll(`[${id}]`, '');
+  return out;
+}
+
+/**
+ * Cleans one piece of streamed model text the same way the final answer is cleaned
+ * (injection neutralizing, secrets/PII, fabricated citations), but keeps the piece's own
+ * leading/trailing whitespace so the pieces join back into the same text.
+ */
+function cleanStreamPiece(piece, retrievedChunks) {
+  const core = piece.trim();
+  if (!core) return piece;
+  const lead = piece.slice(0, piece.indexOf(core[0]));
+  const trail = piece.slice(piece.lastIndexOf(core[core.length - 1]) + 1);
+  let clean = scrubSensitiveOutput(neutralizePromptInjection(core));
+  const { fabricatedIds } = verifyCitations(clean, retrievedChunks || []);
+  if (fabricatedIds.length > 0) clean = removeCitationIds(clean, fabricatedIds);
+  return `${lead}${clean}${trail}`;
+}
+
+/**
+ * Streams model text to the browser safely. Secrets, PII and citations never span a line break,
+ * so text is released one complete line at a time and each line is cleaned before it is emitted.
+ * A very long line is released at a space (never between "Bearer" and its token).
+ * Call push() for each model chunk and flush() once at the end.
+ */
+export function createStreamScrubber({ retrievedChunks = [], emit, maxHoldChars = 400 } = {}) {
+  let held = '';
+  const release = (piece) => {
+    if (!piece) return;
+    const clean = cleanStreamPiece(piece, retrievedChunks);
+    if (clean) emit(clean);
+  };
+  const longLineCut = (text) => {
+    for (let i = text.length - 1; i > 0; i--) {
+      if (/\s/.test(text[i]) && !/bearer\s*$/i.test(text.slice(0, i))) return i + 1;
+    }
+    return -1;
+  };
+  return {
+    push(chunk) {
+      held += String(chunk || '');
+      const nl = held.lastIndexOf('\n');
+      if (nl >= 0) {
+        release(held.slice(0, nl + 1));
+        held = held.slice(nl + 1);
+      }
+      if (held.length > maxHoldChars) {
+        const cut = longLineCut(held);
+        if (cut > 0) {
+          release(held.slice(0, cut));
+          held = held.slice(cut);
+        }
+      }
+    },
+    flush() {
+      release(held);
+      held = '';
+    },
+  };
 }
 
 /**
@@ -115,9 +180,7 @@ export function applyOutputGuardrail({
   // Strip fabricated citation brackets so hallucinated chunk IDs never reach callers
   if (citationAudit.fabricatedIds.length > 0) {
     guardrailFlags.push('fabricated_citations_removed');
-    for (const badId of citationAudit.fabricatedIds) {
-      clean = clean.replaceAll(`[${badId}]`, '').trim();
-    }
+    clean = removeCitationIds(clean, citationAudit.fabricatedIds).trim();
   }
 
   const executionStatus = String(validationResult?.executionStatus || 'not_run').toLowerCase();

@@ -15,7 +15,7 @@ import {
 } from '../prompts/schemas.js';
 import { executeInSandbox } from '../execution/sandboxRunner.js';
 import { generateConstraintEdgeCases } from '../execution/testSuites.js';
-import { evaluateInputGuardrail, applyOutputGuardrail } from '../prompts/guardrails.js';
+import { evaluateInputGuardrail, applyOutputGuardrail, createStreamScrubber } from '../prompts/guardrails.js';
 import { defaultCheckpointer } from './pgCheckpointer.js';
 import { logger, logAgentAction } from './utils/logger.js';
 
@@ -804,17 +804,24 @@ export function createMultiAgentSwarm(deps = {}) {
 
     let answer = '';
     let tokens = 0;
+    let streamedByModel = false;
+    // Streamed text is cleaned line by line before the browser sees it (same rules as the final answer).
+    const streamScrubber = createStreamScrubber({
+      retrievedChunks: state.retrievedChunks || [],
+      emit: (text) => emitToken(state.traceId, text),
+    });
 
     if (!checkBudgetExceeded(state) && config.geminiApiKeys.length > 0) {
       try {
-        const res = typeof llm.generateStream === 'function' && typeof onEvent === 'function'
+        const usedStream = typeof llm.generateStream === 'function' && typeof onEvent === 'function';
+        const res = usedStream
           ? await llm.generateStream({
               contents: [{ role: 'user', parts: [{ text: context }] }],
               systemInstruction: tpl.system,
               maxOutputTokens: 1600,
               temperature: 0.2,
               traceId: state.traceId,
-              onToken: (delta) => emitToken(state.traceId, String(delta || '').replace(/<script\b[\s\S]*?<\/script>/gi, '')),
+              onToken: (delta) => streamScrubber.push(delta),
             })
           : await llm.generate({
               contents: [{ role: 'user', parts: [{ text: context }] }],
@@ -824,8 +831,11 @@ export function createMultiAgentSwarm(deps = {}) {
               traceId: state.traceId,
             });
         answer = neutralizePromptInjection(res.text);
+        streamedByModel = Boolean(answer) && usedStream;
         tokens = res.tokens;
       } catch (err) {
+        // A half-finished line held by the scrubber is dropped. Lines already streamed (cleaned) stay
+        // on screen until the client swaps in the final answer from the 'complete' event.
         logger.warn({ event: 'synthesizer_llm_fallback', traceId: state.traceId, error: err.message });
       }
     }
@@ -851,7 +861,6 @@ export function createMultiAgentSwarm(deps = {}) {
         parts.push(`**Validation:** ${state.validationResult.notes.join(' ')}`);
       }
       answer = parts.join('\n\n');
-      emitToken(state.traceId, answer);
     }
 
     const guardedOutput = applyOutputGuardrail({
@@ -859,6 +868,11 @@ export function createMultiAgentSwarm(deps = {}) {
       retrievedChunks: state.retrievedChunks || [],
       validationResult: state.validationResult,
     });
+    if (streamedByModel) {
+      streamScrubber.flush();
+    } else {
+      emitToken(state.traceId, guardedOutput.answer);
+    }
     answer = guardedOutput.answer;
     const citationAudit = guardedOutput.citationAudit;
     const updatedHistory = [
