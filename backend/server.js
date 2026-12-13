@@ -15,6 +15,7 @@ import { requestSanitizerMiddleware } from './middleware/sanitizer.js';
 import { traceMiddleware, errorHandlerMiddleware, publicErrorMessage } from './middleware/trace.js';
 import { logger } from '../core/utils/logger.js';
 import { createAuthMiddleware, requireAuth, requireRole } from './middleware/auth.js';
+import { CSP_DIRECTIVES, buildCorsOriginCheck } from './middleware/securityHeaders.js';
 import { createApiRateLimiter } from './middleware/rateLimiter.js';
 import { ALLOWED_LANGUAGES } from '../execution/languages.js';
 import { listSupportedConnectors } from '../ingestion/connectors/registry.js';
@@ -186,15 +187,10 @@ export function createApp(service = dsaService, deps = {}) {
   // Without this, behind the load balancer every client has the balancer's IP (one shared rate limit).
   app.set('trust proxy', deps.trustProxy ?? config.trustProxy);
 
-  app.use(helmet({ contentSecurityPolicy: false }));
+  app.use(helmet({ contentSecurityPolicy: { useDefaults: false, directives: CSP_DIRECTIVES } }));
   app.use(
     cors({
-      origin: (origin, callback) => {
-        if (!origin || config.corsOrigins.length === 0 || config.corsOrigins.includes(origin)) {
-          return callback(null, true);
-        }
-        return callback(Object.assign(new Error('Origin not allowed by CORS policy.'), { statusCode: 403 }));
-      },
+      origin: buildCorsOriginCheck({ nodeEnv: config.nodeEnv, corsOrigins: config.corsOrigins }),
       credentials: true,
     })
   );
@@ -684,7 +680,8 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
-  apiRouter.get('/stats', async (_req, res, next) => {
+  // Platform internals (DB health, modes, metrics): admins only.
+  apiRouter.get('/stats', requireAuth, requireRole('admin'), async (_req, res, next) => {
     try {
       const stats = await service.getPlatformStats();
       res.json(stats);

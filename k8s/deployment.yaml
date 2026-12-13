@@ -63,6 +63,10 @@ spec:
               value: "disabled"
             - name: AUTH_MODE
               value: "required"
+            # The site origin (https://<cloudfront domain>); deploy.yml fills it from the APP_ORIGIN variable.
+            # The API refuses to start in production without it.
+            - name: CORS_ORIGINS
+              value: "REPLACE_WITH_APP_ORIGIN"
             - name: AWS_REGION
               value: "us-east-1"
           resources:

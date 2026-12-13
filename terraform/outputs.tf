@@ -13,6 +13,11 @@ output "cloudfront_domain_name" {
   value       = module.cloudfront_alb.cloudfront_domain_name
 }
 
+output "app_origin" {
+  description = "Site origin for the APP_ORIGIN GitHub variable (becomes CORS_ORIGINS in the cluster)"
+  value       = "https://${module.cloudfront_alb.cloudfront_domain_name}"
+}
+
 output "cloudfront_distribution_id" {
   description = "AWS CloudFront Distribution ID for cache invalidation"
   value       = module.cloudfront_alb.cloudfront_distribution_id

@@ -84,6 +84,7 @@ keep the existing node-role entry.
 | Variable | `API_TARGET_GROUP_ARN` | Terraform `api_target_group_arn` |
 | Variable | `EXTERNAL_SECRETS_ROLE_ARN` | Terraform `external_secrets_role_arn` |
 | Variable | `APP_SECRET_NAME` | Terraform `app_secret_name` |
+| Variable | `APP_ORIGIN` | Terraform `app_origin` (e.g. `https://dxxxx.cloudfront.net`; the API refuses to start without it) |
 | Variable | `AWS_REGION` | Optional, default `us-east-1` |
 | Variable | `EKS_CLUSTER_NAME` | Optional, default `dsa-swarm-eks-prod` |
 
