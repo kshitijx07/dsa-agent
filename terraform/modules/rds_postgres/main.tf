@@ -16,7 +16,7 @@ resource "aws_security_group" "postgres" {
     from_port   = 5432
     to_port     = 5432
     protocol    = "tcp"
-    cidr_blocks = [var.vpc_cidr]
+    cidr_blocks = var.allowed_cidr_blocks
   }
 
   egress {
@@ -57,9 +57,9 @@ resource "aws_db_instance" "postgres" {
   vpc_security_group_ids      = [aws_security_group.postgres.id]
   parameter_group_name        = aws_db_parameter_group.pgvector.name
   publicly_accessible         = false
-  multi_az                    = var.environment == "prod" ? false : false
+  multi_az                    = var.environment == "prod"
   backup_retention_period     = 7
-  deletion_protection         = false
+  deletion_protection         = var.environment == "prod"
   skip_final_snapshot         = var.environment != "prod"
   final_snapshot_identifier   = "dsa-pgvector-${var.environment}-final"
 
@@ -84,6 +84,10 @@ variable "environment" { type = string }
 variable "vpc_id" { type = string }
 variable "vpc_cidr" { type = string }
 variable "private_subnet_ids" { type = list(string) }
+variable "allowed_cidr_blocks" {
+  type    = list(string)
+  default = ["10.0.10.0/24", "10.0.11.0/24"]
+}
 variable "instance_class" {
   type    = string
   default = "db.t4g.micro"

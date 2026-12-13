@@ -2,19 +2,22 @@ name: Terraform Infrastructure Pipeline
 
 on:
   push:
+    branches:
+      - main
     paths:
       - 'terraform/**'
   pull_request:
+    branches:
+      - main
     paths:
       - 'terraform/**'
 
 permissions:
-  id-token: write
   contents: read
 
 jobs:
   terraform:
-    name: Validate & Plan Terraform IaC
+    name: Format Check & Offline Validate Terraform IaC
     runs-on: ubuntu-latest
 
     steps:
@@ -24,19 +27,13 @@ jobs:
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: 1.6.0
-
-      - name: Authenticate to AWS via OIDC
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: arn:aws:iam::293693563278:role/dsa-github-actions-role-prod
-          aws-region: us-east-1
+          terraform_version: 1.9.8
 
       - name: Terraform Format Check
         run: terraform fmt -check -recursive terraform/
 
-      - name: Terraform Init
-        run: terraform -chdir=terraform init -backend=false
+      - name: Terraform Init (Offline Backend-Free)
+        run: terraform -chdir=terraform init -backend=false -lockfile=readonly
 
       - name: Terraform Validate
         run: terraform -chdir=terraform validate

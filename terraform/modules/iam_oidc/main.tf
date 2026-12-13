@@ -1,3 +1,5 @@
+data "aws_caller_identity" "current" {}
+
 resource "aws_iam_openid_connect_provider" "github" {
   url             = "https://token.actions.githubusercontent.com"
   client_id_list  = ["sts.amazonaws.com"]
@@ -17,8 +19,9 @@ resource "aws_iam_role" "github_actions" {
           Federated = aws_iam_openid_connect_provider.github.arn
         }
         Condition = {
-          StringLike = {
-            "token.actions.githubusercontent.com:sub" = "repo:kshitijx07/dsa-agent:*"
+          StringEquals = {
+            "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+            "token.actions.githubusercontent.com:sub" = "repo:${var.github_repo_full}:ref:refs/heads/main"
           }
         }
       }
@@ -26,9 +29,61 @@ resource "aws_iam_role" "github_actions" {
   })
 }
 
-resource "aws_iam_role_policy_attachment" "administrator_access" {
-  role       = aws_iam_role.github_actions.name
-  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
+resource "aws_iam_role_policy" "github_actions_deploy" {
+  name = "dsa-github-actions-deploy-${var.environment}"
+  role = aws_iam_role.github_actions.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "ECRAuthToken"
+        Effect   = "Allow"
+        Action   = ["ecr:GetAuthorizationToken"]
+        Resource = "*"
+      },
+      {
+        Sid    = "ECRRepositoryPush"
+        Effect = "Allow"
+        Action = [
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:CompleteLayerUpload",
+          "ecr:InitiateLayerUpload",
+          "ecr:PutImage",
+          "ecr:UploadLayerPart",
+          "ecr:BatchGetImage",
+          "ecr:DescribeRepositories"
+        ]
+        Resource = "arn:aws:ecr:${var.aws_region}:${data.aws_caller_identity.current.account_id}:repository/dsa-swarm-app"
+      },
+      {
+        Sid    = "S3StaticSync"
+        Effect = "Allow"
+        Action = [
+          "s3:ListBucket",
+          "s3:PutObject",
+          "s3:DeleteObject",
+          "s3:GetObject"
+        ]
+        Resource = [
+          "arn:aws:s3:::dsa-swarm-static-${var.environment}-${data.aws_caller_identity.current.account_id}",
+          "arn:aws:s3:::dsa-swarm-static-${var.environment}-${data.aws_caller_identity.current.account_id}/*"
+        ]
+      },
+      {
+        Sid    = "EKSAndCloudFrontDeploy"
+        Effect = "Allow"
+        Action = [
+          "eks:DescribeCluster",
+          "cloudfront:CreateInvalidation"
+        ]
+        Resource = [
+          "arn:aws:eks:${var.aws_region}:${data.aws_caller_identity.current.account_id}:cluster/dsa-swarm-eks-${var.environment}",
+          "arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/*"
+        ]
+      }
+    ]
+  })
 }
 
 output "github_actions_role_arn" {
@@ -37,3 +92,4 @@ output "github_actions_role_arn" {
 
 variable "environment" { type = string }
 variable "github_repo_full" { type = string }
+variable "aws_region" { type = string }

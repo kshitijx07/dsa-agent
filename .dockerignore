@@ -12,3 +12,7 @@ dist
 terraform
 .github
 tests
+reports
+eval
+k8s
+scripts

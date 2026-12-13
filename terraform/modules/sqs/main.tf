@@ -2,6 +2,7 @@ resource "aws_sqs_queue" "dlq" {
   name                        = "dsa-swarm-dlq-${var.environment}.fifo"
   fifo_queue                  = true
   content_based_deduplication = true
+  sqs_managed_sse_enabled     = true
 }
 
 resource "aws_sqs_queue" "swarm_queue" {
@@ -10,6 +11,7 @@ resource "aws_sqs_queue" "swarm_queue" {
   content_based_deduplication = true
   visibility_timeout_seconds  = 300
   message_retention_seconds   = 86400
+  sqs_managed_sse_enabled     = true
 
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.dlq.arn

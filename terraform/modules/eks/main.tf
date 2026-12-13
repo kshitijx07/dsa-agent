@@ -1,3 +1,9 @@
+resource "aws_kms_key" "eks_secrets" {
+  description             = "KMS Key for EKS Kubernetes Secrets envelope encryption"
+  deletion_window_in_days = 7
+  enable_key_rotation     = true
+}
+
 resource "aws_iam_role" "eks_cluster_role" {
   name = "dsa-eks-cluster-role-${var.environment}"
 
@@ -19,13 +25,22 @@ resource "aws_iam_role_policy_attachment" "cluster_policy" {
 }
 
 resource "aws_eks_cluster" "main" {
-  name     = "dsa-swarm-eks-${var.environment}"
-  role_arn = aws_iam_role.eks_cluster_role.arn
+  name                      = "dsa-swarm-eks-${var.environment}"
+  role_arn                  = aws_iam_role.eks_cluster_role.arn
+  enabled_cluster_log_types = ["api", "audit", "authenticator"]
+
+  encryption_config {
+    provider {
+      key_arn = aws_kms_key.eks_secrets.arn
+    }
+    resources = ["secrets"]
+  }
 
   vpc_config {
     subnet_ids              = var.private_subnet_ids
     endpoint_private_access = true
     endpoint_public_access  = true
+    public_access_cidrs     = var.cluster_public_access_cidrs
   }
 
   depends_on = [aws_iam_role_policy_attachment.cluster_policy]
@@ -61,6 +76,38 @@ resource "aws_iam_role_policy_attachment" "registry_policy" {
   role       = aws_iam_role.node_role.name
 }
 
+resource "aws_iam_role_policy" "worker_runtime_sqs_secrets" {
+  name = "dsa-eks-runtime-sqs-secrets-${var.environment}"
+  role = aws_iam_role.node_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "SQSIngestionWorkerAccess"
+        Effect = "Allow"
+        Action = [
+          "sqs:ReceiveMessage",
+          "sqs:DeleteMessage",
+          "sqs:SendMessage",
+          "sqs:GetQueueAttributes",
+          "sqs:GetQueueUrl"
+        ]
+        Resource = var.sqs_queue_arn
+      },
+      {
+        Sid    = "SecretsManagerAppRead"
+        Effect = "Allow"
+        Action = [
+          "secretsmanager:GetSecretValue",
+          "secretsmanager:DescribeSecret"
+        ]
+        Resource = var.app_secret_arn
+      }
+    ]
+  })
+}
+
 resource "aws_eks_node_group" "nodes" {
   cluster_name    = aws_eks_cluster.main.name
   node_group_name = "dsa-swarm-nodes-${var.environment}"
@@ -73,13 +120,14 @@ resource "aws_eks_node_group" "nodes" {
     min_size     = 1
   }
 
-  # AWS Free Tier Eligible instance type
-  instance_types = ["t3.micro"]
+  # Right-sized for aws-node, coredns, API replicas, and ingestion worker pods
+  instance_types = var.node_instance_types
 
   depends_on = [
     aws_iam_role_policy_attachment.worker_node_policy,
     aws_iam_role_policy_attachment.cni_policy,
     aws_iam_role_policy_attachment.registry_policy,
+    aws_iam_role_policy.worker_runtime_sqs_secrets,
   ]
 }
 
@@ -94,3 +142,13 @@ output "cluster_endpoint" {
 variable "environment" { type = string }
 variable "vpc_id" { type = string }
 variable "private_subnet_ids" { type = list(string) }
+variable "sqs_queue_arn" { type = string }
+variable "app_secret_arn" { type = string }
+variable "node_instance_types" {
+  type    = list(string)
+  default = ["t3.medium"]
+}
+variable "cluster_public_access_cidrs" {
+  type    = list(string)
+  default = ["0.0.0.0/0"]
+}

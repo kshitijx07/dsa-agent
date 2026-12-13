@@ -6,6 +6,12 @@ metadata:
     app: dsa-swarm-api
 spec:
   replicas: 2
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app: dsa-swarm-api
@@ -14,15 +20,22 @@ spec:
       labels:
         app: dsa-swarm-api
     spec:
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
         fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: dsa-swarm-api
-          image: 293693563278.dkr.ecr.us-east-1.amazonaws.com/dsa-swarm-app:latest
-          imagePullPolicy: Always
+          image: REPLACE_WITH_ECR_IMAGE_URI
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           ports:
             - containerPort: 3001
               name: http

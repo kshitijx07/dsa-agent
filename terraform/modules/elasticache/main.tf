@@ -5,14 +5,14 @@ resource "aws_elasticache_subnet_group" "redis" {
 
 resource "aws_security_group" "redis" {
   name        = "dsa-redis-sg-${var.environment}"
-  description = "Redis traffic security group"
+  description = "Redis traffic strictly from VPC private subnets"
   vpc_id      = var.vpc_id
 
   ingress {
     from_port   = 6379
     to_port     = 6379
     protocol    = "tcp"
-    cidr_blocks = ["10.0.0.0/16"]
+    cidr_blocks = var.allowed_cidr_blocks
   }
 
   egress {
@@ -26,7 +26,8 @@ resource "aws_security_group" "redis" {
 resource "aws_elasticache_cluster" "redis" {
   cluster_id           = "dsa-redis-${var.environment}"
   engine               = "redis"
-  node_type            = "cache.t3.micro"
+  engine_version       = "7.1"
+  node_type            = var.node_type
   num_cache_nodes      = 1
   parameter_group_name = "default.redis7"
   port                 = 6379
@@ -41,3 +42,11 @@ output "redis_endpoint" {
 variable "environment" { type = string }
 variable "vpc_id" { type = string }
 variable "private_subnet_ids" { type = list(string) }
+variable "node_type" {
+  type    = string
+  default = "cache.t4g.micro"
+}
+variable "allowed_cidr_blocks" {
+  type    = list(string)
+  default = ["10.0.10.0/24", "10.0.11.0/24"]
+}

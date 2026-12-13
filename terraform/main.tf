@@ -39,6 +39,8 @@ module "eks" {
   environment        = var.environment
   vpc_id             = module.vpc.vpc_id
   private_subnet_ids = module.vpc.private_subnet_ids
+  sqs_queue_arn      = module.sqs.queue_arn
+  app_secret_arn     = module.secrets.secret_arn
 }
 
 # 4. Amazon S3 Static Asset Bucket
@@ -57,10 +59,12 @@ module "waf" {
 module "cloudfront_alb" {
   source            = "./modules/cloudfront_alb"
   environment       = var.environment
+  s3_bucket_id      = module.s3.bucket_id
   s3_bucket_domain  = module.s3.bucket_regional_domain_name
   s3_bucket_arn     = module.s3.bucket_arn
   waf_web_acl_arn   = module.waf.web_acl_arn
   vpc_id            = module.vpc.vpc_id
+  vpc_cidr          = var.vpc_cidr
   public_subnet_ids = module.vpc.public_subnet_ids
 }
 
@@ -94,6 +98,7 @@ module "secrets" {
 module "iam_oidc" {
   source           = "./modules/iam_oidc"
   environment      = var.environment
+  aws_region       = var.aws_region
   github_repo_full = var.github_repo
 }
 

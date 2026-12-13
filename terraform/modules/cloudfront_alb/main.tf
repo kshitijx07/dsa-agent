@@ -1,3 +1,7 @@
+data "aws_ec2_managed_prefix_list" "cloudfront" {
+  name = "com.amazonaws.global.cloudfront.origin-facing"
+}
+
 resource "aws_cloudfront_origin_access_control" "oac" {
   name                              = "dsa-oac-${var.environment}"
   description                       = "CloudFront OAC for private S3 bucket"
@@ -6,11 +10,39 @@ resource "aws_cloudfront_origin_access_control" "oac" {
   signing_protocol                  = "sigv4"
 }
 
+resource "aws_security_group" "alb" {
+  name        = "dsa-alb-sg-${var.environment}"
+  description = "Restrict ALB ingress strictly to CloudFront origin-facing IPs"
+  vpc_id      = var.vpc_id
+
+  ingress {
+    description     = "HTTP from CloudFront edge POPs"
+    from_port       = 80
+    to_port         = 80
+    protocol        = "tcp"
+    prefix_list_ids = [data.aws_ec2_managed_prefix_list.cloudfront.id]
+  }
+
+  egress {
+    description = "Forward API traffic to EKS target port inside VPC"
+    from_port   = 3001
+    to_port     = 3001
+    protocol    = "tcp"
+    cidr_blocks = [var.vpc_cidr]
+  }
+
+  tags = {
+    Name = "dsa-alb-sg-${var.environment}"
+  }
+}
+
 resource "aws_lb" "alb" {
-  name               = "dsa-alb-${var.environment}"
-  internal           = false
-  load_balancer_type = "application"
-  subnets            = var.public_subnet_ids
+  name                       = "dsa-alb-${var.environment}"
+  internal                   = false
+  load_balancer_type         = "application"
+  drop_invalid_header_fields = true
+  security_groups            = [aws_security_group.alb.id]
+  subnets                    = var.public_subnet_ids
 
   tags = {
     Name = "dsa-alb-${var.environment}"
@@ -97,7 +129,7 @@ resource "aws_cloudfront_distribution" "cdn" {
 
     forwarded_values {
       query_string = true
-      headers      = ["*"]
+      headers      = ["Authorization", "Content-Type", "Accept", "X-Trace-Id", "X-API-Key"]
       cookies { forward = "all" }
     }
 
@@ -118,8 +150,34 @@ resource "aws_cloudfront_distribution" "cdn" {
   }
 }
 
+resource "aws_s3_bucket_policy" "cloudfront_read" {
+  bucket = var.s3_bucket_id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "AllowCloudFrontServicePrincipalReadOnly"
+        Effect    = "Allow"
+        Principal = { Service = "cloudfront.amazonaws.com" }
+        Action    = "s3:GetObject"
+        Resource  = "${var.s3_bucket_arn}/*"
+        Condition = {
+          StringEquals = {
+            "AWS:SourceArn" = aws_cloudfront_distribution.cdn.arn
+          }
+        }
+      }
+    ]
+  })
+}
+
 output "cloudfront_domain_name" {
   value = aws_cloudfront_distribution.cdn.domain_name
+}
+
+output "cloudfront_distribution_id" {
+  value = aws_cloudfront_distribution.cdn.id
 }
 
 output "alb_dns_name" {
@@ -127,8 +185,10 @@ output "alb_dns_name" {
 }
 
 variable "environment" { type = string }
+variable "s3_bucket_id" { type = string }
 variable "s3_bucket_domain" { type = string }
 variable "s3_bucket_arn" { type = string }
 variable "waf_web_acl_arn" { type = string }
 variable "vpc_id" { type = string }
+variable "vpc_cidr" { type = string }
 variable "public_subnet_ids" { type = list(string) }

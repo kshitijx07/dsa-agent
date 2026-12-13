@@ -13,6 +13,11 @@ output "cloudfront_domain_name" {
   value       = module.cloudfront_alb.cloudfront_domain_name
 }
 
+output "cloudfront_distribution_id" {
+  description = "AWS CloudFront Distribution ID for cache invalidation"
+  value       = module.cloudfront_alb.cloudfront_distribution_id
+}
+
 output "alb_dns_name" {
   description = "AWS Application Load Balancer DNS Name"
   value       = module.cloudfront_alb.alb_dns_name

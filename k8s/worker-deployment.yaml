@@ -6,6 +6,7 @@ metadata:
     app: dsa-ingestion-worker
 spec:
   replicas: 1
+  revisionHistoryLimit: 5
   selector:
     matchLabels:
       app: dsa-ingestion-worker
@@ -14,15 +15,22 @@ spec:
       labels:
         app: dsa-ingestion-worker
     spec:
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
         fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: dsa-ingestion-worker
-          image: 293693563278.dkr.ecr.us-east-1.amazonaws.com/dsa-swarm-app:latest
-          imagePullPolicy: Always
+          image: REPLACE_WITH_ECR_IMAGE_URI
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           command: ["node", "ingestion/worker.js"]
           envFrom:
             - secretRef:
@@ -32,6 +40,14 @@ spec:
               value: "production"
             - name: VECTOR_STORE_BACKEND
               value: "pgvector"
+            - name: GEMINI_EMBEDDING_MODEL
+              value: "gemini-embedding-001"
+            - name: EMBEDDING_DIMENSION
+              value: "768"
+            - name: AUTH_MODE
+              value: "required"
+            - name: AWS_REGION
+              value: "us-east-1"
           resources:
             requests:
               cpu: "100m"

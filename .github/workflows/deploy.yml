@@ -12,9 +12,13 @@ permissions:
   id-token: write
   contents: read
 
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   quality-and-eval:
-    name: Lint, Unit Tests, Adversarial Tests & RAG Eval Gate
+    name: Lint, Tests, Dependency Audit, Eval & Frontend Build
     runs-on: ubuntu-latest
 
     steps:
@@ -39,11 +43,18 @@ jobs:
       - name: Run Retrieval Evaluation Harness (Offline Mode)
         run: npm run eval -- --offline
 
-      - name: Audit Dependencies
-        run: npm audit --audit-level=high || true
+      - name: Audit Production Dependencies (Blocking on Critical)
+        run: npm audit --omit=dev --audit-level=critical
 
       - name: Build React SPA Bundle
         run: npm run build
+
+      - name: Upload Frontend Dist Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: dist/
+          retention-days: 3
 
   build-scan-deploy:
     name: Build, Scan & Deploy to AWS EKS & S3
@@ -55,67 +66,85 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Setup Node.js Environment
-        uses: actions/setup-node@v4
+      - name: Download Tested Frontend Bundle
+        uses: actions/download-artifact@v4
         with:
-          node-version: 22
-          cache: 'npm'
+          name: frontend-dist
+          path: dist/
 
-      - name: Install Dependencies & Build Frontend
+      - name: Validate Required Deployment Configuration
+        env:
+          AWS_ROLE_TO_ASSUME: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          S3_STATIC_BUCKET: ${{ vars.S3_STATIC_BUCKET }}
+          CLOUDFRONT_DISTRIBUTION_ID: ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}
         run: |
-          npm ci
-          npm run build
+          for v in AWS_ROLE_TO_ASSUME S3_STATIC_BUCKET CLOUDFRONT_DISTRIBUTION_ID; do
+            if [ -z "${!v}" ]; then
+              echo "Missing required secret/var: $v" >&2
+              exit 1
+            fi
+          done
 
       - name: Authenticate to AWS via IAM OIDC (No Static Keys)
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::293693563278:role/dsa-github-actions-role-prod
-          aws-region: us-east-1
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
 
       - name: Login to Amazon ECR
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build Docker Container Image
+      - name: Build Immutable Container Image
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           ECR_REPOSITORY: dsa-swarm-app
           IMAGE_TAG: ${{ github.sha }}
         run: |
           docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
-          docker tag $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPOSITORY:latest
 
       - name: Run Blocking Trivy Vulnerability Scan
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           image-ref: '${{ steps.login-ecr.outputs.registry }}/dsa-swarm-app:${{ github.sha }}'
           format: 'table'
           exit-code: '1'
           ignore-unfixed: true
-          severity: 'CRITICAL'
+          severity: 'CRITICAL,HIGH'
 
-      - name: Push Container Image to Amazon ECR
+      - name: Push Immutable Image Tag to Amazon ECR
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           ECR_REPOSITORY: dsa-swarm-app
           IMAGE_TAG: ${{ github.sha }}
         run: |
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
 
-      - name: Deploy Frontend React SPA to Amazon S3 & Invalidate CloudFront
+      - name: Update EKS Kubeconfig, Run DB Migrations & Rollout Backend Pods
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || 'dsa-swarm-eks-prod' }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+          IMAGE_URI: ${{ steps.login-ecr.outputs.registry }}/dsa-swarm-app:${{ github.sha }}
         run: |
-          aws s3 sync dist/ s3://dsa-swarm-static-prod-293693563278/ --delete
-          aws cloudfront create-invalidation --distribution-id E10V31ZIUBLQ3J --paths "/*"
-
-      - name: Update Amazon EKS Kubeconfig & Rollout Pod Deployments
-        run: |
-          aws eks update-kubeconfig --name dsa-swarm-eks-prod --region us-east-1
+          aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
+          kubectl delete job dsa-db-migrate --ignore-not-found
+          sed "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" k8s/migrate-job.yaml | kubectl apply -f -
+          kubectl wait --for=condition=complete job/dsa-db-migrate --timeout=180s
           kubectl apply -f k8s/deployment.yaml
           kubectl apply -f k8s/worker-deployment.yaml
           kubectl apply -f k8s/service.yaml
           kubectl apply -f k8s/hpa.yaml
           kubectl apply -f k8s/network-policy.yaml
-          kubectl set image deployment/dsa-swarm-api dsa-swarm-api=293693563278.dkr.ecr.us-east-1.amazonaws.com/dsa-swarm-app:${{ github.sha }}
-          kubectl set image deployment/dsa-ingestion-worker dsa-ingestion-worker=293693563278.dkr.ecr.us-east-1.amazonaws.com/dsa-swarm-app:${{ github.sha }}
+          kubectl set image deployment/dsa-swarm-api dsa-swarm-api="$IMAGE_URI"
+          kubectl set image deployment/dsa-ingestion-worker dsa-ingestion-worker="$IMAGE_URI"
           kubectl rollout status deployment/dsa-swarm-api --timeout=180s
+          kubectl rollout status deployment/dsa-ingestion-worker --timeout=180s
+
+      - name: Sync Frontend React SPA to S3 & Invalidate CloudFront
+        env:
+          S3_STATIC_BUCKET: ${{ vars.S3_STATIC_BUCKET }}
+          CLOUDFRONT_DISTRIBUTION_ID: ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}
+        run: |
+          aws s3 sync dist/ "s3://${S3_STATIC_BUCKET}/" --delete
+          aws cloudfront create-invalidation --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" --paths "/*"
