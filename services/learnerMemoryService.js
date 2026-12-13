@@ -1,4 +1,4 @@
-import { query as pgQuery } from '../db/pool.js';
+import { query as pgQuery, withTransaction } from '../db/pool.js';
 import { logger } from '../core/utils/logger.js';
 import { BoundedMap } from '../core/utils/boundedMap.js';
 
@@ -61,8 +61,11 @@ export function computeNextSpacedReview({ easeFactor = 2.5, intervalDays = 1, re
 }
 
 export class LearnerMemoryService {
-  constructor(dbQuery = pgQuery) {
+  constructor(dbQuery = pgQuery, deps = {}) {
     this.dbQuery = dbQuery;
+    // Real pool -> real transaction; an injected query function (tests) runs the same steps without one.
+    this.withTransaction =
+      deps.withTransaction || (dbQuery === pgQuery ? withTransaction : (fn) => fn({ query: dbQuery }));
     this.memoryByUser = new BoundedMap({ maxEntries: 1000 }); // userId -> topics (offline fallback only)
   }
 
@@ -79,6 +82,40 @@ export class LearnerMemoryService {
       this.memoryByUser.set(userId, new BoundedMap({ maxEntries: 200 }));
     }
     return this.memoryByUser.get(userId);
+  }
+
+  /** Next learner row for one topic, from the previous row (or a fresh start when there is none). */
+  _nextRow({ userId, topic, prev, solvedClean, bugClasses, effectiveQuality }) {
+    const p = prev || {};
+    const attempts = (Number(p.attempts) || 0) + 1;
+    const successes = (Number(p.successes) || 0) + solvedClean;
+    const bugCounts = { ...(p.bugCounts || {}) };
+    for (const b of bugClasses) bugCounts[b] = (bugCounts[b] || 0) + 1;
+    const recurringBugs = Object.entries(bugCounts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([k]) => k);
+    const sm2 = computeNextSpacedReview({
+      easeFactor: p.easeFactor ?? 2.5,
+      intervalDays: p.intervalDays ?? 1,
+      repetitions: p.repetitions ?? 0,
+      quality: effectiveQuality,
+    });
+    return {
+      userId,
+      topic,
+      attempts,
+      successes,
+      accuracy: Number((successes / attempts).toFixed(3)),
+      recurringBugs,
+      bugCounts,
+      easeFactor: sm2.easeFactor,
+      intervalDays: sm2.intervalDays,
+      repetitions: sm2.repetitions,
+      lastQuality: sm2.lastQuality,
+      nextReviewAt: sm2.nextReviewAt,
+      lastPracticedAt: new Date().toISOString(),
+    };
   }
 
   async recordInteraction({
@@ -106,98 +143,74 @@ export class LearnerMemoryService {
 
     const updated = [];
     const bucket = this._getMemoryBucket(userId);
+    const solvedClean = solved && bugClasses.length === 0 ? 1 : 0;
 
     for (const topic of normalizedTopics) {
-      const prevMem = bucket.get(topic) || {
-        userId,
-        topic,
-        attempts: 0,
-        successes: 0,
-        accuracy: 0,
-        recurringBugs: [],
-        bugCounts: {},
-        easeFactor: 2.5,
-        intervalDays: 1,
-        repetitions: 0,
-        lastQuality: 3,
-      };
-
-      const nextAttempts = prevMem.attempts + 1;
-      const nextSuccesses = prevMem.successes + (solved && bugClasses.length === 0 ? 1 : 0);
-      const nextAccuracy = Number((nextSuccesses / nextAttempts).toFixed(3));
-      const bugCounts = { ...(prevMem.bugCounts || {}) };
-      for (const b of bugClasses) {
-        bugCounts[b] = (bugCounts[b] || 0) + 1;
+      let nextRow;
+      try {
+        // The database is the source of truth: read the previous schedule under a row lock so a restart,
+        // another pod, or two reviews at once all continue the same schedule.
+        nextRow = await this.withTransaction(async (client) => {
+          // Make sure the row exists so FOR UPDATE has something to lock, even for a first review.
+          await client.query(
+            'INSERT INTO learner_topic_memory (user_id, topic) VALUES ($1, $2) ON CONFLICT (user_id, topic) DO NOTHING',
+            [userId, topic]
+          );
+          const res = await client.query(
+            `SELECT attempts, successes, bug_counts AS "bugCounts", ease_factor AS "easeFactor",
+                    interval_days AS "intervalDays", repetitions, last_quality AS "lastQuality"
+               FROM learner_topic_memory
+              WHERE user_id = $1 AND topic = $2
+              FOR UPDATE`,
+            [userId, topic]
+          );
+          const next = this._nextRow({ userId, topic, prev: res.rows?.[0], solvedClean, bugClasses, effectiveQuality });
+          await client.query(
+            `INSERT INTO learner_topic_memory (
+               user_id, topic, attempts, successes, accuracy, recurring_bugs, bug_counts,
+               ease_factor, interval_days, repetitions, last_quality, next_review_at, last_practiced_at
+             )
+             VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12::timestamptz, NOW())
+             ON CONFLICT (user_id, topic) DO UPDATE SET
+               attempts = EXCLUDED.attempts,
+               successes = EXCLUDED.successes,
+               accuracy = EXCLUDED.accuracy,
+               recurring_bugs = EXCLUDED.recurring_bugs,
+               bug_counts = EXCLUDED.bug_counts,
+               ease_factor = EXCLUDED.ease_factor,
+               interval_days = EXCLUDED.interval_days,
+               repetitions = EXCLUDED.repetitions,
+               last_quality = EXCLUDED.last_quality,
+               next_review_at = EXCLUDED.next_review_at,
+               last_practiced_at = NOW(),
+               updated_at = NOW()`,
+            [
+              userId,
+              topic,
+              next.attempts,
+              next.successes,
+              next.accuracy,
+              JSON.stringify(next.recurringBugs),
+              JSON.stringify(next.bugCounts),
+              next.easeFactor,
+              next.intervalDays,
+              next.repetitions,
+              next.lastQuality,
+              next.nextReviewAt,
+            ]
+          );
+          return { ...next, persisted: true };
+        });
+      } catch (err) {
+        // Offline fallback: keep working from this process's memory, but say so.
+        logger.warn({ event: 'learner_memory_db_write_failed', userId, topic, error: err.message });
+        nextRow = {
+          ...this._nextRow({ userId, topic, prev: bucket.get(topic), solvedClean, bugClasses, effectiveQuality }),
+          persisted: false,
+        };
       }
-      const recurringBugs = Object.entries(bugCounts)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 6)
-        .map(([k]) => k);
-
-      const sm2 = computeNextSpacedReview({
-        easeFactor: prevMem.easeFactor,
-        intervalDays: prevMem.intervalDays,
-        repetitions: prevMem.repetitions,
-        quality: effectiveQuality,
-      });
-
-      const nextRow = {
-        userId,
-        topic,
-        attempts: nextAttempts,
-        successes: nextSuccesses,
-        accuracy: nextAccuracy,
-        recurringBugs,
-        bugCounts,
-        easeFactor: sm2.easeFactor,
-        intervalDays: sm2.intervalDays,
-        repetitions: sm2.repetitions,
-        lastQuality: sm2.lastQuality,
-        nextReviewAt: sm2.nextReviewAt,
-        lastPracticedAt: new Date().toISOString(),
-      };
       bucket.set(topic, nextRow);
       updated.push(nextRow);
-
-      try {
-        await this.dbQuery(
-          `INSERT INTO learner_topic_memory (
-             user_id, topic, attempts, successes, accuracy, recurring_bugs, bug_counts,
-             ease_factor, interval_days, repetitions, last_quality, next_review_at, last_practiced_at
-           )
-           VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12::timestamptz, NOW())
-           ON CONFLICT (user_id, topic) DO UPDATE SET
-             attempts = learner_topic_memory.attempts + 1,
-             successes = learner_topic_memory.successes + $13,
-             accuracy = ROUND(((learner_topic_memory.successes + $13)::numeric / (learner_topic_memory.attempts + 1)), 3)::float,
-             recurring_bugs = EXCLUDED.recurring_bugs,
-             bug_counts = EXCLUDED.bug_counts,
-             ease_factor = EXCLUDED.ease_factor,
-             interval_days = EXCLUDED.interval_days,
-             repetitions = EXCLUDED.repetitions,
-             last_quality = EXCLUDED.last_quality,
-             next_review_at = EXCLUDED.next_review_at,
-             last_practiced_at = NOW(),
-             updated_at = NOW()`,
-          [
-            userId,
-            topic,
-            nextAttempts,
-            nextSuccesses,
-            nextAccuracy,
-            JSON.stringify(recurringBugs),
-            JSON.stringify(bugCounts),
-            sm2.easeFactor,
-            sm2.intervalDays,
-            sm2.repetitions,
-            sm2.lastQuality,
-            sm2.nextReviewAt,
-            solved && bugClasses.length === 0 ? 1 : 0,
-          ]
-        );
-      } catch {
-        // Non-fatal in unit tests / offline DB mode; memory map still updated
-      }
     }
 
     return updated;
@@ -220,7 +233,13 @@ export class LearnerMemoryService {
       bugClasses: [],
       quality: q,
     });
-    return rows[0] || null;
+    const row = rows[0] || null;
+    if (row && row.persisted === false) {
+      throw Object.assign(new Error('Your review could not be saved right now. Please try again in a moment.'), {
+        statusCode: 503,
+      });
+    }
+    return row;
   }
 
   async getLearnerProfile(userId) {
