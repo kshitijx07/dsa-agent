@@ -172,10 +172,28 @@ describe('Phase 3 & 8: API Route Matrix, Boundary Errors & Real MCP Stdio Protoc
       });
       assert.equal(quizRes.status, 200);
 
-      const ssrfImport = await fetch(`${base}/platforms/import`, {
+      const ssrfBody = JSON.stringify({ title: 'Internal', platform: 'external_url', sourceUrl: 'http://172.17.0.1:9000/secret' });
+
+      // Import requires login (Fix 1.5): logged-out callers are refused before anything else.
+      const anonImport = await fetch(`${base}/platforms/import`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: 'Internal', platform: 'external_url', sourceUrl: 'http://172.17.0.1:9000/secret' }),
+        body: ssrfBody,
+      });
+      assert.equal(anonImport.status, 401);
+
+      // Logged-in users still hit the SSRF guard: private/internal URLs are rejected with 400.
+      const importerReg = await fetch(`${base}/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'importer@dsa.dev', name: 'Importer', password: 'StrongPassword1!' }),
+      });
+      assert.equal(importerReg.status, 201);
+      const { token: importerToken } = await importerReg.json();
+      const ssrfImport = await fetch(`${base}/platforms/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${importerToken}` },
+        body: ssrfBody,
       });
       assert.equal(ssrfImport.status, 400);
     } finally {
