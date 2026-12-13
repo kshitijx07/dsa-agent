@@ -1,4 +1,5 @@
 import { BaseSourceConnector, normalizeSourceDocument } from './baseConnector.js';
+import { safeFetch } from '../../core/utils/safeFetch.js';
 
 const CODE_EXT_TO_LANG = {
   cpp: 'cpp',
@@ -41,7 +42,8 @@ export function parseGitHubRepoUrl(rawUrl) {
 export class GitHubRepoConnector extends BaseSourceConnector {
   constructor(sourceConfig, deps = {}) {
     super(sourceConfig);
-    this.fetchFn = deps.fetchFn || globalThis.fetch;
+    // GitHub hosts are fixed, so this is hardening: redirect checks and a size cap per file.
+    this.fetchFn = deps.fetchFn || ((url, opts = {}) => safeFetch(url, { headers: opts.headers, timeoutMs: 12000, maxBytes: 5 * 1024 * 1024 }));
   }
 
   async fetchDocuments() {

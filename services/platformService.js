@@ -2,23 +2,13 @@ import { query as pgQuery } from '../db/pool.js';
 import { cacheService } from './cacheService.js';
 import { evaluateInputGuardrail } from '../prompts/guardrails.js';
 import { logger } from '../core/utils/logger.js';
+import { assertPublicUrlSyntax } from '../core/utils/safeFetch.js';
 
 const CODEFORCES_API_BASE = 'https://codeforces.com/api';
-const BLOCKED_HOSTS = /^(localhost|127\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|0\.0\.0\.0|\[::1\]|\[f[cd]|\[fe80)/i;
-
 export function assertSafePublicHttpUrl(rawUrl) {
-  let parsed;
-  try {
-    parsed = new URL(String(rawUrl).trim());
-  } catch {
-    throw Object.assign(new Error('Invalid URL format.'), { statusCode: 400 });
-  }
-  if (!['http:', 'https:'].includes(parsed.protocol)) {
-    throw Object.assign(new Error('Unsupported URL protocol.'), { statusCode: 400 });
-  }
-  if (BLOCKED_HOSTS.test(parsed.hostname)) {
-    throw Object.assign(new Error(`Blocked non-public URL host: ${parsed.hostname}`), { statusCode: 400 });
-  }
+  // Same address rules as safeFetch (IPv4-mapped IPv6, CGNAT, link-local, credentials...). This URL is
+  // only stored, never fetched here; anything that fetches a URL must use safeFetch.
+  const parsed = assertPublicUrlSyntax(rawUrl);
   if (/leetcode\.com\/graphql/i.test(rawUrl)) {
     throw Object.assign(
       new Error('Undocumented LeetCode GraphQL endpoints are disallowed; provide a canonical problem page URL and statement.'),

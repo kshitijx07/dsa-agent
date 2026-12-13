@@ -1,6 +1,5 @@
 import { BaseSourceConnector, normalizeSourceDocument } from './baseConnector.js';
-
-const BLOCKED_PRIVATE_HOSTS = /^(localhost|127\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|0\.0\.0\.0|\[::1\]|\[f[cd]|\[fe80)/i;
+import { safeFetch, assertPublicUrlSyntax } from '../../core/utils/safeFetch.js';
 
 /**
  * Authorized external URL / curated JSON or Markdown dataset connector.
@@ -8,22 +7,23 @@ const BLOCKED_PRIVATE_HOSTS = /^(localhost|127\.|10\.|172\.(1[6-9]|2\d|3[01])\.|
  * and blocks SSRF private/metadata targets.
  */
 export class AuthorizedUrlConnector extends BaseSourceConnector {
+  constructor(sourceConfig, deps = {}) {
+    super(sourceConfig);
+    this.fetchFn = deps.fetchFn || safeFetch;
+  }
+
   async fetchDocuments() {
     const target = this.sourceConfig.uri;
-    const parsed = new URL(target);
-    if (!['http:', 'https:'].includes(parsed.protocol)) {
-      throw new Error(`Unsupported URL protocol: ${parsed.protocol}`);
-    }
-    if (BLOCKED_PRIVATE_HOSTS.test(parsed.hostname)) {
-      throw new Error(`Blocked non-public URL host: ${parsed.hostname}`);
-    }
+    const parsed = assertPublicUrlSyntax(target);
     if (/leetcode\.com\/graphql/i.test(target)) {
       throw new Error('Undocumented LeetCode GraphQL endpoints are disallowed; supply authorized problem metadata directly.');
     }
 
-    const res = await fetch(target, {
+    // safeFetch re-checks the resolved address at connect time and on every redirect; 5 MB cap.
+    const res = await this.fetchFn(target, {
       headers: { Accept: 'application/json, text/markdown, text/plain', 'User-Agent': 'dsa-intelligence-platform/3.0' },
-      signal: AbortSignal.timeout(10000),
+      timeoutMs: 10000,
+      maxBytes: 5 * 1024 * 1024,
     });
 
     if (!res.ok) {
