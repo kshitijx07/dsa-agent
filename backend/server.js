@@ -18,6 +18,20 @@ import { createApiRateLimiter } from './middleware/rateLimiter.js';
 import { ALLOWED_LANGUAGES } from '../execution/languages.js';
 import { listSupportedConnectors } from '../ingestion/connectors/registry.js';
 
+// Only these retrieval filters may come from a client. Identity (userId / owner)
+// is always taken from the authenticated session, never from the request body,
+// so any other key — including userId — is rejected with 400.
+const RetrievalFiltersSchema = z
+  .object({
+    docType: z.string().max(60).optional(),
+    language: z.string().max(30).optional(),
+    difficulty: z.enum(['easy', 'medium', 'hard']).optional(),
+    sourceType: z.string().max(60).optional(),
+    topics: z.array(z.string().max(80)).max(20).optional(),
+    visibility: z.enum(['shared', 'private']).optional(),
+  })
+  .strict();
+
 const ChatRequestSchema = z.object({
   question: z.string().min(1).max(8000),
   submittedCode: z.string().max(32000).optional().default(''),
@@ -28,7 +42,7 @@ const ChatRequestSchema = z.object({
   problemKey: z.string().max(120).nullable().optional().default(null),
   threadId: z.string().max(120).optional().default('default-thread'),
   retrievalMode: z.enum(['hybrid', 'dense', 'lexical']).optional().default('hybrid'),
-  filters: z.record(z.any()).optional().default({}),
+  filters: RetrievalFiltersSchema.optional().default({}),
   history: z.array(z.any()).optional().default([]),
   imageAttachment: z
     .object({
@@ -84,7 +98,7 @@ const McpQuerySchema = z.object({
   query: z.string().min(1).max(1000),
   topK: z.coerce.number().int().min(1).max(20).optional().default(5),
   mode: z.enum(['hybrid', 'dense', 'lexical']).optional().default('hybrid'),
-  filters: z.record(z.any()).optional().default({}),
+  filters: RetrievalFiltersSchema.optional().default({}),
 });
 
 const AnalyzeSchema = z.object({

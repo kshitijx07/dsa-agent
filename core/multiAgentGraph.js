@@ -467,9 +467,10 @@ export function createMultiAgentSwarm(deps = {}) {
     const primaryQuery = queries.join(' ');
 
     try {
+      // The authenticated userId is applied last so client filters can never override it.
       const mergedFilters = {
-        userId: state.userId || 'anonymous',
         ...(state.filters || {}),
+        userId: state.userId || 'anonymous',
       };
       if (!mergedFilters.language && state.language && state.language !== 'agnostic') {
         mergedFilters.language = state.language;

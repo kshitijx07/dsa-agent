@@ -242,9 +242,10 @@ export class DsaApplicationService {
       revealSolution: Boolean(revealSolution),
       executeCode: Boolean(executeCode),
       problemKey,
+      // The authenticated userId is applied last so client filters can never override it.
       filters: {
-        userId,
         ...filters,
+        userId,
       },
       retrievalMode,
       threadId,
@@ -361,7 +362,8 @@ export class DsaApplicationService {
     const start = Date.now();
     metricsService.inc('retrievalCalls');
 
-    const effectiveFilters = { userId, ...filters };
+    // The authenticated userId is applied last so client filters can never override it.
+    const effectiveFilters = { ...filters, userId };
     const cacheKey = `rag:${mode}:${topK}:${sha256(query + JSON.stringify(effectiveFilters))}`;
     const cached = await cacheService.get(cacheKey);
     if (cached) {
