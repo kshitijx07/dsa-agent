@@ -98,3 +98,14 @@ describe('Fix 6.3: mouse movement no longer re-renders the holiday scenes', () =
     assert.match(src, /var\(--tilt-x/);
   });
 });
+
+describe('Fix 6.4: each page is downloaded only when it is opened', () => {
+  it('App loads the five pages lazily, behind a loading placeholder', () => {
+    const app = readFileSync(new URL('../../src/App.jsx', import.meta.url), 'utf8');
+    for (const page of ['GeminiChatView', 'ProblemSolverWorkspace', 'KnowledgeExplorer', 'AuthPage', 'LandingPage']) {
+      assert.doesNotMatch(app, new RegExp(`^import ${page} from`, 'm'), `${page} is not in the first download`);
+      assert.match(app, new RegExp(`const ${page} = lazy\\(\\(\\) => import\\('./components/${page}'\\)\\)`), `${page} is lazy`);
+    }
+    assert.match(app, /<Suspense fallback=/);
+  });
+});

@@ -1,14 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import Header from './components/Header';
 import ErrorBoundary from './components/ErrorBoundary';
-import GeminiChatView from './components/GeminiChatView';
-import ProblemSolverWorkspace from './components/ProblemSolverWorkspace';
-import KnowledgeExplorer from './components/KnowledgeExplorer';
-import AuthPage from './components/AuthPage';
-import LandingPage from './components/LandingPage';
 import SnowfallOverlay from './components/SnowfallOverlay';
 import { authFetch, getStoredUser, getStoredToken, clearAuthSession, logoutRequest } from './utils/apiClient';
 import { X } from 'lucide-react';
+
+// Each page is a separate download, fetched the first time it is shown (keeps the first load small).
+const GeminiChatView = lazy(() => import('./components/GeminiChatView'));
+const ProblemSolverWorkspace = lazy(() => import('./components/ProblemSolverWorkspace'));
+const KnowledgeExplorer = lazy(() => import('./components/KnowledgeExplorer'));
+const AuthPage = lazy(() => import('./components/AuthPage'));
+const LandingPage = lazy(() => import('./components/LandingPage'));
+
+function PageLoading() {
+  return (
+    <div role="status" aria-live="polite" className="flex min-h-[60vh] items-center justify-center text-sm opacity-70">
+      Loading…
+    </div>
+  );
+}
 
 const SAMPLE_DSA_CARDS = [
   {
@@ -232,6 +242,7 @@ export default function App() {
 
       <main className="relative z-10">
         <ErrorBoundary>
+          <Suspense fallback={<PageLoading />}>
           {(!user || activeTab === 'landing' || activeTab === 'login' || activeTab === 'signup') ? (
             activeTab === 'login' || activeTab === 'signup' ? (
               <AuthPage
@@ -290,6 +301,7 @@ export default function App() {
               )}
             </>
           )}
+          </Suspense>
         </ErrorBoundary>
       </main>
 
