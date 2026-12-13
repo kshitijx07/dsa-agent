@@ -74,12 +74,23 @@ body {
   }
 }
 
-@keyframes auroraDrift {
+@keyframes auroraCurtain {
   0%, 100% {
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(-3%, 0, 0) skewY(-5deg) scaleY(1);
+    opacity: 0.72;
   }
   50% {
-    transform: translate3d(2%, -2%, 0) scale(1.06);
+    transform: translate3d(3%, -2%, 0) skewY(-3deg) scaleY(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes auroraShimmer {
+  0%, 100% {
+    transform: translate3d(2%, 0, 0) scaleX(1);
+  }
+  50% {
+    transform: translate3d(-3%, 1.5%, 0) scaleX(1.07);
   }
 }
 
@@ -92,8 +103,12 @@ body {
   }
 }
 
-.aurora-layer {
-  animation: auroraDrift 20s ease-in-out infinite;
+.aurora-curtain {
+  animation: auroraCurtain 16s ease-in-out infinite;
+}
+
+.aurora-shimmer {
+  animation: auroraShimmer 21s ease-in-out infinite;
 }
 
 .fairy-bulb-a {

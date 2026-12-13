@@ -14,10 +14,6 @@ import {
   RotateCw,
   Check,
   SlidersHorizontal,
-  TreePine,
-  Gift,
-  Snowflake,
-  Sparkles,
 } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 import {
@@ -653,14 +649,6 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
         <div className="flex-1 overflow-y-auto px-4 sm:px-6">
           {messages.length === 0 ? (
             <div className="h-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center pb-10 gap-5">
-              {/* Subtle Winter & Christmas Emblem Accent Row */}
-              <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] shadow-2xs backdrop-blur-xs">
-                <TreePine className="w-3.5 h-3.5 text-[#4FA89C]" />
-                <Sparkles className="w-3.5 h-3.5 text-[#E6C77A]" />
-                <Gift className="w-3.5 h-3.5 text-[#DF7E84]" />
-                <Snowflake className="w-3.5 h-3.5 text-[#80C9CB]" />
-              </div>
-
               <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--text-primary)]">
                 {firstName ? `Welcome back, ${firstName}` : 'Algorithmic clarity.'}
               </h1>
@@ -805,12 +793,33 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
           )}
         </div>
 
-        {/* Minimal Composer */}
-        <div className="px-4 sm:px-6 pb-5 pt-2">
-          <form
-            onSubmit={handleSendMessage}
-            className="max-w-3xl mx-auto rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[#80C9CB] px-4 py-3 transition-all shadow-sm"
-          >
+        {/* Minimal Composer with Settled Arctic Snow Deposit Cap */}
+        <div className="px-4 sm:px-6 pb-8 pt-2 relative z-10">
+          <div className="max-w-3xl mx-auto relative">
+            {/* Organic Snow Deposit Ridge resting cleanly on top of composer */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 800 16"
+              preserveAspectRatio="none"
+              className="pointer-events-none block w-[calc(100%-2.25rem)] mx-auto h-3 -mb-px"
+            >
+              <path
+                d="M0,16 Q25,8 62,12 T140,10 T225,12 T310,9 T405,12 T500,10 T595,12 T685,9 T755,12 T800,16 Z"
+                fill="currentColor"
+                className="text-[#E6F1F5] dark:text-[#DFECF0]"
+              />
+              {/* Tiny embedded festive pine & ornament artifact along right snow ridge */}
+              <g transform="translate(742, 0)" opacity="0.9">
+                <polygon points="5,0 1,9 9,9" fill="#4FA89C" />
+                <circle cx="5" cy="0" r="1.2" fill="#E6C77A" />
+              </g>
+              <circle cx="760" cy="7.5" r="2.1" fill="#DF7E84" />
+            </svg>
+
+            <form
+              onSubmit={handleSendMessage}
+              className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[#80C9CB] px-4 py-3 transition-all shadow-sm"
+            >
             {showCodeBox && (
               <textarea
                 value={submittedCode}
@@ -985,7 +994,8 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
                 <ArrowUp className="w-4 h-4" />
               </button>
             </div>
-          </form>
+            </form>
+          </div>
         </div>
       </div>
     </div>
