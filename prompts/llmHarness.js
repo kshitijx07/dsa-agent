@@ -380,8 +380,10 @@ export class LLMHarness {
       }
       tokens += res.tokens || 0;
       try {
-        const validated = schema.parse(extractJsonObject(res.text));
-        const missing = requiredFields.filter((f) => isEmptyField(validated[f]));
+        const raw = extractJsonObject(res.text);
+        const validated = schema.parse(raw);
+        // Check what the model actually wrote: schema defaults must not hide a missing key.
+        const missing = requiredFields.filter((f) => isEmptyField(raw?.[f]));
         if (missing.length > 0) throw new Error(`required fields are missing or empty: ${missing.join(', ')}`);
         return { data: validated, tokens, model: res.model };
       } catch (err) {

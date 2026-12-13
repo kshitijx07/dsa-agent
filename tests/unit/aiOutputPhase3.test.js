@@ -281,3 +281,62 @@ describe('Fix 3.2: prompts name the exact output fields', () => {
     });
   }
 });
+
+const { IntentClassificationSchema } = await import('../../prompts/schemas.js');
+
+describe('Fix 3.3: the intent classifier rejects wrong-shaped replies too', () => {
+  const INTENT_REQUIRED = ['intent', 'needsRetrieval', 'needsProblemSolver', 'needsCodeAnalysis', 'needsValidation'];
+  const callIntent = (h) =>
+    h.generateStructured({
+      contents: [{ role: 'user', parts: [{ text: 'q' }] }],
+      systemInstruction: 'sys',
+      schema: IntentClassificationSchema,
+      requiredFields: INTENT_REQUIRED,
+      fallbackValue: { intent: 'PROBLEM_SOLVING', needsProblemSolver: true },
+    });
+
+  it('a key the model left out counts as missing even when the schema has a default for it', async () => {
+    const h = scriptedHarness(['{"answer": "x"}', '{"answer": "x"}']);
+    const res = await callIntent(h);
+    assert.equal(h.calls.length, 2);
+    assert.equal(res.model, 'fallback-heuristic');
+    assert.equal(res.data.intent, 'PROBLEM_SOLVING');
+  });
+
+  it('false is a valid answer for a required yes/no field', async () => {
+    const reply = JSON.stringify({
+      intent: 'CONCEPTUAL_DSA',
+      needsRetrieval: true,
+      needsProblemSolver: false,
+      needsCodeAnalysis: false,
+      needsValidation: false,
+      confidence: 0.9,
+      reason: 'concept question',
+    });
+    const h = scriptedHarness([reply]);
+    const res = await callIntent(h);
+    assert.equal(h.calls.length, 1);
+    assert.equal(res.data.intent, 'CONCEPTUAL_DSA');
+  });
+
+  it('in the graph, a nonsense classifier reply no longer skips the problem solver', async () => {
+    const h = scriptedHarness(['{"answer": "x"}']);
+    const deps = fakeDeps({ streamParts: ['ok\n'] });
+    const realStructured = h.generateStructured.bind(h);
+    const llmHarness = {
+      ...deps.llmHarness,
+      generateStructured: (args) =>
+        args.schema === IntentClassificationSchema ? realStructured(args) : deps.llmHarness.generateStructured(args),
+    };
+    const swarm = createMultiAgentSwarm({ ...deps, llmHarness });
+    const result = await swarm.invoke({
+      userQuery: 'Solve two sum in python',
+      language: 'python',
+      threadId: 't4',
+      userId: 'u4',
+      traceId: 'tr4',
+    });
+    assert.equal(result.intentClassification.intent, 'PROBLEM_SOLVING');
+    assert.ok(result.problemSolution, 'problem solver must run');
+  });
+});

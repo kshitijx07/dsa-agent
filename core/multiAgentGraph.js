@@ -350,6 +350,7 @@ export function createMultiAgentSwarm(deps = {}) {
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       systemInstruction: tpl.system,
       schema: IntentClassificationSchema,
+      requiredFields: ['intent', 'needsRetrieval', 'needsProblemSolver', 'needsCodeAnalysis', 'needsValidation'],
       maxOutputTokens: 220,
       traceId: state.traceId,
       fallbackValue: fallback,
