@@ -16,6 +16,7 @@ import { wrapUntrustedBlock, neutralizePromptInjection } from '../prompts/contex
 import { evaluateInputGuardrail, scrubSensitiveOutput } from '../prompts/guardrails.js';
 import { CodeAnalysisSchema, ProblemSolutionSchema, MicroQuizSchema, EditorialSliceSchema } from '../prompts/schemas.js';
 import { executeInSandbox } from '../execution/sandboxRunner.js';
+import { logger } from '../core/utils/logger.js';
 import { getLanguageAdapter, ALLOWED_LANGUAGES } from '../execution/languages.js';
 import { cacheService, cosineSimilarity } from './cacheService.js';
 import { metricsService } from './metricsService.js';
@@ -786,6 +787,29 @@ export class DsaApplicationService {
   /**
    * 2. "Problems Like This" Similarity Recommender with difficulty progression ordering.
    */
+  /** Stores embeddings for a few problems that lack one, in the background (one run at a time). */
+  _scheduleEmbeddingBackfill(batchSize = 5) {
+    if (this.embeddingBackfill) return;
+    this.embeddingBackfill = new Promise((resolve) => setImmediate(resolve))
+      .then(async () => {
+        const missing = await pgQuery(
+          'SELECT problem_key, title, topics, statement FROM dsa_problems WHERE statement_embedding IS NULL ORDER BY created_at DESC LIMIT $1',
+          [batchSize]
+        );
+        for (const p of missing.rows) {
+          const vec = await this._embedQuerySafe(`${p.title} ${(p.topics || []).join(' ')} ${p.statement || ''}`);
+          await pgQuery('UPDATE dsa_problems SET statement_embedding = $2::vector WHERE problem_key = $1', [
+            p.problem_key,
+            `[${vec.join(',')}]`,
+          ]);
+        }
+      })
+      .catch((err) => logger.warn({ event: 'problem_embedding_backfill_failed', error: err.message }))
+      .finally(() => {
+        this.embeddingBackfill = null;
+      });
+  }
+
   async findSimilarProblems({ problemKey, targetStatement = '', topics = [], difficulty = 'medium', limit = 3 }) {
     const rankMap = { easy: 1, medium: 2, hard: 3 };
     const currentRank = rankMap[String(difficulty || 'medium').toLowerCase()] || 2;
@@ -793,34 +817,26 @@ export class DsaApplicationService {
     const queryVec = await this._embedQuerySafe(queryText);
 
     try {
+      // Nearest problems by stored embedding (whole table, pgvector), plus problems that have no embedding
+      // yet but share a topic. No embedding calls per candidate while the user waits.
       const res = await pgQuery(
-        `SELECT problem_key, title, source_platform, source_url, difficulty, rating, topics, statement, statement_embedding
-         FROM dsa_problems
-         WHERE problem_key <> $1
-         LIMIT 50`,
-        [problemKey]
+        `(SELECT problem_key, title, source_platform, source_url, difficulty, topics,
+                 1 - (statement_embedding <=> $2::vector) AS sem_sim
+            FROM dsa_problems
+           WHERE problem_key <> $1 AND statement_embedding IS NOT NULL
+           ORDER BY statement_embedding <=> $2::vector
+           LIMIT 20)
+         UNION ALL
+         (SELECT problem_key, title, source_platform, source_url, difficulty, topics, NULL AS sem_sim
+            FROM dsa_problems
+           WHERE problem_key <> $1 AND statement_embedding IS NULL AND topics ?| $3::text[]
+           LIMIT 20)`,
+        [problemKey, `[${queryVec.join(',')}]`, (topics || []).map(String)]
       );
-      const candidates = res.rows || [];
+      if (res.rows.some((r) => r.sem_sim === null)) this._scheduleEmbeddingBackfill();
       const scored = [];
-      for (const p of candidates) {
-        let pVec = null;
-        if (typeof p.statement_embedding === 'string' && p.statement_embedding.startsWith('[')) {
-          try {
-            pVec = p.statement_embedding.slice(1, -1).split(',').map(Number);
-          } catch {
-            pVec = null;
-          }
-        } else if (Array.isArray(p.statement_embedding)) {
-          pVec = p.statement_embedding;
-        }
-        if (!pVec || pVec.length !== queryVec.length) {
-          pVec = await this._embedQuerySafe(`${p.title} ${(p.topics || []).join(' ')} ${p.statement || ''}`);
-          pgQuery('UPDATE dsa_problems SET statement_embedding = $2::vector WHERE problem_key = $1', [
-            p.problem_key,
-            `[${pVec.join(',')}]`,
-          ]).catch(() => {});
-        }
-        const semSim = cosineSimilarity(queryVec, pVec);
+      for (const p of res.rows || []) {
+        const semSim = Number.isFinite(Number(p.sem_sim)) && p.sem_sim !== null ? Number(p.sem_sim) : 0;
         const sharedTopics = (p.topics || []).filter((t) => (topics || []).includes(t)).length;
         const pRank = rankMap[String(p.difficulty || 'medium').toLowerCase()] || 2;
         const stepUpBoost = pRank >= currentRank && pRank <= currentRank + 1 ? 0.06 : 0;
