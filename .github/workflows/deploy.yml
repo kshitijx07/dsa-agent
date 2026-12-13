@@ -99,7 +99,22 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
+      # ECR tags are immutable: on a re-run of the same commit the image is already pushed (and was
+      # scanned before the push), so skip build/scan/push instead of failing on the push.
+      - name: Check Whether This Commit's Image Is Already in ECR
+        id: check-image
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          if aws ecr describe-images --repository-name dsa-swarm-app --image-ids imageTag="$IMAGE_TAG" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Image $IMAGE_TAG already in ECR; reusing it."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build Immutable Container Image
+        if: steps.check-image.outputs.exists != 'true'
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           ECR_REPOSITORY: dsa-swarm-app
@@ -108,6 +123,7 @@ jobs:
           docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
 
       - name: Run Blocking Trivy Vulnerability Scan
+        if: steps.check-image.outputs.exists != 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: '${{ steps.login-ecr.outputs.registry }}/dsa-swarm-app:${{ github.sha }}'
@@ -117,6 +133,7 @@ jobs:
           severity: 'CRITICAL,HIGH'
 
       - name: Push Immutable Image Tag to Amazon ECR
+        if: steps.check-image.outputs.exists != 'true'
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           ECR_REPOSITORY: dsa-swarm-app

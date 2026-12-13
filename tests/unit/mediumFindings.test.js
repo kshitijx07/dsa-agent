@@ -41,3 +41,18 @@ describe('M2: a model call that stops answering is timed out', () => {
     await assert.rejects(llm.generate({ contents: [] }), /timed out/);
   });
 });
+
+describe('M4: re-running a deploy of the same commit does not fail on the ECR push', () => {
+  it('build, scan and push are skipped when the image tag already exists', async () => {
+    const { readFileSync } = await import('node:fs');
+    const wf = readFileSync(new URL('../../.github/workflows/deploy.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    assert.match(wf, /id: check-image[\s\S]*aws ecr describe-images --repository-name dsa-swarm-app --image-ids imageTag="\$IMAGE_TAG"/);
+    for (const step of ['Build Immutable Container Image', 'Run Blocking Trivy Vulnerability Scan', 'Push Immutable Image Tag to Amazon ECR']) {
+      assert.match(wf, new RegExp(`- name: ${step}\\n\\s+if: steps\\.check-image\\.outputs\\.exists != 'true'`), step);
+    }
+    assert.ok(wf.indexOf('id: check-image') < wf.indexOf('- name: Build Immutable Container Image'));
+    // Without this permission the check would silently say "not there" and the push would fail again.
+    const iam = readFileSync(new URL('../../terraform/modules/iam_oidc/main.tf', import.meta.url), 'utf8');
+    assert.match(iam, /"ecr:DescribeImages"/);
+  });
+});
