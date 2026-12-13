@@ -14,6 +14,10 @@ import {
   RotateCw,
   Check,
   SlidersHorizontal,
+  TreePine,
+  Gift,
+  Snowflake,
+  Sparkles,
 } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 import {
@@ -649,6 +653,14 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
         <div className="flex-1 overflow-y-auto px-4 sm:px-6">
           {messages.length === 0 ? (
             <div className="h-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center pb-10 gap-5">
+              {/* Subtle Winter & Christmas Emblem Accent Row */}
+              <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] shadow-2xs backdrop-blur-xs">
+                <TreePine className="w-3.5 h-3.5 text-[#4FA89C]" />
+                <Sparkles className="w-3.5 h-3.5 text-[#E6C77A]" />
+                <Gift className="w-3.5 h-3.5 text-[#DF7E84]" />
+                <Snowflake className="w-3.5 h-3.5 text-[#80C9CB]" />
+              </div>
+
               <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--text-primary)]">
                 {firstName ? `Welcome back, ${firstName}` : 'Algorithmic clarity.'}
               </h1>

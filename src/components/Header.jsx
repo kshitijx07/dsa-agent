@@ -18,8 +18,38 @@ export default function Header({
   ];
 
   return (
-    <header className="sticky top-0 z-40 h-14 bg-[var(--bg-canvas)]/90 backdrop-blur-md border-b border-[var(--border-subtle)] transition-colors duration-200">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-3">
+    <header className="sticky top-0 z-40 h-14 bg-[var(--bg-canvas)]/90 backdrop-blur-md border-b border-[var(--border-subtle)] transition-colors duration-200 relative overflow-hidden">
+      {/* Delicate Mini Fairy Light Garland along top border */}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 1200 18"
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute top-0 left-0 w-full h-3.5 opacity-80"
+      >
+        <path
+          d="M0,2 Q75,11 150,2 T300,2 T450,2 T600,2 T750,2 T900,2 T1050,2 T1200,2"
+          fill="none"
+          stroke={darkMode ? 'rgba(188,199,200,0.22)' : 'rgba(83,93,94,0.18)'}
+          strokeWidth="1"
+        />
+        {[
+          { x: 75, y: 7, color: '#80C9CB', cls: 'fairy-bulb-a' },
+          { x: 225, y: 7, color: '#E6C77A', cls: 'fairy-bulb-b' },
+          { x: 375, y: 7, color: '#DF7E84', cls: 'fairy-bulb-c' },
+          { x: 525, y: 7, color: '#80C9CB', cls: 'fairy-bulb-b' },
+          { x: 675, y: 7, color: '#63B3A8', cls: 'fairy-bulb-a' },
+          { x: 825, y: 7, color: '#E6C77A', cls: 'fairy-bulb-c' },
+          { x: 975, y: 7, color: '#DF7E84', cls: 'fairy-bulb-a' },
+          { x: 1125, y: 7, color: '#80C9CB', cls: 'fairy-bulb-b' },
+        ].map((b) => (
+          <g key={b.x} className={b.cls}>
+            <circle cx={b.x} cy={b.y} r="4.2" fill={b.color} fillOpacity="0.22" />
+            <circle cx={b.x} cy={b.y} r="2.1" fill={b.color} />
+          </g>
+        ))}
+      </svg>
+
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-3 relative z-10">
         <button
           type="button"
           onClick={() => setActiveTab('chat')}

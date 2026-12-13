@@ -74,6 +74,38 @@ body {
   }
 }
 
+@keyframes auroraDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(2%, -2%, 0) scale(1.06);
+  }
+}
+
+@keyframes bulbTwinkle {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.aurora-layer {
+  animation: auroraDrift 20s ease-in-out infinite;
+}
+
+.fairy-bulb-a {
+  animation: bulbTwinkle 2.6s ease-in-out infinite;
+}
+.fairy-bulb-b {
+  animation: bulbTwinkle 3.2s ease-in-out 0.9s infinite;
+}
+.fairy-bulb-c {
+  animation: bulbTwinkle 2.9s ease-in-out 1.6s infinite;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
