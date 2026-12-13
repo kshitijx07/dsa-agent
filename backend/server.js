@@ -29,6 +29,29 @@ const ChatRequestSchema = z.object({
   retrievalMode: z.enum(['hybrid', 'dense', 'lexical']).optional().default('hybrid'),
   filters: z.record(z.any()).optional().default({}),
   history: z.array(z.any()).optional().default([]),
+  imageAttachment: z
+    .object({
+      mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+      dataBase64: z.string().min(16).max(4000000),
+      fileName: z.string().max(120).optional(),
+    })
+    .nullable()
+    .optional()
+    .default(null),
+});
+
+const NoteUploadSchema = z.object({
+  title: z.string().max(200).optional().default(''),
+  fileName: z.string().min(1).max(160),
+  contentText: z.string().max(2000000).optional().default(''),
+  contentBase64: z.string().max(3500000).optional().default(''),
+  language: z.enum(['cpp', 'java', 'python', 'javascript', 'agnostic']).optional().default('agnostic'),
+  topics: z.array(z.string().max(60)).max(12).optional().default([]),
+});
+
+const LearnerReviewSchema = z.object({
+  topic: z.string().min(1).max(80),
+  quality: z.coerce.number().int().min(0).max(5).default(4),
 });
 
 const McpQuerySchema = z.object({
@@ -227,7 +250,13 @@ export function createApp(service = dsaService, deps = {}) {
         ...payload,
         userId: req.user?.id || 'anonymous',
         traceId: req.traceId,
-        onEvent: (evt) => writeEvent('agent_progress', evt),
+        onEvent: (evt) => {
+          if (evt?.type === 'token') {
+            writeEvent('token', { traceId: req.traceId, delta: evt.delta });
+          } else {
+            writeEvent('agent_progress', evt);
+          }
+        },
       });
       writeEvent('complete', result);
       res.end();
@@ -318,8 +347,72 @@ export function createApp(service = dsaService, deps = {}) {
   apiRouter.post('/mcp/query', async (req, res, next) => {
     try {
       const payload = McpQuerySchema.parse(req.body);
-      const result = await service.queryKnowledgeBase({ ...payload, traceId: req.traceId });
+      const result = await service.queryKnowledgeBase({
+        ...payload,
+        userId: req.user?.id || 'anonymous',
+        traceId: req.traceId,
+      });
       res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // User-Scoped "Bring Your Own Notes" Private RAG APIs
+  apiRouter.get('/notes', requireAuth, async (req, res, next) => {
+    try {
+      const notes = await service.listPersonalNotes(req.user.id);
+      res.json({ notes });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/notes/upload', requireAuth, async (req, res, next) => {
+    try {
+      const payload = NoteUploadSchema.parse(req.body || {});
+      const result = await service.uploadPersonalNote({
+        ...payload,
+        userId: req.user.id,
+        traceId: req.traceId,
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.delete('/notes/:documentId', requireAuth, async (req, res, next) => {
+    try {
+      const result = await service.deletePersonalNote({
+        documentId: req.params.documentId,
+        userId: req.user.id,
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Long-Term Learner Memory & Spaced Repetition Scheduler APIs
+  apiRouter.get('/learner/memory', requireAuth, async (req, res, next) => {
+    try {
+      const profile = await service.getLearnerMemory(req.user.id);
+      res.json(profile);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/learner/review', requireAuth, async (req, res, next) => {
+    try {
+      const payload = LearnerReviewSchema.parse(req.body || {});
+      const updated = await service.submitLearnerReview({
+        userId: req.user.id,
+        topic: payload.topic,
+        quality: payload.quality,
+      });
+      res.json({ review: updated });
     } catch (err) {
       next(err);
     }

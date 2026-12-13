@@ -30,6 +30,7 @@ export function buildAgentContext({
   language = 'python',
   retrievedChunks = [],
   conversationSummary = '',
+  learnerProfileText = '',
   toolOutputs = {},
   maxChars = config.retrievalMaxContextChars,
 } = {}) {
@@ -56,6 +57,10 @@ export function buildAgentContext({
 
   if (conversationSummary) {
     pushSection('Conversation Summary', neutralizePromptInjection(conversationSummary));
+  }
+
+  if (learnerProfileText) {
+    pushSection('Learner Mastery & Recurring Pitfalls', neutralizePromptInjection(learnerProfileText));
   }
 
   // Deduplicate retrieved chunks by citationId and expand parent sections when budget allows

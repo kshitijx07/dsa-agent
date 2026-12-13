@@ -9,6 +9,10 @@ class MetricsService {
       tokensConsumed: 0,
       sandboxExecutions: 0,
       mcpToolCalls: 0,
+      semanticCacheHits: 0,
+      exactCacheHits: 0,
+      visionRequests: 0,
+      privateNotesIndexed: 0,
     };
     this.latenciesMs = {
       retrieval: [],

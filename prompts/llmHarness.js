@@ -110,8 +110,22 @@ export class LLMHarness {
       messages.push({ role: 'system', content: systemInstruction });
     }
     for (const msg of contents) {
-      const text = (msg.parts || []).map((p) => p.text || '').join('\n');
-      messages.push({ role: msg.role === 'model' ? 'assistant' : 'user', content: text });
+      const parts = msg.parts || [];
+      const hasInlineImage = parts.some((p) => p.inlineData);
+      if (hasInlineImage) {
+        const contentArr = parts.map((p) =>
+          p.inlineData
+            ? {
+                type: 'image_url',
+                image_url: { url: `data:${p.inlineData.mimeType};base64,${p.inlineData.data}` },
+              }
+            : { type: 'text', text: p.text || '' }
+        );
+        messages.push({ role: msg.role === 'model' ? 'assistant' : 'user', content: contentArr });
+      } else {
+        const text = parts.map((p) => p.text || '').join('\n');
+        messages.push({ role: msg.role === 'model' ? 'assistant' : 'user', content: text });
+      }
     }
 
     const res = await fetch(`${config.openaiCompatibleBaseUrl.replace(/\/$/, '')}/chat/completions`, {
@@ -190,6 +204,122 @@ export class LLMHarness {
     this.usageTotals.failures += 1;
     this.breaker.recordFailure();
     throw lastError || new Error('All LLM provider attempts failed');
+  }
+
+  async _callGeminiStream({ model, contents, systemInstruction, maxOutputTokens = 1600, temperature = 0.2, onToken }) {
+    if (this.rotator.keys.length === 0) {
+      throw new Error('GEMINI_API_KEY is not configured.');
+    }
+
+    const { key, index } = this.rotator.next();
+    const ai = new GoogleGenAI({ apiKey: key });
+    const deadline = Date.now() + this.timeoutMs;
+
+    try {
+      const stream = await ai.models.generateContentStream({
+        model,
+        contents,
+        config: {
+          systemInstruction,
+          maxOutputTokens,
+          temperature,
+        },
+      });
+
+      let fullText = '';
+      let tokens = 0;
+      for await (const chunk of stream) {
+        if (Date.now() > deadline) {
+          throw new Error(`LLM stream timed out after ${this.timeoutMs}ms`);
+        }
+        const delta = chunk?.text || '';
+        if (delta) {
+          fullText += delta;
+          if (typeof onToken === 'function') {
+            onToken(delta);
+          }
+        }
+        if (chunk?.usageMetadata?.totalTokenCount) {
+          tokens = chunk.usageMetadata.totalTokenCount;
+        }
+      }
+
+      this.usageTotals.calls += 1;
+      this.usageTotals.tokens += tokens;
+      return {
+        text: fullText,
+        tokens,
+        model,
+        provider: 'gemini',
+        keyIndex: index,
+      };
+    } catch (err) {
+      err.keyIndex = index;
+      throw err;
+    }
+  }
+
+  async generateStream({ contents, systemInstruction, maxOutputTokens = 1600, temperature = 0.2, traceId = 'N/A', onToken }) {
+    if (!this.breaker.canExecute()) {
+      throw new Error('LLM CircuitBreaker is OPEN due to repeated upstream failures.');
+    }
+
+    const models = [this.primaryModel, this.fallbackModel].filter(Boolean);
+    let lastError;
+
+    for (let attempt = 1; attempt <= this.maxRetries; attempt += 1) {
+      const model = models[(attempt - 1) % models.length];
+      let emittedAny = false;
+      try {
+        const result = await this._callGeminiStream({
+          model,
+          contents,
+          systemInstruction,
+          maxOutputTokens,
+          temperature,
+          onToken: (delta) => {
+            emittedAny = true;
+            if (typeof onToken === 'function') onToken(delta);
+          },
+        });
+        this.breaker.recordSuccess();
+        return result;
+      } catch (err) {
+        lastError = err;
+        // If partial tokens were already streamed to client, avoid retrying a second divergent answer
+        if (emittedAny) {
+          this.usageTotals.failures += 1;
+          throw err;
+        }
+        const msg = err?.message || String(err);
+        const isRateLimit = err?.status === 429 || msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
+        logger.warn({ event: 'llm_stream_attempt_failed', traceId, attempt, model, isRateLimit, error: msg });
+        if (isRateLimit) {
+          const match = msg.match(/retry in ([0-9.]+)s/i);
+          const cooldownMs = match?.[1] ? Math.min(60000, Math.ceil(parseFloat(match[1])) * 1000 + 1000) : 20000;
+          this.rotator.markRateLimited(err.keyIndex ?? -1, cooldownMs, 'llm_429');
+        }
+        if (attempt < this.maxRetries) {
+          const waitMs = isRateLimit && this.rotator.keys.length > 1 ? 250 : Math.min(4000, 600 * attempt);
+          await new Promise((r) => setTimeout(r, waitMs));
+        }
+      }
+    }
+
+    if (config.openaiCompatibleBaseUrl && config.openaiCompatibleApiKey) {
+      try {
+        const fallback = await this._callOpenAICompatible({ contents, systemInstruction, maxOutputTokens, temperature });
+        if (fallback.text && typeof onToken === 'function') onToken(fallback.text);
+        this.breaker.recordSuccess();
+        return fallback;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    this.usageTotals.failures += 1;
+    this.breaker.recordFailure();
+    throw lastError || new Error('All LLM stream provider attempts failed');
   }
 
   async generateStructured({ contents, systemInstruction, schema, maxOutputTokens = 900, traceId = 'N/A', fallbackValue = null }) {

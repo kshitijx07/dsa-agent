@@ -76,7 +76,9 @@ const ConfigSchema = z.object({
   apiAuthKeys: z.array(z.string()).default([]),
   rateLimitWindowMs: z.coerce.number().int().positive().default(60000),
   rateLimitMaxRequests: z.coerce.number().int().positive().default(60),
-  requestBodyLimit: z.string().default('512kb'),
+  requestBodyLimit: z.string().default('4mb'),
+  semanticCacheSimilarityThreshold: z.coerce.number().min(0.5).max(1).default(0.94),
+  semanticCacheTtlSeconds: z.coerce.number().int().positive().default(600),
 });
 
 function parseList(raw) {
@@ -152,6 +154,8 @@ export function loadConfig(env = process.env) {
     rateLimitWindowMs: env.RATE_LIMIT_WINDOW_MS,
     rateLimitMaxRequests: env.RATE_LIMIT_MAX_REQUESTS,
     requestBodyLimit: env.REQUEST_BODY_LIMIT,
+    semanticCacheSimilarityThreshold: env.SEMANTIC_CACHE_THRESHOLD,
+    semanticCacheTtlSeconds: env.SEMANTIC_CACHE_TTL_SECONDS,
   });
 
   return Object.freeze(parsed);

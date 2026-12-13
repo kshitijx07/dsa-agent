@@ -10,6 +10,7 @@ import {
   QueryPlanSchema,
   ProblemSolutionSchema,
   CodeAnalysisSchema,
+  VisionExtractionSchema,
   verifyCitations,
 } from '../prompts/schemas.js';
 import { executeInSandbox } from '../execution/sandboxRunner.js';
@@ -44,6 +45,10 @@ export const SwarmState = Annotation.Root({
   citations: Annotation({ reducer: (_x, y) => y ?? _x, default: () => [] }),
   conversationSummary: Annotation({ reducer: (_x, y) => y ?? _x, default: () => '' }),
   history: Annotation({ reducer: (_x, y) => y ?? _x, default: () => [] }),
+  imageAttachment: Annotation({ reducer: (_x, y) => y ?? _x, default: () => null }),
+  visionExtraction: Annotation({ reducer: (_x, y) => y ?? _x, default: () => null }),
+  learnerProfileText: Annotation({ reducer: (_x, y) => y ?? _x, default: () => '' }),
+  privateNoteCandidates: Annotation({ reducer: (_x, y) => y ?? _x, default: () => [] }),
 
   cumulativeTokens: Annotation({ reducer: (x, y) => (x || 0) + (y || 0), default: () => 0 }),
   modelCalls: Annotation({ reducer: (x, y) => (x || 0) + (y || 0), default: () => 0 }),
@@ -126,9 +131,22 @@ export function createMultiAgentSwarm(deps = {}) {
     }
   };
 
+  const emitStart = (traceId, node, label = '') => {
+    if (typeof onEvent === 'function') {
+      onEvent({ type: 'node_start', traceId, node, label });
+    }
+  };
+
+  const emitToken = (traceId, delta) => {
+    if (typeof onEvent === 'function' && delta) {
+      onEvent({ type: 'token', traceId, delta });
+    }
+  };
+
   // 0. Input Security, Privacy & Domain Guardrail Node
   async function inputGuardrailNode(state) {
     const start = Date.now();
+    emitStart(state.traceId, 'inputGuardrail', 'Checking input guardrails');
     const evaluation = evaluateInputGuardrail({
       query: state.userQuery,
       submittedCode: state.submittedCode,
@@ -198,9 +216,99 @@ export function createMultiAgentSwarm(deps = {}) {
     };
   }
 
+  // 0.5 Multimodal Vision Extraction Node (Whiteboard / DP Table / Graph Diagram / Screenshot)
+  async function visionExtractorNode(state) {
+    const start = Date.now();
+    if (!state.imageAttachment?.dataBase64) {
+      return { agentTrace: [{ node: 'visionExtractor', durationMs: 0, status: 'SKIPPED' }] };
+    }
+
+    emitStart(state.traceId, 'visionExtractor', 'Extracting problem & diagram from image');
+    const fallbackVision = {
+      extractedProblem: neutralizePromptInjection(state.userQuery || 'Visual DSA diagram attached.'),
+      dataStructureType: 'diagram',
+      nodesOrDimensions: '',
+      constraints: [],
+      recurrenceOrRelations: '',
+      suggestedTopics: ['graphs', 'dynamic-programming'],
+      retrievalQueries: [neutralizePromptInjection(state.userQuery).slice(0, 160) || 'graph dynamic programming'],
+    };
+
+    if (checkBudgetExceeded(state) || config.geminiApiKeys.length === 0) {
+      emitStep(state.traceId, 'visionExtractor', { status: 'FALLBACK' });
+      return {
+        visionExtraction: fallbackVision,
+        agentTrace: [{ node: 'visionExtractor', durationMs: Date.now() - start, status: 'FALLBACK' }],
+      };
+    }
+
+    const tpl = getPromptTemplate('vision_extractor');
+    const res = await llm.generateStructured({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `User prompt alongside image: ${wrapUntrustedBlock('query', state.userQuery || 'Analyze this DSA problem or diagram.')}`,
+            },
+            {
+              inlineData: {
+                mimeType: state.imageAttachment.mimeType,
+                data: state.imageAttachment.dataBase64,
+              },
+            },
+          ],
+        },
+      ],
+      systemInstruction: tpl.system,
+      schema: VisionExtractionSchema,
+      maxOutputTokens: 700,
+      traceId: state.traceId,
+      fallbackValue: fallbackVision,
+    });
+
+    const sanitizedVision = {
+      ...res.data,
+      extractedProblem: neutralizePromptInjection(res.data.extractedProblem || ''),
+      recurrenceOrRelations: neutralizePromptInjection(res.data.recurrenceOrRelations || ''),
+      constraints: (res.data.constraints || []).map((c) => neutralizePromptInjection(c)),
+    };
+
+    const mergedQueryParts = [
+      state.userQuery,
+      sanitizedVision.extractedProblem ? `[Visual Context]: ${sanitizedVision.extractedProblem}` : '',
+      sanitizedVision.dataStructureType && sanitizedVision.dataStructureType !== 'unknown'
+        ? `[Structure]: ${sanitizedVision.dataStructureType} ${sanitizedVision.nodesOrDimensions}`
+        : '',
+      sanitizedVision.recurrenceOrRelations ? `[Relations]: ${sanitizedVision.recurrenceOrRelations}` : '',
+      sanitizedVision.constraints?.length ? `[Constraints]: ${sanitizedVision.constraints.join('; ')}` : '',
+    ].filter(Boolean);
+
+    emitStep(state.traceId, 'visionExtractor', {
+      dataStructureType: sanitizedVision.dataStructureType,
+      topics: sanitizedVision.suggestedTopics,
+    });
+
+    return {
+      visionExtraction: sanitizedVision,
+      userQuery: mergedQueryParts.join('\n'),
+      cumulativeTokens: res.tokens,
+      modelCalls: res.tokens > 0 ? 1 : 0,
+      agentTrace: [
+        {
+          node: 'visionExtractor',
+          durationMs: Date.now() - start,
+          status: 'SUCCESS',
+          dataStructureType: sanitizedVision.dataStructureType,
+        },
+      ],
+    };
+  }
+
   // 1. Intent Classifier Node
   async function intentClassifierNode(state) {
     const start = Date.now();
+    emitStart(state.traceId, 'intentClassifier', 'Classifying intent');
     const fallback = heuristicIntentFallback(state);
 
     if (checkBudgetExceeded(state) || config.geminiApiKeys.length === 0) {
@@ -256,6 +364,7 @@ export function createMultiAgentSwarm(deps = {}) {
   // 2. Query Understanding & Planning Node
   async function queryPlannerNode(state) {
     const start = Date.now();
+    emitStart(state.traceId, 'queryPlanner', 'Planning retrieval & constraints');
     const fallbackPlan = {
       problemSummary: neutralizePromptInjection(state.userQuery),
       constraints: [],
@@ -312,9 +421,12 @@ export function createMultiAgentSwarm(deps = {}) {
   // 3. Hybrid Retrieval Agent Node (pgvector + PostgreSQL FTS + RRF + Parent Expansion)
   async function retrievalAgentNode(state) {
     const start = Date.now();
+    emitStart(state.traceId, 'retrievalAgent', 'Searching hybrid pgvector + FTS index');
     const queries = state.queryPlan?.retrievalQueries?.length
       ? state.queryPlan.retrievalQueries
-      : [state.userQuery];
+      : state.visionExtraction?.retrievalQueries?.length
+        ? state.visionExtraction.retrievalQueries
+        : [state.userQuery];
     const primaryQuery = queries.join(' ');
 
     try {
@@ -324,17 +436,39 @@ export function createMultiAgentSwarm(deps = {}) {
       }
 
       const mergedFilters = {
+        userId: state.userId || 'anonymous',
         ...(state.filters || {}),
       };
       if (!mergedFilters.language && state.language && state.language !== 'agnostic') {
         mergedFilters.language = state.language;
       }
 
-      const chunks = await vectorStore.hybridSearch(primaryQuery, queryVector, {
-        mode: state.retrievalMode || 'hybrid',
-        filters: mergedFilters,
-        finalTopK: config.retrievalFinalTopK,
-      });
+      let chunks = [];
+      try {
+        chunks = await vectorStore.hybridSearch(primaryQuery, queryVector, {
+          mode: state.retrievalMode || 'hybrid',
+          filters: mergedFilters,
+          finalTopK: config.retrievalFinalTopK,
+        });
+      } catch (dbErr) {
+        if (!Array.isArray(state.privateNoteCandidates) || state.privateNoteCandidates.length === 0) {
+          throw dbErr;
+        }
+      }
+
+      // Merge any tenant-scoped offline private note candidates when running without DB or alongside PG
+      if (Array.isArray(state.privateNoteCandidates) && state.privateNoteCandidates.length > 0) {
+        const seen = new Set(chunks.map((c) => c.citationId));
+        for (const priv of state.privateNoteCandidates) {
+          if (!seen.has(priv.citationId)) {
+            chunks.push(priv);
+            seen.add(priv.citationId);
+          }
+        }
+        chunks = chunks
+          .sort((a, b) => Number(b.finalScore || 0) - Number(a.finalScore || 0))
+          .slice(0, config.retrievalFinalTopK);
+      }
 
       const contextText = buildAgentContext({
         problemStatement: state.userQuery,
@@ -342,6 +476,7 @@ export function createMultiAgentSwarm(deps = {}) {
         language: state.language,
         retrievedChunks: chunks,
         conversationSummary: state.conversationSummary,
+        learnerProfileText: state.learnerProfileText,
       });
 
       logAgentAction({
@@ -380,6 +515,7 @@ export function createMultiAgentSwarm(deps = {}) {
   // 4. DSA Problem-Solving Agent Node
   async function problemSolverNode(state) {
     const start = Date.now();
+    emitStart(state.traceId, 'problemSolver', 'Developing algorithmic approach');
     const budgetErr = checkBudgetExceeded(state);
     if (budgetErr) {
       return {
@@ -405,6 +541,7 @@ export function createMultiAgentSwarm(deps = {}) {
       language: state.language || 'python',
       retrievedChunks: state.retrievedChunks || [],
       conversationSummary: state.conversationSummary,
+      learnerProfileText: state.learnerProfileText,
     });
 
     const res = await llm.generateStructured({
@@ -462,6 +599,7 @@ export function createMultiAgentSwarm(deps = {}) {
         agentTrace: [{ node: 'codeAnalyzer', durationMs: Date.now() - start, status: 'SKIPPED' }],
       };
     }
+    emitStart(state.traceId, 'codeAnalyzer', 'Analyzing bugs & complexity');
 
     const budgetErr = checkBudgetExceeded(state);
     if (budgetErr) {
@@ -522,6 +660,7 @@ export function createMultiAgentSwarm(deps = {}) {
   // 6. Validation Agent Node (Static Consistency + Grounding + Isolated Sandbox Execution)
   async function validatorNode(state) {
     const start = Date.now();
+    emitStart(state.traceId, 'validator', 'Validating correctness & complexity');
     const notes = [];
     const codeToValidate = state.submittedCode || state.problemSolution?.implementation || '';
 
@@ -577,6 +716,7 @@ export function createMultiAgentSwarm(deps = {}) {
   // 7. Response Synthesis Node
   async function synthesizerNode(state) {
     const start = Date.now();
+    emitStart(state.traceId, 'synthesizer', 'Synthesizing grounded response');
     const tpl = getPromptTemplate('synthesizer');
 
     const context = buildAgentContext({
@@ -585,10 +725,12 @@ export function createMultiAgentSwarm(deps = {}) {
       language: state.language || 'python',
       retrievedChunks: state.retrievedChunks || [],
       conversationSummary: state.conversationSummary,
+      learnerProfileText: state.learnerProfileText,
       toolOutputs: {
         intent: state.intentClassification?.intent,
         hintMode: Boolean(state.hintMode),
         revealSolution: Boolean(state.revealSolution),
+        visionExtraction: state.visionExtraction,
         problemSolution: state.problemSolution,
         codeAnalysis: state.codeAnalysis,
         validationResult: state.validationResult,
@@ -600,13 +742,22 @@ export function createMultiAgentSwarm(deps = {}) {
 
     if (!checkBudgetExceeded(state) && config.geminiApiKeys.length > 0) {
       try {
-        const res = await llm.generate({
-          contents: [{ role: 'user', parts: [{ text: context }] }],
-          systemInstruction: tpl.system,
-          maxOutputTokens: 1600,
-          temperature: 0.2,
-          traceId: state.traceId,
-        });
+        const res = typeof llm.generateStream === 'function' && typeof onEvent === 'function'
+          ? await llm.generateStream({
+              contents: [{ role: 'user', parts: [{ text: context }] }],
+              systemInstruction: tpl.system,
+              maxOutputTokens: 1600,
+              temperature: 0.2,
+              traceId: state.traceId,
+              onToken: (delta) => emitToken(state.traceId, String(delta || '').replace(/<script\b[\s\S]*?<\/script>/gi, '')),
+            })
+          : await llm.generate({
+              contents: [{ role: 'user', parts: [{ text: context }] }],
+              systemInstruction: tpl.system,
+              maxOutputTokens: 1600,
+              temperature: 0.2,
+              traceId: state.traceId,
+            });
         answer = neutralizePromptInjection(res.text);
         tokens = res.tokens;
       } catch (err) {
@@ -635,6 +786,7 @@ export function createMultiAgentSwarm(deps = {}) {
         parts.push(`**Validation:** ${state.validationResult.notes.join(' ')}`);
       }
       answer = parts.join('\n\n');
+      emitToken(state.traceId, answer);
     }
 
     const guardedOutput = applyOutputGuardrail({
@@ -744,11 +896,14 @@ export function createMultiAgentSwarm(deps = {}) {
   }
 
   function routeAfterGuardrail(state) {
-    return state.guardrailReport?.allowed === false ? END : 'intentClassifier';
+    if (state.guardrailReport?.allowed === false) return END;
+    if (state.imageAttachment?.dataBase64) return 'visionExtractor';
+    return 'intentClassifier';
   }
 
   const workflow = new StateGraph(SwarmState)
     .addNode('inputGuardrail', inputGuardrailNode)
+    .addNode('visionExtractor', visionExtractorNode)
     .addNode('intentClassifier', intentClassifierNode)
     .addNode('queryPlanner', queryPlannerNode)
     .addNode('retrievalAgent', retrievalAgentNode)
@@ -757,7 +912,8 @@ export function createMultiAgentSwarm(deps = {}) {
     .addNode('validator', validatorNode)
     .addNode('synthesizer', synthesizerNode)
     .addEdge(START, 'inputGuardrail')
-    .addConditionalEdges('inputGuardrail', routeAfterGuardrail, ['intentClassifier', END])
+    .addConditionalEdges('inputGuardrail', routeAfterGuardrail, ['visionExtractor', 'intentClassifier', END])
+    .addEdge('visionExtractor', 'intentClassifier')
     .addEdge('intentClassifier', 'queryPlanner')
     .addConditionalEdges('queryPlanner', routeAfterPlanner, [
       'retrievalAgent',

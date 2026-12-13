@@ -157,3 +157,33 @@ export async function importPlatformProblemRequest(payload) {
     body: JSON.stringify(payload),
   });
 }
+
+export async function listNotesRequest() {
+  return apiJson('/api/v1/notes');
+}
+
+export async function uploadNoteRequest(payload) {
+  return apiJson('/api/v1/notes/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteNoteRequest(documentId) {
+  return apiJson(`/api/v1/notes/${encodeURIComponent(documentId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function getLearnerMemoryRequest() {
+  return apiJson('/api/v1/learner/memory');
+}
+
+export async function submitLearnerReviewRequest({ topic, quality = 4 }) {
+  return apiJson('/api/v1/learner/review', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ topic, quality }),
+  });
+}

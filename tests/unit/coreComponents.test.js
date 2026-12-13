@@ -5,7 +5,7 @@ import { chunkStructuredDocument } from '../../ingestion/chunkers/structureChunk
 import { chunkCodeDocument } from '../../ingestion/chunkers/codeChunker.js';
 import { redactPII } from '../../core/utils/piiRedactor.js';
 import { LocalHashEmbeddingProvider, validateEmbeddingVector, KeyRotator } from '../../ingestion/embeddings/embeddingProvider.js';
-import { fuseRrfResults, rerankAndDiversify, formatPgVector, buildSanitizedTsQuery } from '../../db/vectorStore.js';
+import { fuseRrfResults, rerankAndDiversify, formatPgVector, buildSanitizedTsQuery, buildMetadataFilterSql } from '../../db/vectorStore.js';
 import { getLanguageAdapter, ALLOWED_LANGUAGES } from '../../execution/languages.js';
 import { verifyCitations } from '../../prompts/schemas.js';
 import { buildAgentContext } from '../../prompts/contextBuilder.js';
@@ -15,6 +15,9 @@ import { SwarmState } from '../../core/multiAgentGraph.js';
 import { AuthService, verifyJwtSignatureAndClaims } from '../../services/authService.js';
 import { evaluateInputGuardrail, applyOutputGuardrail } from '../../prompts/guardrails.js';
 import { processNextJob } from '../../ingestion/worker.js';
+import { classifyBugPatterns, computeNextSpacedReview, LearnerMemoryService } from '../../services/learnerMemoryService.js';
+import { cacheService, cosineSimilarity } from '../../services/cacheService.js';
+import { computeTriadCaseMetrics, runRagTriadEvaluation } from '../../eval/runEval.js';
 
 describe('Unit Tests: Core Platform Modules', () => {
   it('structureChunker preserves headings, pages, and parent-child relationships', () => {
@@ -235,5 +238,95 @@ describe('Unit Tests: Core Platform Modules', () => {
     const worked = await processNextJob(fakeQueue);
     assert.equal(worked, true);
     assert.equal(ackCalled, false);
+  });
+
+  it('buildMetadataFilterSql enforces strict tenant/visibility scoping for private vs shared docs', () => {
+    const anonFilter = buildMetadataFilterSql({}, 1);
+    assert.ok(anonFilter.whereSql.includes("d.visibility = 'shared'"));
+    assert.equal(anonFilter.params.length, 0);
+
+    const userFilter = buildMetadataFilterSql({ userId: 'u-42' }, 1);
+    assert.ok(userFilter.whereSql.includes('d.owner_user_id = $1'));
+    assert.deepEqual(userFilter.params, ['u-42']);
+
+    const privateOnly = buildMetadataFilterSql({ userId: 'u-42', visibility: 'private' }, 1);
+    assert.ok(privateOnly.whereSql.includes("d.visibility = 'private' AND d.owner_user_id = $1"));
+  });
+
+  it('LearnerMemoryService tracks recurring bugs, SM-2 spaced repetition, and builds compact context', async () => {
+    const detected = classifyBugPatterns(['Potential integer overflow in mid calculation', 'off-by-one bound']);
+    assert.ok(detected.includes('integer_overflow'));
+    assert.ok(detected.includes('off_by_one'));
+
+    const sm1 = computeNextSpacedReview({ easeFactor: 2.5, intervalDays: 1, repetitions: 0, quality: 4 });
+    assert.equal(sm1.intervalDays, 1);
+    assert.equal(sm1.repetitions, 1);
+    const sm2 = computeNextSpacedReview({ easeFactor: sm1.easeFactor, intervalDays: sm1.intervalDays, repetitions: 1, quality: 5 });
+    assert.equal(sm2.intervalDays, 6);
+
+    const memSvc = new LearnerMemoryService(async () => ({ rows: [] }));
+    await memSvc.recordInteraction({
+      userId: 'learner-1',
+      topics: ['Dynamic Programming'],
+      solved: false,
+      bugClasses: ['off_by_one'],
+    });
+    const profile = await memSvc.getLearnerProfile('learner-1');
+    assert.equal(profile.weakTopics.length, 1);
+    assert.ok(profile.summaryText.includes('dynamic programming'));
+
+    const ctx = buildAgentContext({
+      problemStatement: 'Solve Knapsack',
+      learnerProfileText: profile.summaryText,
+    });
+    assert.ok(ctx.includes('Learner Mastery & Recurring Pitfalls'));
+  });
+
+  it('CacheService semantic lookup matches high-similarity vectors within tenant scope only', async () => {
+    cacheService.clearSemanticMemoryForTest();
+    const vecA = Array.from({ length: 16 }, (_, i) => (i === 0 ? 0.99 : 0.02));
+    const vecClose = Array.from({ length: 16 }, (_, i) => (i === 0 ? 0.985 : 0.021));
+    assert.ok(cosineSimilarity(vecA, vecClose) > 0.99);
+
+    await cacheService.setSemantic({
+      queryText: 'Explain QuickSort complexity',
+      queryVector: vecA,
+      scopeKey: 'u:user-a:lang:python',
+      value: { answer: 'O(N log N) average' },
+      dbQuery: null,
+    });
+
+    const hit = await cacheService.getSemantic({
+      queryVector: vecClose,
+      scopeKey: 'u:user-a:lang:python',
+      minSimilarity: 0.94,
+      dbQuery: null,
+    });
+    assert.ok(hit);
+    assert.equal(hit.value.answer, 'O(N log N) average');
+
+    const crossTenantMiss = await cacheService.getSemantic({
+      queryVector: vecClose,
+      scopeKey: 'u:user-b:lang:python',
+      minSimilarity: 0.94,
+      dbQuery: null,
+    });
+    assert.equal(crossTenantMiss, null);
+  });
+
+  it('RAG Triad evaluation scores Context Relevance, Faithfulness, and honest Sandbox status', async () => {
+    const triadCase = computeTriadCaseMetrics({
+      evalCase: { id: 'c1', expectedKeywords: ['binary search', 'O(log N)'] },
+      retrievedHits: [{ id: '1', citationId: 'doc:1', title: 'Binary Search', content: 'Binary search runs in O(log N).' }],
+      answer: 'Binary search uses mid [doc:1].',
+      validationResult: { executionStatus: 'not_run' },
+    });
+    assert.ok(triadCase.contextRelevance > 0.5);
+    assert.equal(triadCase.groundedFaithfulness, 1);
+    assert.equal(triadCase.sandboxPass, null);
+
+    const triadReport = await runRagTriadEvaluation({ offline: true, includeJudge: false, includeSandbox: false });
+    assert.equal(triadReport.judgeMode, 'deterministic-only');
+    assert.ok(triadReport.triadAverages.contextRelevance > 0);
   });
 });

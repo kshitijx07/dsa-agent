@@ -1,11 +1,17 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import config from '../config/index.js';
 import { fuseRrfResults, rerankAndDiversify, PostgresPgvectorStore } from '../db/vectorStore.js';
 import { checkDatabaseHealth, closePool } from '../db/pool.js';
 import { LocalHashEmbeddingProvider, createEmbeddingProvider } from '../ingestion/embeddings/embeddingProvider.js';
 import { chunkStructuredDocument } from '../ingestion/chunkers/structureChunker.js';
 import { PdfSourceConnector } from '../ingestion/connectors/pdfConnector.js';
+import { verifyCitations, RagJudgeSchema } from '../prompts/schemas.js';
+import { defaultLlmHarness } from '../prompts/llmHarness.js';
+import { getPromptTemplate } from '../prompts/templates/index.js';
+import { applyOutputGuardrail } from '../prompts/guardrails.js';
+import { executeInSandbox } from '../execution/sandboxRunner.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -60,6 +66,58 @@ export function computeRetrievalMetrics(rankedItems, evalCase, k = 5) {
   const ndcg = relCount > 0 ? dcg / idcg : 0;
 
   return { recallAtK, precisionAtK, mrr, ndcg };
+}
+
+export function computeTriadCaseMetrics({
+  evalCase,
+  retrievedHits = [],
+  answer = '',
+  validationResult = null,
+  judgeScores = null,
+} = {}) {
+  const retrieval = computeRetrievalMetrics(retrievedHits, evalCase, 5);
+  const contextRelevance = judgeScores?.contextRelevanceScore
+    ? Number(((retrieval.precisionAtK * 0.4 + (judgeScores.contextRelevanceScore / 5) * 0.6)).toFixed(4))
+    : Number((Math.min(1, retrieval.recallAtK * 0.6 + retrieval.precisionAtK * 0.4)).toFixed(4));
+
+  const chunksWithCitations = retrievedHits.map((h, idx) => ({
+    ...h,
+    citationId: h.citationId || `eval:${h.id || idx}`,
+  }));
+  const citationCheck = verifyCitations(answer, chunksWithCitations);
+  const guardrailAudit = applyOutputGuardrail({
+    answer,
+    retrievedChunks: chunksWithCitations,
+    validationResult,
+  });
+
+  // Grounded Faithfulness: zero fabricated citations, no ungrounded runtime claims, cites evidence when present
+  let deterministicFaithfulness = 1.0;
+  if (!citationCheck.isGrounded) deterministicFaithfulness -= 0.45;
+  if (guardrailAudit.guardrailFlags.includes('UNGROUNDED_EXECUTION_CLAIM_NEUTRALIZED')) {
+    deterministicFaithfulness -= 0.35;
+  }
+  if (chunksWithCitations.length > 0 && !citationCheck.hasValidCitations) {
+    deterministicFaithfulness -= 0.2;
+  }
+  deterministicFaithfulness = Math.max(0, Number(deterministicFaithfulness.toFixed(4)));
+
+  const groundedFaithfulness = judgeScores?.faithfulnessScore
+    ? Number(((deterministicFaithfulness * 0.5 + (judgeScores.faithfulnessScore / 5) * 0.5)).toFixed(4))
+    : deterministicFaithfulness;
+
+  let sandboxPass = null;
+  if (validationResult?.executionStatus === 'passed') sandboxPass = 1;
+  else if (validationResult?.executionStatus === 'failed' || validationResult?.executionStatus === 'error') sandboxPass = 0;
+
+  return {
+    id: evalCase.id,
+    contextRelevance,
+    groundedFaithfulness,
+    sandboxPass,
+    judgeMode: judgeScores ? 'llm-judge+deterministic' : 'deterministic',
+    retrieval,
+  };
 }
 
 function averageMetrics(rows) {
@@ -221,11 +279,122 @@ export async function runRetrievalEvaluation({ offline = true } = {}) {
   return report;
 }
 
+export async function runRagTriadEvaluation({
+  offline = true,
+  includeJudge = false,
+  includeSandbox = false,
+  llmHarness = defaultLlmHarness,
+} = {}) {
+  const datasetPath = path.join(__dirname, 'goldenDataset.json');
+  const golden = JSON.parse(await fs.readFile(datasetPath, 'utf8'));
+  const corpus = await buildOfflineCorpus();
+  const emb = new LocalHashEmbeddingProvider();
+  const corpusVecs = await emb.embedDocuments(corpus.map((c) => c.content));
+
+  const canUseJudge = Boolean(includeJudge && config.geminiApiKeys.length > 0);
+  const canUseSandbox = Boolean(includeSandbox && config.sandboxMode === 'docker');
+
+  const perCase = [];
+  for (const item of golden) {
+    const qVec = await emb.embedQuery(item.query);
+    const denseScored = corpus
+      .map((c, idx) => ({ ...c, similarity: cosineSimilarity(qVec, corpusVecs[idx]) }))
+      .sort((a, b) => b.similarity - a.similarity)
+      .slice(0, 12);
+    const lexicalScored = corpus
+      .map((c) => ({ ...c, lexicalScore: lexicalOverlapScore(item.query, `${c.title} ${c.heading} ${c.content}`) }))
+      .filter((c) => c.lexicalScore > 0)
+      .sort((a, b) => b.lexicalScore - a.lexicalScore)
+      .slice(0, 12);
+    const fused = fuseRrfResults(denseScored, lexicalScored, { rrfK: 60 });
+    const hits = rerankAndDiversify(fused, item.query, { finalTopK: 5, enableRerank: true }).map((h, i) => ({
+      ...h,
+      citationId: h.citationId || `eval:${h.id || i}`,
+    }));
+
+    const topCite = hits[0] ? `[${hits[0].citationId}]` : '';
+    const groundedSummary = hits.slice(0, 2).map((h) => `${h.heading || h.title}: ${h.content}`).join(' ');
+    const draftAnswer = `Grounded summary ${topCite}: ${groundedSummary}`;
+
+    let validationResult = { executionStatus: 'not_run', staticOnly: true };
+    if (canUseSandbox && item.id === 'eval-bs-05') {
+      validationResult = await executeInSandbox({
+        code: 'def binary_search(arr, t):\n l, r = 0, len(arr)-1\n while l <= r:\n  m = l + (r-l)//2\n  if arr[m]==t: return m\n  elif arr[m]<t: l=m+1\n  else: r=m-1\n return -1\nprint(binary_search([1,3,5,7], 5))',
+        language: 'python',
+      });
+    }
+
+    let judgeScores = null;
+    if (canUseJudge) {
+      try {
+        const tpl = getPromptTemplate('rag_faithfulness_judge');
+        const judgeRes = await llmHarness.generateStructured({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `Query: ${item.query}\nRetrieved Context:\n${groundedSummary}\nGenerated Answer:\n${draftAnswer}`,
+                },
+              ],
+            },
+          ],
+          systemInstruction: tpl.system,
+          schema: RagJudgeSchema,
+          maxOutputTokens: 200,
+        });
+        judgeScores = judgeRes.data;
+      } catch {
+        judgeScores = null;
+      }
+    }
+
+    perCase.push(
+      computeTriadCaseMetrics({
+        evalCase: item,
+        retrievedHits: hits,
+        answer: draftAnswer,
+        validationResult,
+        judgeScores,
+      })
+    );
+  }
+
+  const n = perCase.length || 1;
+  const sandboxCases = perCase.filter((c) => c.sandboxPass !== null);
+  return {
+    evaluatedAt: new Date().toISOString(),
+    offline,
+    judgeMode: canUseJudge ? 'llm-judge+deterministic' : 'deterministic-only',
+    sandboxMode: canUseSandbox ? config.sandboxMode : 'disabled',
+    datasetSize: perCase.length,
+    triadAverages: {
+      contextRelevance: Number((perCase.reduce((s, r) => s + r.contextRelevance, 0) / n).toFixed(4)),
+      groundedFaithfulness: Number((perCase.reduce((s, r) => s + r.groundedFaithfulness, 0) / n).toFixed(4)),
+      sandboxPassRate:
+        sandboxCases.length > 0
+          ? Number((sandboxCases.reduce((s, r) => s + r.sandboxPass, 0) / sandboxCases.length).toFixed(4))
+          : null,
+    },
+    cases: perCase,
+  };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const offline = process.argv.includes('--offline') || !process.argv.includes('--live');
-  runRetrievalEvaluation({ offline })
-    .then(async (report) => {
+  const includeTriad = process.argv.includes('--triad');
+  const includeJudge = process.argv.includes('--judge');
+  const includeSandbox = process.argv.includes('--sandbox');
+
+  Promise.all([
+    runRetrievalEvaluation({ offline }),
+    includeTriad ? runRagTriadEvaluation({ offline, includeJudge, includeSandbox }) : Promise.resolve(null),
+  ])
+    .then(async ([report, triad]) => {
       console.log('📊 Retrieval Evaluation Report:\n', JSON.stringify(report, null, 2));
+      if (triad) {
+        console.log('🔺 RAG Triad Evaluation Report:\n', JSON.stringify(triad, null, 2));
+      }
       await closePool();
     })
     .catch(async (err) => {

@@ -9,6 +9,10 @@ import {
   ChevronUp,
   ShieldAlert,
   Trash2,
+  ImagePlus,
+  X,
+  RotateCw,
+  Check,
 } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 import {
@@ -18,8 +22,50 @@ import {
   getConversationRequest,
   updateConversationRequest,
   deleteConversationRequest,
+  getLearnerMemoryRequest,
+  submitLearnerReviewRequest,
 } from '../utils/apiClient';
 import MarkdownRenderer from './MarkdownRenderer';
+
+const NODE_LABELS = {
+  semanticCache: 'Semantic Cache',
+  inputGuardrail: 'Guardrail',
+  visionExtractor: 'Vision Extract',
+  intentClassifier: 'Intent',
+  queryPlanner: 'Plan',
+  retrievalAgent: 'Hybrid RAG',
+  problemSolver: 'Solver',
+  codeAnalyzer: 'Code Review',
+  validator: 'Validate',
+  synthesizer: 'Synthesizing',
+};
+
+function readImageAsAttachment(file) {
+  return new Promise((resolve, reject) => {
+    const allowed = ['image/png', 'image/jpeg', 'image/webp'];
+    if (!allowed.includes(file.type)) {
+      reject(new Error('Only PNG, JPEG, or WEBP images are supported.'));
+      return;
+    }
+    if (file.size > 2.5 * 1024 * 1024) {
+      reject(new Error('Image must be smaller than 2.5 MB.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const commaIdx = dataUrl.indexOf(',');
+      resolve({
+        mimeType: file.type,
+        fileName: file.name || 'diagram.png',
+        dataBase64: commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl,
+        previewUrl: dataUrl,
+      });
+    };
+    reader.onerror = () => reject(new Error('Could not read image.'));
+    reader.readAsDataURL(file);
+  });
+}
 
 export default function GeminiChatView({ initialPrompt = '', user = null, onOpenAuth = null }) {
   const [threadId, setThreadId] = useState(() => `thread-${Date.now()}`);
@@ -32,8 +78,26 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
   const [language, setLanguage] = useState('python');
   const [hintMode, setHintMode] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [streamStage, setStreamStage] = useState('');
+  const [streamingText, setStreamingText] = useState('');
+  const [attachedImage, setAttachedImage] = useState(null);
+  const [learnerMemory, setLearnerMemory] = useState(null);
   const [expandedSourcesIdx, setExpandedSourcesIdx] = useState(null);
   const messagesEndRef = useRef(null);
+  const imageInputRef = useRef(null);
+
+  const loadLearnerMemory = useCallback(async () => {
+    if (!user) {
+      setLearnerMemory(null);
+      return;
+    }
+    try {
+      const data = await getLearnerMemoryRequest();
+      setLearnerMemory(data);
+    } catch {
+      // non-fatal
+    }
+  }, [user]);
 
   const loadConversations = useCallback(async () => {
     if (!user) {
@@ -50,7 +114,8 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
 
   useEffect(() => {
     loadConversations();
-  }, [loadConversations]);
+    loadLearnerMemory();
+  }, [loadConversations, loadLearnerMemory]);
 
   useEffect(() => {
     if (initialPrompt) setInputQuery(initialPrompt);
@@ -58,7 +123,7 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isStreaming]);
+  }, [messages, isStreaming, streamingText]);
 
   const handleNewChat = async () => {
     const freshId = `thread-${Date.now()}`;
@@ -144,20 +209,69 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
     syncThreadSettings(language, nextHint);
   };
 
+  const handleImageFileSelected = async (file) => {
+    if (!file) return;
+    try {
+      const att = await readImageAsAttachment(file);
+      setAttachedImage(att);
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        { role: 'assistant', content: err.message, blocked: true, citations: [] },
+      ]);
+    }
+  };
+
+  const handlePaste = async (e) => {
+    const items = e.clipboardData?.items || [];
+    for (const item of items) {
+      if (item.type && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          await handleImageFileSelected(file);
+          return;
+        }
+      }
+    }
+  };
+
+  const handleMarkTopicReviewed = async (topic) => {
+    try {
+      await submitLearnerReviewRequest({ topic, quality: 4 });
+      await loadLearnerMemory();
+    } catch {
+      // ignore
+    }
+  };
+
   const handleSendMessage = async (e, overridePrompt = null) => {
     if (e) e.preventDefault();
-    const userText = (overridePrompt || inputQuery).trim();
-    if (!userText || isStreaming) return;
+    const rawText = (overridePrompt || inputQuery).trim();
+    if ((!rawText && !attachedImage) || isStreaming) return;
 
+    const userText = rawText || 'Analyze this DSA diagram or problem screenshot and explain the optimal approach.';
     if (!overridePrompt) setInputQuery('');
     const attachedCode = showCodeBox ? submittedCode : '';
+    const imageToSend = attachedImage;
     if (showCodeBox) {
       setSubmittedCode('');
       setShowCodeBox(false);
     }
+    setAttachedImage(null);
 
-    setMessages((prev) => [...prev, { role: 'user', content: userText, code: attachedCode }]);
+    setMessages((prev) => [
+      ...prev,
+      {
+        role: 'user',
+        content: userText,
+        code: attachedCode,
+        imagePreviewUrl: imageToSend?.previewUrl || null,
+      },
+    ]);
     setIsStreaming(true);
+    setStreamStage('Starting swarm...');
+    setStreamingText('');
 
     try {
       const res = await fetch('/api/v1/chat/stream', {
@@ -169,6 +283,13 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
           language,
           hintMode,
           threadId,
+          imageAttachment: imageToSend
+            ? {
+                mimeType: imageToSend.mimeType,
+                dataBase64: imageToSend.dataBase64,
+                fileName: imageToSend.fileName,
+              }
+            : null,
         }),
       });
 
@@ -196,8 +317,22 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
           const eventName = eventLine.replace('event: ', '').trim();
           const data = JSON.parse(dataLine.replace('data: ', ''));
 
-          if (eventName === 'complete') finalPayload = data;
-          else if (eventName === 'error') throw new Error(data.error || 'Stream error');
+          if (eventName === 'agent_progress') {
+            const label = NODE_LABELS[data.node] || data.node || 'Working';
+            if (data.node === 'retrievalAgent' && typeof data.chunkCount === 'number') {
+              setStreamStage(`${label} (${data.chunkCount} chunks)`);
+            } else if (data.node === 'semanticCache' && data.hit) {
+              setStreamStage(`Semantic Cache (${Math.round((data.similarity || 1) * 100)}%)`);
+            } else {
+              setStreamStage(data.label || label);
+            }
+          } else if (eventName === 'token') {
+            setStreamingText((prev) => prev + (data.delta || ''));
+          } else if (eventName === 'complete') {
+            finalPayload = data;
+          } else if (eventName === 'error') {
+            throw new Error(data.error || 'Stream error');
+          }
         }
       }
 
@@ -209,10 +344,13 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
             content: finalPayload.answer || 'No response produced.',
             intent: finalPayload.intent,
             citations: finalPayload.citations || [],
+            cacheHit: finalPayload.cacheHit || null,
+            cacheSimilarity: finalPayload.cacheSimilarity || null,
             blocked: finalPayload.guardrailReport?.allowed === false,
           },
         ]);
         loadConversations();
+        loadLearnerMemory();
       }
     } catch (err) {
       setMessages((prev) => [
@@ -226,6 +364,8 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
       ]);
     } finally {
       setIsStreaming(false);
+      setStreamStage('');
+      setStreamingText('');
     }
   };
 
@@ -324,10 +464,48 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
 
         <div className="flex-1 overflow-y-auto px-4 sm:px-6">
           {messages.length === 0 ? (
-            <div className="h-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center pb-10">
+            <div className="h-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center pb-10 gap-5">
               <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--text-primary)]">
                 {firstName ? `Welcome back, ${firstName}` : 'Algorithmic clarity.'}
               </h1>
+
+              {user && learnerMemory && (learnerMemory.dueReviews?.length > 0 || learnerMemory.weakTopics?.length > 0) && (
+                <div className="flex flex-wrap items-center justify-center gap-2 max-w-xl">
+                  {(learnerMemory.dueReviews?.length ? learnerMemory.dueReviews : learnerMemory.weakTopics)
+                    .slice(0, 3)
+                    .map((item) => (
+                      <div
+                        key={item.topic}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={(e) =>
+                            handleSendMessage(
+                              e,
+                              `Give me a progressive spaced-repetition practice problem on ${item.topic} targeting my past mistakes.`
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 text-[var(--text-primary)] hover:text-[var(--primary-link)]"
+                        >
+                          <RotateCw className="w-3 h-3 text-[var(--primary-link)]" />
+                          <span>Review {item.topic}</span>
+                          <span className="text-[10px] text-[var(--text-muted)]">
+                            {Math.round(Number(item.accuracy || 0) * 100)}%
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMarkTopicReviewed(item.topic)}
+                          title="Mark reviewed"
+                          className="p-0.5 rounded-full hover:bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[#80C9CB]"
+                        >
+                          <Check className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              )}
             </div>
           ) : (
             <div className="max-w-3xl mx-auto py-8 space-y-7">
@@ -335,6 +513,13 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                 <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                   {m.role === 'user' ? (
                     <div className="max-w-[82%] space-y-2">
+                      {m.imagePreviewUrl && (
+                        <img
+                          src={m.imagePreviewUrl}
+                          alt="Attached DSA diagram"
+                          className="max-h-48 rounded-2xl border border-[var(--border-subtle)] ml-auto object-contain bg-[var(--bg-surface)]"
+                        />
+                      )}
                       <div className="px-5 py-3 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap shadow-2xs">
                         {m.content}
                       </div>
@@ -357,31 +542,40 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                       <div className="flex-1 min-w-0 space-y-2">
                         <MarkdownRenderer content={m.content} />
 
-                        {m.citations?.length > 0 && (
-                          <div className="pt-1">
-                            <button
-                              type="button"
-                              onClick={() => setExpandedSourcesIdx(expandedSourcesIdx === idx ? null : idx)}
-                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300 transition-colors"
-                            >
-                              {m.citations.length} {m.citations.length === 1 ? 'source' : 'sources'}
-                              {expandedSourcesIdx === idx ? (
-                                <ChevronUp className="w-3 h-3" />
-                              ) : (
-                                <ChevronDown className="w-3 h-3" />
-                              )}
-                            </button>
+                        {(m.citations?.length > 0 || m.cacheHit === 'semantic') && (
+                          <div className="pt-1 flex flex-wrap items-center gap-3">
+                            {m.cacheHit === 'semantic' && (
+                              <span className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] text-[var(--primary-link)] font-medium">
+                                Semantic cache ({Math.round((m.cacheSimilarity || 0.95) * 100)}%)
+                              </span>
+                            )}
+                            {m.citations?.length > 0 && (
+                              <div>
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedSourcesIdx(expandedSourcesIdx === idx ? null : idx)}
+                                  className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300 transition-colors"
+                                >
+                                  {m.citations.length} {m.citations.length === 1 ? 'source' : 'sources'}
+                                  {expandedSourcesIdx === idx ? (
+                                    <ChevronUp className="w-3 h-3" />
+                                  ) : (
+                                    <ChevronDown className="w-3 h-3" />
+                                  )}
+                                </button>
 
-                            {expandedSourcesIdx === idx && (
-                              <div className="mt-2 flex flex-wrap gap-1.5">
-                                {m.citations.slice(0, 5).map((c) => (
-                                  <span
-                                    key={c.citationId}
-                                    className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] text-zinc-600 dark:text-zinc-400"
-                                  >
-                                    {c.heading || c.title || c.citationId}
-                                  </span>
-                                ))}
+                                {expandedSourcesIdx === idx && (
+                                  <div className="mt-2 flex flex-wrap gap-1.5">
+                                    {m.citations.slice(0, 5).map((c) => (
+                                      <span
+                                        key={c.citationId}
+                                        className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] text-zinc-600 dark:text-zinc-400"
+                                      >
+                                        {c.heading || c.title || c.citationId}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
@@ -393,9 +587,15 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
               ))}
 
               {isStreaming && (
-                <div className="flex items-center gap-3.5">
-                  <BrandLogo size={26} className="animate-pulse" />
-                  <span className="text-sm text-zinc-500 dark:text-zinc-400 animate-pulse">Thinking...</span>
+                <div className="flex items-start gap-3.5 max-w-full w-full">
+                  <BrandLogo size={26} className="shrink-0 mt-0.5 animate-pulse" />
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] text-[var(--primary-link)] font-medium">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#80C9CB] animate-ping" />
+                      <span>{streamStage || 'Thinking...'}</span>
+                    </div>
+                    {streamingText && <MarkdownRenderer content={streamingText} />}
+                  </div>
                 </div>
               )}
 
@@ -420,16 +620,48 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
               />
             )}
 
+            {attachedImage && (
+              <div className="mb-2.5 inline-flex items-center gap-2 p-1.5 pr-2.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                <img
+                  src={attachedImage.previewUrl}
+                  alt={attachedImage.fileName}
+                  className="w-10 h-10 rounded-xl object-cover"
+                />
+                <span className="text-[11px] font-medium truncate max-w-[160px]">{attachedImage.fileName}</span>
+                <button
+                  type="button"
+                  onClick={() => setAttachedImage(null)}
+                  className="p-1 rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-muted)]"
+                  title="Remove image"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            )}
+
             <input
               type="text"
               value={inputQuery}
               onChange={(e) => setInputQuery(e.target.value)}
-              placeholder="Ask anything about algorithms, complexity, or code..."
+              onPaste={handlePaste}
+              placeholder="Ask anything, paste code, or drop a whiteboard/graph image..."
               className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none px-1 py-1"
             />
 
             <div className="mt-2.5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    handleImageFileSelected(file);
+                  }}
+                  className="hidden"
+                />
+
                 <select
                   value={language}
                   onChange={(e) => handleLanguageChange(e.target.value)}
@@ -466,11 +698,25 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                   <Code2 className="w-3 h-3" />
                   Code
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => imageInputRef.current?.click()}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 transition-colors ${
+                    attachedImage
+                      ? 'bg-[#80C9CB] text-[#162122]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+                  }`}
+                  title="Attach problem screenshot or whiteboard diagram"
+                >
+                  <ImagePlus className="w-3 h-3" />
+                  Image
+                </button>
               </div>
 
               <button
                 type="submit"
-                disabled={isStreaming || !inputQuery.trim()}
+                disabled={isStreaming || (!inputQuery.trim() && !attachedImage)}
                 className="w-8 h-8 rounded-full bg-[#80C9CB] text-[#162122] hover:opacity-90 disabled:opacity-35 flex items-center justify-center transition-opacity shrink-0"
                 title="Send"
               >

@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { createMultiAgentSwarm } from '../../core/multiAgentGraph.js';
 import { createApp } from '../../backend/server.js';
 import { checkDatabaseHealth, closePool } from '../../db/pool.js';
+import { DsaApplicationService } from '../../services/dsaService.js';
+import { LocalHashEmbeddingProvider } from '../../ingestion/embeddings/embeddingProvider.js';
+import { cacheService } from '../../services/cacheService.js';
 
 function createMockDependencies() {
   const mockLlm = {
@@ -116,7 +119,9 @@ describe('Integration Tests: LangGraph Swarm & Express API', () => {
       vectorStore: mockVectorStore,
       embeddingProvider: mockEmbedding,
       checkpointer: mockCheckpointer,
-      onEvent: (e) => executedNodes.push(e.node),
+      onEvent: (e) => {
+        if (e.type === 'node_complete') executedNodes.push(e.node);
+      },
     });
 
     await swarm.invoke({
@@ -249,6 +254,157 @@ describe('Integration Tests: LangGraph Swarm & Express API', () => {
       const listJson = await listRes.json();
       assert.equal(listJson.conversations.length, 0);
       assert.equal(users.length, 0);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('supports Private Notes RAG upload/isolation, Learner Memory APIs, Vision extraction, Semantic Cache, and SSE token streaming', async () => {
+    cacheService.clearSemanticMemoryForTest();
+    const localEmb = new LocalHashEmbeddingProvider();
+    let llmCalls = 0;
+
+    const mockLlm = {
+      async generate({ systemInstruction }) {
+        llmCalls += 1;
+        return { text: `Mock answer (${systemInstruction.slice(0, 20)})`, tokens: 40, model: 'mock-gemini' };
+      },
+      async generateStream({ onToken }) {
+        llmCalls += 1;
+        const chunks = ['Streamed ', 'DSA ', 'Response.'];
+        for (const c of chunks) onToken?.(c);
+        return { text: chunks.join(''), tokens: 35, model: 'mock-gemini' };
+      },
+      async generateStructured({ schema, fallbackValue }) {
+        llmCalls += 1;
+        return { data: schema.parse(fallbackValue || {}), tokens: 30, model: 'mock-gemini' };
+      },
+    };
+
+    const mockStore = {
+      async hybridSearch(_q, _v, opts) {
+        assert.ok(opts.filters?.userId);
+        return [
+          {
+            id: 'shared-1',
+            citationId: 'seed-dsa-pdf:chk-0',
+            title: 'Shared DSA PDF',
+            heading: 'Fenwick Tree',
+            content: 'Fenwick Tree supports prefix sums and point updates in O(log N).',
+            finalScore: 0.91,
+          },
+        ];
+      },
+      async ensureSource() {
+        throw new Error('offline-memory-mode');
+      },
+    };
+
+    const mockCheckpointer = {
+      async loadLatestCheckpoint() { return null; },
+      async ensureConversation() {},
+      async recordTurn() {},
+      async saveCheckpoint() {},
+    };
+
+    const svc = new DsaApplicationService({
+      vectorStore: mockStore,
+      embeddingProvider: localEmb,
+      llmHarness: mockLlm,
+      checkpointer: mockCheckpointer,
+    });
+
+    // 1. Upload private note under user-alice & verify user-bob cannot see it
+    const uploaded = await svc.uploadPersonalNote({
+      userId: 'user-alice',
+      fileName: 'fenwick_template.cpp',
+      contentText: '// Private Fenwick template\nint bit[1000];\nvoid update(int i, int v) { bit[i] += v; }',
+      topics: ['fenwick-tree'],
+    });
+    assert.equal(uploaded.note.visibility, 'private');
+    assert.equal((await svc.listPersonalNotes('user-alice')).length, 1);
+    assert.equal((await svc.listPersonalNotes('user-bob')).length, 0);
+
+    // 2. Semantic cache miss then semantic cache hit + streaming token verification
+    const streamEvents = [];
+    const firstRes = await svc.chatOrSolve({
+      question: 'Explain Fenwick tree point update complexity',
+      userId: 'user-alice',
+      language: 'cpp',
+      onEvent: (evt) => streamEvents.push(evt),
+    });
+    assert.ok(firstRes.retrievedChunks.some((c) => c.visibility === 'private'));
+    assert.ok(streamEvents.some((e) => e.type === 'token' && e.delta.length > 0));
+    const callsAfterFirst = llmCalls;
+
+    const secondRes = await svc.chatOrSolve({
+      question: 'Explain Fenwick tree point update complexity',
+      userId: 'user-alice',
+      language: 'cpp',
+    });
+    assert.equal(secondRes.cacheHit, 'semantic');
+    assert.equal(llmCalls, callsAfterFirst);
+
+    // 3. Learner memory automatically recorded fenwick-tree interaction for user-alice
+    const memProfile = await svc.getLearnerMemory('user-alice');
+    assert.ok(memProfile.topics.length >= 1);
+
+    // 4. Multimodal Vision attachment routes cleanly through visionExtractor node
+    const visionEvents = [];
+    const visionSwarm = createMultiAgentSwarm({
+      llmHarness: mockLlm,
+      vectorStore: mockStore,
+      embeddingProvider: localEmb,
+      checkpointer: mockCheckpointer,
+      onEvent: (evt) => visionEvents.push(evt),
+    });
+    await visionSwarm.invoke({
+      userQuery: 'Find shortest path in attached graph',
+      imageAttachment: { mimeType: 'image/png', dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' },
+      language: 'python',
+      threadId: 'vision-test-1',
+    });
+    assert.ok(visionEvents.some((e) => e.node === 'visionExtractor'));
+
+    // 5. Express HTTP routes for /api/v1/notes, /api/v1/learner/memory, and SSE /api/v1/chat/stream tokens
+    const memoryAuth = {
+      async verifyAccessToken(tok) {
+        if (tok === 'alice-jwt') return { user: { id: 'user-alice', email: 'alice@dsa.dev', name: 'Alice', role: 'user' }, claims: {} };
+        throw Object.assign(new Error('Invalid'), { statusCode: 401 });
+      },
+    };
+    const app = createApp(svc, { authService: memoryAuth });
+    const server = app.listen(0);
+    try {
+      const port = server.address().port;
+      const notesRes = await fetch(`http://127.0.0.1:${port}/api/v1/notes`, {
+        headers: { Authorization: 'Bearer alice-jwt' },
+      });
+      assert.equal(notesRes.status, 200);
+      const notesJson = await notesRes.json();
+      assert.equal(notesJson.notes.length, 1);
+
+      const memRes = await fetch(`http://127.0.0.1:${port}/api/v1/learner/memory`, {
+        headers: { Authorization: 'Bearer alice-jwt' },
+      });
+      assert.equal(memRes.status, 200);
+
+      const reviewRes = await fetch(`http://127.0.0.1:${port}/api/v1/learner/review`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer alice-jwt' },
+        body: JSON.stringify({ topic: 'fenwick-tree', quality: 5 }),
+      });
+      assert.equal(reviewRes.status, 200);
+
+      const sseRes = await fetch(`http://127.0.0.1:${port}/api/v1/chat/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer alice-jwt' },
+        body: JSON.stringify({ question: 'Explain Fenwick tree point update complexity', language: 'cpp' }),
+      });
+      assert.equal(sseRes.status, 200);
+      const sseText = await sseRes.text();
+      assert.ok(sseText.includes('event: token'));
+      assert.ok(sseText.includes('event: complete'));
     } finally {
       server.close();
     }

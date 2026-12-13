@@ -60,6 +60,22 @@ export const ValidationResultSchema = z.object({
   executionSummary: z.any().nullable().default(null),
 });
 
+export const VisionExtractionSchema = z.object({
+  extractedProblem: z.string().default(''),
+  dataStructureType: z.string().default('unknown'),
+  nodesOrDimensions: z.string().default(''),
+  constraints: z.array(z.string()).default([]),
+  recurrenceOrRelations: z.string().default(''),
+  suggestedTopics: z.array(z.string()).default([]),
+  retrievalQueries: z.array(z.string()).min(1).max(3).default(['data structures algorithms']),
+});
+
+export const RagJudgeSchema = z.object({
+  contextRelevanceScore: z.number().min(1).max(5).default(3),
+  faithfulnessScore: z.number().min(1).max(5).default(3),
+  reasoning: z.string().default(''),
+});
+
 /**
  * Extracts citation markers like [seed-dsa-pdf:chk-0-abcd] and checks against retrieved chunks.
  */

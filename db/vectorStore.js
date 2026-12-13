@@ -109,10 +109,21 @@ export function rerankAndDiversify(candidates, queryText, { finalTopK = 6, maxPe
   return selected;
 }
 
-function buildMetadataFilterSql(filters = {}, startIdx = 1) {
+export function buildMetadataFilterSql(filters = {}, startIdx = 1) {
   const clauses = ['c.is_deleted = FALSE', 'd.is_deleted = FALSE'];
   const params = [];
   let idx = startIdx;
+
+  // Strict tenant-scoped visibility enforcement: shared corpus OR owned private notes
+  if (filters.visibility === 'private' && filters.userId && filters.userId !== 'anonymous') {
+    clauses.push(`(d.visibility = 'private' AND d.owner_user_id = $${idx++})`);
+    params.push(filters.userId);
+  } else if (filters.userId && filters.userId !== 'anonymous') {
+    clauses.push(`(d.visibility = 'shared' OR d.visibility IS NULL OR (d.visibility = 'private' AND d.owner_user_id = $${idx++}))`);
+    params.push(filters.userId);
+  } else {
+    clauses.push(`(d.visibility = 'shared' OR d.visibility IS NULL)`);
+  }
 
   if (filters.docType) {
     clauses.push(`d.doc_type = $${idx++}`);
@@ -210,6 +221,8 @@ export class PostgresPgvectorStore {
     topics = [],
     sourceUrl = null,
     metadata = {},
+    ownerUserId = null,
+    visibility = 'shared',
     parentSections = [],
     chunks = [],
   }) {
@@ -233,9 +246,9 @@ export class PostgresPgvectorStore {
       const docRes = await client.query(
         `INSERT INTO documents (
            source_id, external_id, title, doc_type, content_hash, version,
-           language, difficulty, topics, source_url, metadata, is_deleted, retrieved_at
+           language, difficulty, topics, source_url, metadata, owner_user_id, visibility, is_deleted, retrieved_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, FALSE, NOW())
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12, $13, FALSE, NOW())
          ON CONFLICT (source_id, external_id) DO UPDATE SET
            title = EXCLUDED.title,
            doc_type = EXCLUDED.doc_type,
@@ -246,6 +259,8 @@ export class PostgresPgvectorStore {
            topics = EXCLUDED.topics,
            source_url = EXCLUDED.source_url,
            metadata = EXCLUDED.metadata,
+           owner_user_id = EXCLUDED.owner_user_id,
+           visibility = EXCLUDED.visibility,
            is_deleted = FALSE,
            retrieved_at = NOW(),
            updated_at = NOW()
@@ -262,6 +277,8 @@ export class PostgresPgvectorStore {
           JSON.stringify(topics),
           sourceUrl,
           JSON.stringify(metadata),
+          ownerUserId,
+          visibility === 'private' ? 'private' : 'shared',
         ]
       );
 
@@ -380,6 +397,8 @@ export class PostgresPgvectorStore {
         d.topics,
         d.source_url AS "sourceUrl",
         d.version,
+        d.visibility,
+        d.owner_user_id AS "ownerUserId",
         s.source_key AS "sourceKey",
         s.source_type AS "sourceType",
         ps.heading AS "heading",
@@ -422,6 +441,8 @@ export class PostgresPgvectorStore {
         d.topics,
         d.source_url AS "sourceUrl",
         d.version,
+        d.visibility,
+        d.owner_user_id AS "ownerUserId",
         s.source_key AS "sourceKey",
         s.source_type AS "sourceType",
         ps.heading AS "heading",
@@ -488,6 +509,8 @@ export class PostgresPgvectorStore {
       difficulty: hit.difficulty,
       topics: hit.topics || [],
       sourceUrl: hit.sourceUrl,
+      visibility: hit.visibility || 'shared',
+      ownerUserId: hit.ownerUserId || null,
       content: hit.content,
       parentContent: enableParentExpansion ? hit.parentContent || null : null,
       denseScore: Number(hit.denseScore || 0),
@@ -511,6 +534,48 @@ export class PostgresPgvectorStore {
       await this.dbQuery('UPDATE chunks SET is_deleted = TRUE, updated_at = NOW() WHERE document_id = ANY($1::uuid[])', [ids]);
     }
     return res.rows.length;
+  }
+
+  async listUserNotes(userId) {
+    if (!userId || userId === 'anonymous') return [];
+    const res = await this.dbQuery(
+      `SELECT
+         d.id,
+         d.external_id AS "externalId",
+         d.title,
+         d.doc_type AS "docType",
+         d.language,
+         d.topics,
+         d.visibility,
+         d.version,
+         d.created_at AS "createdAt",
+         d.updated_at AS "updatedAt",
+         COUNT(c.id) FILTER (WHERE c.is_deleted = FALSE)::int AS "chunkCount"
+       FROM documents d
+       LEFT JOIN chunks c ON c.document_id = d.id
+       WHERE d.owner_user_id = $1 AND d.visibility = 'private' AND d.is_deleted = FALSE
+       GROUP BY d.id
+       ORDER BY d.updated_at DESC
+       LIMIT 100`,
+      [userId]
+    );
+    return res.rows;
+  }
+
+  async deleteUserNote({ documentId, userId }) {
+    if (!userId || userId === 'anonymous') return { deleted: false };
+    return withTransaction(async (client) => {
+      const docRes = await client.query(
+        `UPDATE documents
+         SET is_deleted = TRUE, updated_at = NOW()
+         WHERE id = $1 AND owner_user_id = $2 AND visibility = 'private' AND is_deleted = FALSE
+         RETURNING id, title`,
+        [documentId, userId]
+      );
+      if (docRes.rows.length === 0) return { deleted: false };
+      await client.query('UPDATE chunks SET is_deleted = TRUE, updated_at = NOW() WHERE document_id = $1', [documentId]);
+      return { deleted: true, document: docRes.rows[0] };
+    });
   }
 
   async getStats() {
@@ -577,6 +642,48 @@ export class PineconeVectorStore {
       finalScore: Number(m.score || 0),
       metadata: m.metadata || {},
     }));
+  }
+
+  async listUserNotes(userId) {
+    if (!userId || userId === 'anonymous') return [];
+    const res = await this.dbQuery(
+      `SELECT
+         d.id,
+         d.external_id AS "externalId",
+         d.title,
+         d.doc_type AS "docType",
+         d.language,
+         d.topics,
+         d.visibility,
+         d.version,
+         d.created_at AS "createdAt",
+         d.updated_at AS "updatedAt",
+         COUNT(c.id) FILTER (WHERE c.is_deleted = FALSE)::int AS "chunkCount"
+       FROM documents d
+       LEFT JOIN chunks c ON c.document_id = d.id
+       WHERE d.owner_user_id = $1 AND d.visibility = 'private' AND d.is_deleted = FALSE
+       GROUP BY d.id
+       ORDER BY d.updated_at DESC
+       LIMIT 100`,
+      [userId]
+    );
+    return res.rows;
+  }
+
+  async deleteUserNote({ documentId, userId }) {
+    if (!userId || userId === 'anonymous') return { deleted: false };
+    return withTransaction(async (client) => {
+      const docRes = await client.query(
+        `UPDATE documents
+         SET is_deleted = TRUE, updated_at = NOW()
+         WHERE id = $1 AND owner_user_id = $2 AND visibility = 'private' AND is_deleted = FALSE
+         RETURNING id, title`,
+        [documentId, userId]
+      );
+      if (docRes.rows.length === 0) return { deleted: false };
+      await client.query('UPDATE chunks SET is_deleted = TRUE, updated_at = NOW() WHERE document_id = $1', [documentId]);
+      return { deleted: true, document: docRes.rows[0] };
+    });
   }
 
   async getStats() {

@@ -1,9 +1,12 @@
 import config from '../config/index.js';
 import { query as pgQuery, checkDatabaseHealth } from '../db/pool.js';
 import { createVectorStore, sha256 } from '../db/vectorStore.js';
-import { createEmbeddingProvider } from '../ingestion/embeddings/embeddingProvider.js';
+import { createEmbeddingProvider, LocalHashEmbeddingProvider } from '../ingestion/embeddings/embeddingProvider.js';
 import { createJobQueue } from '../ingestion/queue/jobQueue.js';
 import { runIngestionForSource } from '../ingestion/pipeline.js';
+import { chunkStructuredDocument } from '../ingestion/chunkers/structureChunker.js';
+import { chunkCodeDocument } from '../ingestion/chunkers/codeChunker.js';
+import { redactPII } from '../core/utils/piiRedactor.js';
 import { createMultiAgentSwarm } from '../core/multiAgentGraph.js';
 import { defaultCheckpointer } from '../core/pgCheckpointer.js';
 import { defaultLlmHarness } from '../prompts/llmHarness.js';
@@ -13,8 +16,9 @@ import { evaluateInputGuardrail, scrubSensitiveOutput } from '../prompts/guardra
 import { CodeAnalysisSchema, ProblemSolutionSchema } from '../prompts/schemas.js';
 import { executeInSandbox } from '../execution/sandboxRunner.js';
 import { getLanguageAdapter, ALLOWED_LANGUAGES } from '../execution/languages.js';
-import { cacheService } from './cacheService.js';
+import { cacheService, cosineSimilarity } from './cacheService.js';
 import { metricsService } from './metricsService.js';
+import { learnerMemoryService, classifyBugPatterns } from './learnerMemoryService.js';
 
 export class DsaApplicationService {
   constructor(deps = {}) {
@@ -23,6 +27,9 @@ export class DsaApplicationService {
     this.llmHarness = deps.llmHarness || defaultLlmHarness;
     this.checkpointer = deps.checkpointer || defaultCheckpointer;
     this.jobQueue = deps.jobQueue || createJobQueue();
+    this.learnerMemory = deps.learnerMemory || learnerMemoryService;
+    this.privateNotesByUser = new Map(); // Tenant-scoped offline fallback index
+    this.localEmbedFallback = new LocalHashEmbeddingProvider();
   }
 
   async recordAudit({
@@ -59,6 +66,49 @@ export class DsaApplicationService {
     }
   }
 
+  async _embedQuerySafe(text) {
+    try {
+      return await this.embeddingProvider.embedQuery(text);
+    } catch {
+      return this.localEmbedFallback.embedQuery(text);
+    }
+  }
+
+  _searchPrivateMemoryNotes({ userId, queryVector, topK = 3 }) {
+    if (!userId || userId === 'anonymous') return [];
+    const userDocs = this.privateNotesByUser.get(userId) || [];
+    if (userDocs.length === 0) return [];
+
+    const scored = [];
+    for (const doc of userDocs) {
+      for (const ch of doc.chunks) {
+        const sim = cosineSimilarity(queryVector, ch.embedding);
+        if (sim > 0.1) {
+          scored.push({
+            rank: 0,
+            id: ch.id,
+            chunkKey: ch.chunkKey,
+            citationId: `note:${doc.externalId}:${ch.chunkKey}`,
+            documentId: doc.id,
+            title: doc.title,
+            heading: ch.metadata?.heading || doc.title,
+            docType: doc.docType,
+            chunkType: ch.chunkType,
+            language: doc.language,
+            visibility: 'private',
+            ownerUserId: userId,
+            topics: doc.topics || [],
+            content: ch.content,
+            parentContent: ch.parentContent || null,
+            finalScore: Number((sim + 0.08).toFixed(4)),
+            metadata: ch.metadata || {},
+          });
+        }
+      }
+    }
+    return scored.sort((a, b) => b.finalScore - a.finalScore).slice(0, topK);
+  }
+
   async chatOrSolve({
     question,
     submittedCode = '',
@@ -72,14 +122,70 @@ export class DsaApplicationService {
     filters = {},
     retrievalMode = 'hybrid',
     history = [],
+    imageAttachment = null,
     traceId = `trace-${Date.now()}`,
     onEvent = null,
   }) {
     const start = Date.now();
     metricsService.inc('requestsTotal');
+    const adapterLang = getLanguageAdapter(language).id;
+    const hasImage = Boolean(imageAttachment?.dataBase64);
+    if (hasImage) metricsService.inc('visionRequests');
+
+    // Semantic cache eligibility: conceptual / repeatable queries without code mutations or images
+    const cacheEligible =
+      !submittedCode?.trim() &&
+      !executeCode &&
+      !hasImage &&
+      !problemKey &&
+      evaluateInputGuardrail({ query: question }).allowed;
+    const noteCountForScope = (this.privateNotesByUser.get(userId) || []).length;
+    const semanticScopeKey = `u:${userId}:lang:${adapterLang}:hint:${Boolean(hintMode)}:rev:${Boolean(revealSolution)}:ret:${retrievalMode}:n:${noteCountForScope}`;
+
+    let queryVectorForCache = null;
+    if (cacheEligible) {
+      queryVectorForCache = await this._embedQuerySafe(question);
+      const semHit = await cacheService.getSemantic({
+        queryVector: queryVectorForCache,
+        scopeKey: semanticScopeKey,
+        minSimilarity: config.semanticCacheSimilarityThreshold,
+      });
+      if (semHit?.value) {
+        metricsService.inc('semanticCacheHits');
+        if (typeof onEvent === 'function') {
+          onEvent({
+            type: 'node_complete',
+            traceId,
+            node: 'semanticCache',
+            hit: true,
+            similarity: semHit.similarity,
+            source: semHit.source,
+          });
+          if (semHit.value.answer) {
+            onEvent({ type: 'token', traceId, delta: semHit.value.answer });
+          }
+        }
+        return {
+          ...semHit.value,
+          traceId,
+          threadId,
+          cacheHit: 'semantic',
+          cacheSimilarity: semHit.similarity,
+          cacheSource: semHit.source,
+          durationMs: Date.now() - start,
+        };
+      }
+    }
 
     const latestCkpt = await this.checkpointer.loadLatestCheckpoint(threadId);
     const conversationSummary = latestCkpt?.state_payload?.summary || '';
+    const learnerProfile = await this.learnerMemory.getLearnerProfile(userId);
+    const queryVecForPrivate = queryVectorForCache || (await this._embedQuerySafe(question));
+    const privateNoteCandidates = this._searchPrivateMemoryNotes({
+      userId,
+      queryVector: queryVecForPrivate,
+      topK: 3,
+    });
 
     const swarm = createMultiAgentSwarm({
       llmHarness: this.llmHarness,
@@ -92,17 +198,23 @@ export class DsaApplicationService {
     const result = await swarm.invoke({
       userQuery: question,
       submittedCode,
-      language: getLanguageAdapter(language).id,
+      language: adapterLang,
       hintMode: Boolean(hintMode),
       revealSolution: Boolean(revealSolution),
       executeCode: Boolean(executeCode),
       problemKey,
-      filters,
+      filters: {
+        userId,
+        ...filters,
+      },
       retrievalMode,
       threadId,
       userId,
       traceId,
       conversationSummary,
+      learnerProfileText: learnerProfile.summaryText || '',
+      privateNoteCandidates,
+      imageAttachment,
       history,
     });
 
@@ -124,18 +236,62 @@ export class DsaApplicationService {
       outputPreview: result.finalAnswer,
       metadata: {
         threadId,
+        hasImage,
         guardrailReport: result.guardrailReport || null,
         citationsCount: (result.citations || []).length,
       },
     });
 
-    return {
+    // Update long-term learner memory & bug pattern history for authenticated users
+    if (status === 'SUCCESS' && userId && userId !== 'anonymous') {
+      const candidateTopics = [
+        ...(Array.isArray(result.queryPlan?.topics) ? result.queryPlan.topics : []),
+        ...(Array.isArray(result.visionExtraction?.suggestedTopics) ? result.visionExtraction.suggestedTopics : []),
+        ...(Array.isArray(result.problemSolution?.recognizedPatterns) ? result.problemSolution.recognizedPatterns : []),
+      ];
+      if (candidateTopics.length === 0 && Array.isArray(result.retrievedChunks)) {
+        for (const chunk of result.retrievedChunks) {
+          if (Array.isArray(chunk.topics)) candidateTopics.push(...chunk.topics);
+        }
+      }
+      if (candidateTopics.length === 0) {
+        const lowerQ = String(question || '').toLowerCase();
+        const kwMap = [
+          ['dynamic-programming', /\b(dp|knapsack|dynamic programming|memoization)\b/],
+          ['graphs', /\b(graph|bfs|dfs|dijkstra|bellman|topological|shortest path)\b/],
+          ['trees', /\b(tree|bst|binary tree|fenwick|segment tree|trie)\b/],
+          ['binary-search', /\b(binary search|lower_bound|upper_bound)\b/],
+          ['sorting', /\b(quicksort|mergesort|sort|heap)\b/],
+          ['hashing', /\b(hash|two sum|hashmap)\b/],
+        ];
+        for (const [topicName, rx] of kwMap) {
+          if (rx.test(lowerQ)) candidateTopics.push(topicName);
+        }
+      }
+      const detectedTopics = candidateTopics.length > 0 ? candidateTopics : ['general-dsa'];
+      const bugClasses = classifyBugPatterns(
+        result.codeAnalysis?.logicalBugs || [],
+        submittedCode,
+        result.validationResult?.notes || []
+      );
+      const execStatus = result.validationResult?.executionStatus;
+      const solved = execStatus === 'failed' || bugClasses.length > 0 ? false : true;
+      await this.learnerMemory.recordInteraction({
+        userId,
+        topics: detectedTopics,
+        solved,
+        bugClasses,
+      });
+    }
+
+    const responsePayload = {
       traceId,
       threadId,
       answer: result.finalAnswer,
       intent: result.intentClassification?.intent || 'CONCEPTUAL_DSA',
       nextRoute: result.intentClassification?.intent || 'CONCEPTUAL_DSA',
       guardrailReport: result.guardrailReport || { allowed: true, flags: [] },
+      visionExtraction: result.visionExtraction || null,
       queryPlan: result.queryPlan,
       problemSolution: result.problemSolution,
       codeAnalysis: result.codeAnalysis,
@@ -145,18 +301,32 @@ export class DsaApplicationService {
       retrievedContext: result.retrievedContext || '',
       agentTrace: result.agentTrace || [],
       cumulativeTokens: result.cumulativeTokens || 0,
+      cacheHit: null,
       durationMs,
       history: result.history || [],
     };
+
+    if (cacheEligible && status === 'SUCCESS' && responsePayload.answer && queryVectorForCache) {
+      await cacheService.setSemantic({
+        queryText: question,
+        queryVector: queryVectorForCache,
+        scopeKey: semanticScopeKey,
+        value: responsePayload,
+      });
+    }
+
+    return responsePayload;
   }
 
-  async queryKnowledgeBase({ query, topK = 6, filters = {}, mode = 'hybrid', traceId = `ret-${Date.now()}` }) {
+  async queryKnowledgeBase({ query, topK = 6, filters = {}, mode = 'hybrid', userId = 'anonymous', traceId = `ret-${Date.now()}` }) {
     const start = Date.now();
     metricsService.inc('retrievalCalls');
 
-    const cacheKey = `rag:${mode}:${topK}:${sha256(query + JSON.stringify(filters))}`;
+    const effectiveFilters = { userId, ...filters };
+    const cacheKey = `rag:${mode}:${topK}:${sha256(query + JSON.stringify(effectiveFilters))}`;
     const cached = await cacheService.get(cacheKey);
     if (cached) {
+      metricsService.inc('exactCacheHits');
       return { ...cached, cached: true };
     }
 
@@ -171,16 +341,225 @@ export class DsaApplicationService {
       }
     }
 
-    const matches = await this.vectorStore.hybridSearch(query, queryVector, {
-      mode,
-      finalTopK: Number(topK),
-      filters,
-    });
+    let matches = [];
+    try {
+      matches = await this.vectorStore.hybridSearch(query, queryVector, {
+        mode,
+        finalTopK: Number(topK),
+        filters: effectiveFilters,
+      });
+    } catch (err) {
+      const privFallback = this._searchPrivateMemoryNotes({
+        userId,
+        queryVector: queryVector || (await this._embedQuerySafe(query)),
+        topK: Number(topK),
+      });
+      if (privFallback.length > 0) {
+        matches = privFallback;
+      } else {
+        throw err;
+      }
+    }
 
     metricsService.observe('retrieval', Date.now() - start);
     const payload = { query, mode, matches, traceId, cached: false };
     await cacheService.set(cacheKey, payload, 180);
     return payload;
+  }
+
+  async uploadPersonalNote({
+    userId,
+    title = '',
+    fileName = 'note.md',
+    contentText = '',
+    contentBase64 = '',
+    language = 'agnostic',
+    topics = [],
+    traceId = `note-${Date.now()}`,
+  }) {
+    if (!userId || userId === 'anonymous') {
+      throw Object.assign(new Error('Authentication required to upload personal study notes.'), { statusCode: 401 });
+    }
+
+    const safeFileName = String(fileName || 'note.md').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+    const ext = safeFileName.split('.').pop()?.toLowerCase() || 'md';
+    let extractedText = String(contentText || '');
+    let pages = null;
+
+    if (!extractedText.trim() && contentBase64) {
+      const buf = Buffer.from(contentBase64, 'base64');
+      if (ext === 'pdf') {
+        const pdfParse = (await import('pdf-parse')).default;
+        const parsed = await pdfParse(buf);
+        extractedText = parsed.text || '';
+        pages = [{ pageNumber: 1, text: extractedText }];
+      } else {
+        extractedText = buf.toString('utf8');
+      }
+    }
+
+    const cleanText = redactPII(extractedText).trim();
+    if (!cleanText) {
+      throw Object.assign(new Error('Uploaded note contains no readable text content.'), { statusCode: 400 });
+    }
+
+    const codeExtToLang = { cpp: 'cpp', cc: 'cpp', h: 'cpp', py: 'python', java: 'java', js: 'javascript', ts: 'javascript' };
+    const inferredLang = codeExtToLang[ext] || language || 'agnostic';
+    const isCode = Boolean(codeExtToLang[ext]);
+    const externalId = `note-${userId}-${sha256(`${safeFileName}:${cleanText.slice(0, 200)}`).slice(0, 12)}`;
+    const contentHash = sha256(cleanText);
+    const docTitle = title.trim() || safeFileName;
+
+    const chunkResult = isCode
+      ? chunkCodeDocument({
+          documentKey: `private:${externalId}`,
+          code: cleanText,
+          language: inferredLang,
+          title: docTitle,
+        })
+      : chunkStructuredDocument({
+          documentKey: `private:${externalId}`,
+          pages,
+          rawText: cleanText,
+          docType: ext === 'pdf' ? 'textbook' : 'note',
+        });
+
+    const texts = chunkResult.childChunks.map((c) => c.content);
+    let vectors = [];
+    let embMeta = this.embeddingProvider.getMetadata();
+    try {
+      vectors = texts.length > 0 ? await this.embeddingProvider.embedDocuments(texts) : [];
+    } catch {
+      vectors = await this.localEmbedFallback.embedDocuments(texts);
+      embMeta = this.localEmbedFallback.getMetadata();
+    }
+
+    const enrichedChunks = chunkResult.childChunks.map((chunk, idx) => ({
+      ...chunk,
+      embeddingModel: embMeta.modelName,
+      embeddingModelVersion: embMeta.modelVersion,
+      embedding: vectors[idx],
+    }));
+
+    let documentId = externalId;
+    let persisted = 'memory';
+    try {
+      const sourceRow = await this.vectorStore.ensureSource({
+        sourceKey: `user-notes-${userId}`,
+        name: `Personal Notes (${userId})`,
+        sourceType: isCode ? 'markdown' : ext === 'pdf' ? 'pdf' : 'markdown',
+        connectorType: 'upload',
+        uri: `private://users/${userId}/${safeFileName}`,
+        license: 'private-user-note',
+        attribution: docTitle,
+      });
+
+      const upsertRes = await this.vectorStore.upsertDocumentWithChunks({
+        sourceId: sourceRow.id,
+        externalId,
+        title: docTitle,
+        docType: isCode ? 'code' : 'note',
+        contentHash,
+        language: inferredLang,
+        topics: topics.length > 0 ? topics : ['personal-notes'],
+        ownerUserId: userId,
+        visibility: 'private',
+        metadata: { fileName: safeFileName, uploadedBy: userId },
+        parentSections: chunkResult.parentSections,
+        chunks: enrichedChunks,
+      });
+      documentId = upsertRes.documentId;
+      persisted = 'pgvector';
+    } catch {
+      // Keep cleanly in tenant-scoped in-memory store when DB is offline
+    }
+
+    const parentMap = new Map((chunkResult.parentSections || []).map((s) => [s.sectionKey, s.content]));
+    const memDoc = {
+      id: String(documentId),
+      externalId,
+      title: docTitle,
+      docType: isCode ? 'code' : 'note',
+      language: inferredLang,
+      topics: topics.length > 0 ? topics : ['personal-notes'],
+      visibility: 'private',
+      ownerUserId: userId,
+      chunkCount: enrichedChunks.length,
+      createdAt: new Date().toISOString(),
+      chunks: enrichedChunks.map((c) => ({
+        ...c,
+        id: `${documentId}:${c.chunkKey}`,
+        parentContent: c.parentSectionKey ? parentMap.get(c.parentSectionKey) || null : null,
+      })),
+    };
+
+    const existing = (this.privateNotesByUser.get(userId) || []).filter((d) => d.externalId !== externalId);
+    existing.unshift(memDoc);
+    this.privateNotesByUser.set(userId, existing);
+    metricsService.inc('privateNotesIndexed');
+
+    return {
+      note: {
+        id: memDoc.id,
+        externalId,
+        title: docTitle,
+        docType: memDoc.docType,
+        language: inferredLang,
+        topics: memDoc.topics,
+        visibility: 'private',
+        chunkCount: memDoc.chunkCount,
+        createdAt: memDoc.createdAt,
+      },
+      persisted,
+      traceId,
+    };
+  }
+
+  async listPersonalNotes(userId) {
+    if (!userId || userId === 'anonymous') return [];
+    const memNotes = (this.privateNotesByUser.get(userId) || []).map((d) => ({
+      id: d.id,
+      externalId: d.externalId,
+      title: d.title,
+      docType: d.docType,
+      language: d.language,
+      topics: d.topics,
+      visibility: d.visibility,
+      chunkCount: d.chunkCount,
+      createdAt: d.createdAt,
+    }));
+    try {
+      const dbNotes = await this.vectorStore.listUserNotes(userId);
+      const seen = new Set(dbNotes.map((n) => n.id));
+      return [...dbNotes, ...memNotes.filter((m) => !seen.has(m.id))];
+    } catch {
+      return memNotes;
+    }
+  }
+
+  async deletePersonalNote({ documentId, userId }) {
+    if (!userId || userId === 'anonymous') {
+      throw Object.assign(new Error('Authentication required.'), { statusCode: 401 });
+    }
+    const prev = this.privateNotesByUser.get(userId) || [];
+    const filtered = prev.filter((n) => n.id !== documentId && n.externalId !== documentId);
+    const removedMem = filtered.length !== prev.length;
+    this.privateNotesByUser.set(userId, filtered);
+
+    try {
+      const dbRes = await this.vectorStore.deleteUserNote({ documentId, userId });
+      return { deleted: dbRes.deleted || removedMem };
+    } catch {
+      return { deleted: removedMem };
+    }
+  }
+
+  async getLearnerMemory(userId) {
+    return this.learnerMemory.getLearnerProfile(userId);
+  }
+
+  async submitLearnerReview({ userId, topic, quality }) {
+    return this.learnerMemory.submitSpacedReview({ userId, topic, quality });
   }
 
   async searchProblems({ query = '', difficulty = '', topic = '', limit = 20 }) {
