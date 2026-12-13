@@ -80,3 +80,35 @@ describe('Fix 2.2: C++ binaries run from an exec-allowed dir, other protections 
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Fix 2.3 — "passed" only when at least one test ran and every test passed
+// ---------------------------------------------------------------------------
+describe('Fix 2.3: honest execution statuses', () => {
+  const ok = (n) => Array.from({ length: n }, (_, i) => ({ name: `c${i}`, passed: true }));
+
+  it('a program with no test cases that exits normally is "no_tests", never "passed"', () => {
+    assert.equal(sandbox.decideStatus({ mode: 'program', exitCode: 0, results: [] }), 'no_tests');
+  });
+  it('a program with no test cases that crashes is "failed"', () => {
+    assert.equal(sandbox.decideStatus({ mode: 'program', exitCode: 1, results: [] }), 'failed');
+  });
+  it('tests were requested but none produced a result -> "failed"', () => {
+    assert.equal(sandbox.decideStatus({ mode: 'tests', exitCode: 0, results: [] }), 'failed');
+  });
+  it('all tests passed -> "passed"; any failure -> "failed"', () => {
+    assert.equal(sandbox.decideStatus({ mode: 'tests', exitCode: 0, results: ok(3) }), 'passed');
+    assert.equal(
+      sandbox.decideStatus({ mode: 'tests', exitCode: 0, results: [...ok(2), { name: 'x', passed: false }] }),
+      'failed'
+    );
+  });
+  it('compile failure -> "compile_error"; timeout wins over everything', () => {
+    assert.equal(sandbox.decideStatus({ mode: 'tests', compileFailed: true, exitCode: 1, results: [] }), 'compile_error');
+    assert.equal(sandbox.decideStatus({ mode: 'tests', timedOut: true, exitCode: 137, results: ok(3) }), 'timeout');
+  });
+  it('compiled languages print a compile-failure marker instead of running', () => {
+    const cmd = sandbox.buildSandboxCommand(getLanguageAdapter('cpp'), 'solution.cpp', 5000).join(' ');
+    assert.ok(cmd.includes(sandbox.COMPILE_FAILED_MARKER), cmd);
+  });
+});

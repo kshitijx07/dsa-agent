@@ -111,7 +111,8 @@ export function computeTriadCaseMetrics({
 
   let sandboxPass = null;
   if (validationResult?.executionStatus === 'passed') sandboxPass = 1;
-  else if (validationResult?.executionStatus === 'failed' || validationResult?.executionStatus === 'error') sandboxPass = 0;
+  else if (['failed', 'error', 'timeout', 'compile_error'].includes(validationResult?.executionStatus)) sandboxPass = 0;
+  // 'no_tests' stays null: the code ran but nothing was checked.
 
   return {
     id: evalCase.id,

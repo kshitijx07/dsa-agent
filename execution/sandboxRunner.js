@@ -18,6 +18,29 @@ export const SANDBOX_CONTAINER_LABEL = 'dsa-sandbox=1';
 // Extra wall-clock time on top of the run limit: container start-up, and compiling for C++/Java.
 const STARTUP_MARGIN_MS = 5000;
 const COMPILE_BUDGET_MS = 20000;
+// Printed to stderr by the container shell when compilation fails (user code never ran).
+export const COMPILE_FAILED_MARKER = '__DSA_SANDBOX_COMPILE_FAILED__';
+
+/**
+ * Final status of a run. "passed" requires that at least one test produced a result
+ * and that every test passed. Code with no tests can never be "passed".
+ *   mode: 'tests' (test cases were run) | 'program' (no test cases; plain program run)
+ */
+const HARNESS_LANGUAGES = new Set(['python', 'javascript']);
+
+const STATUS_MESSAGES = {
+  no_tests: 'Your code ran, but there were no test cases to check it against, so it was not marked as passed.',
+  compile_error: 'Your code did not compile. See the compiler output for details.',
+  timeout: 'Your code ran longer than the time limit and was stopped.',
+};
+
+export function decideStatus({ mode, timedOut = false, compileFailed = false, exitCode = 0, results = [] }) {
+  if (timedOut) return 'timeout';
+  if (compileFailed) return 'compile_error';
+  if (mode === 'program') return exitCode === 0 ? 'no_tests' : 'failed';
+  if (!Array.isArray(results) || results.length === 0) return 'failed';
+  return results.every((r) => r && r.passed === true) ? 'passed' : 'failed';
+}
 
 function runProcess(bin, args, { timeoutMs, maxOutputBytes, stdin = '' } = {}) {
   return new Promise((resolve) => {
@@ -131,7 +154,12 @@ export function buildSandboxCommand(adapter, fileName, runTimeoutMs) {
   const seconds = Math.max(1, Math.ceil(runTimeoutMs / 1000));
   const guardedRun = ['timeout', '-s', 'KILL', String(seconds), ...adapter.runCmd(fileName)];
   if (adapter.compileCmd) {
-    return ['sh', '-c', `${adapter.compileCmd(fileName).join(' ')} && exec ${guardedRun.join(' ')}`];
+    const compile = adapter.compileCmd(fileName).join(' ');
+    return [
+      'sh',
+      '-c',
+      `${compile} || { echo ${COMPILE_FAILED_MARKER} >&2; exit 1; }; exec ${guardedRun.join(' ')}`,
+    ];
   }
   return guardedRun;
 }
@@ -207,7 +235,10 @@ export async function executeInSandbox({
   }
 
   const cases = testCases || (problemKey ? DETERMINISTIC_TEST_SUITES[problemKey] : null) || [];
-  const runnableSource = cases.length > 0 ? buildTestHarnessCode(adapter.id, code, cases) : code;
+  // 'tests' only when there are cases AND this language has a test harness; otherwise the
+  // code is run as a plain program and can at best be "no_tests".
+  const mode = cases.length > 0 && HARNESS_LANGUAGES.has(adapter.id) ? 'tests' : 'program';
+  const runnableSource = mode === 'tests' ? buildTestHarnessCode(adapter.id, code, cases) : code;
   const fileName = adapter.id === 'java' ? 'Main.java' : `solution.${adapter.extension}`;
 
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dsa-sandbox-'));
@@ -245,21 +276,21 @@ export async function executeInSandbox({
     const timedOut = proc.timedOut || killedByInnerTimeout;
 
     let parsedResults = [];
-    let allPassed = proc.exitCode === 0 && !timedOut;
     try {
       const lastLine = proc.stdout.trim().split(/\r?\n/).pop();
       if (lastLine && lastLine.startsWith('{')) {
         const parsed = JSON.parse(lastLine);
-        if (Array.isArray(parsed.results) && parsed.results.length > 0) {
+        if (Array.isArray(parsed.results)) {
           parsedResults = parsed.results;
-          allPassed = parsedResults.every((r) => r.passed);
         }
       }
     } catch {
       // Plain stdout program output; keep raw stdout
     }
 
-    const executionStatus = timedOut ? 'timeout' : allPassed ? 'passed' : 'failed';
+    const compileFailed = Boolean(adapter.compileCmd) && String(proc.stderr || '').includes(COMPILE_FAILED_MARKER);
+    const executionStatus = decideStatus({ mode, timedOut, compileFailed, exitCode: proc.exitCode, results: parsedResults });
+    const message = STATUS_MESSAGES[executionStatus] || null;
     logger.info({
       event: 'sandbox_execution',
       traceId,
@@ -280,6 +311,7 @@ export async function executeInSandbox({
       stderr: proc.stderr,
       durationMs: proc.durationMs,
       results: parsedResults,
+      message,
     };
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});

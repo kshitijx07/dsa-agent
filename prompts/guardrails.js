@@ -121,7 +121,9 @@ export function applyOutputGuardrail({
   }
 
   const executionStatus = String(validationResult?.executionStatus || 'not_run').toLowerCase();
-  const runtimeExecuted = Boolean(validationResult?.executionSummary?.executed) || ['passed', 'failed'].includes(executionStatus);
+  const runtimeExecuted =
+    Boolean(validationResult?.executionSummary?.executed) ||
+    ['passed', 'failed', 'timeout', 'no_tests'].includes(executionStatus);
   const falselyClaimsExecution =
     !runtimeExecuted &&
     /\b(all test cases passed at runtime|executed in docker sandbox successfully|runtime tests passed)\b/i.test(clean);

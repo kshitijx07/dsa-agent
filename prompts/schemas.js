@@ -55,7 +55,19 @@ export const CodeAnalysisSchema = z.object({
 export const ValidationResultSchema = z.object({
   staticConsistent: z.boolean().default(true),
   groundingChecked: z.boolean().default(true),
-  executionStatus: z.enum(['not_run', 'passed', 'failed', 'error', 'disabled']).default('not_run'),
+  executionStatus: z
+    .enum([
+      'not_run',
+      'passed',
+      'failed',
+      'error',
+      'disabled',
+      'timeout',
+      'no_tests',
+      'compile_error',
+      'blocked_by_guardrail',
+    ])
+    .default('not_run'),
   notes: z.array(z.string()).default([]),
   executionSummary: z.any().nullable().default(null),
 });

@@ -53,3 +53,25 @@ describe('Fix 2.2: C++ programs can actually run', () => {
     assert.match(res.stdout, /hello-from-cpp/);
   });
 });
+
+describe('Fix 2.3: honest statuses from real runs', () => {
+  it('python: code with no test cases is "no_tests", not "passed"', { skip: skipReason('python') || false, timeout: 90000 }, async () => {
+    const res = await executeInSandbox({ code: 'print("hi")\n', language: 'python' });
+    assert.equal(res.executionStatus, 'no_tests');
+    assert.match(res.stdout, /hi/);
+  });
+
+  it('python: tests requested but no solve() defined is "failed"', { skip: skipReason('python') || false, timeout: 90000 }, async () => {
+    const res = await executeInSandbox({
+      code: 'def something_else(x):\n    return x\n',
+      language: 'python',
+      testCases: [{ name: 't', input: { x: 1 }, expected: 1 }],
+    });
+    assert.equal(res.executionStatus, 'failed');
+  });
+
+  it('cpp: a compile error is "compile_error"', { skip: skipReason('cpp') || false, timeout: 120000 }, async () => {
+    const res = await executeInSandbox({ code: 'int main() { this is not c++ }\n', language: 'cpp' });
+    assert.equal(res.executionStatus, 'compile_error');
+  });
+});
