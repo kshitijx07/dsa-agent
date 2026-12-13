@@ -8,7 +8,7 @@
 [![LangGraph](https://img.shields.io/badge/LangGraph-9--Node_StateGraph-1C3C3C?style=flat-square)](https://langchain-ai.github.io/langgraphjs/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL_16-pgvector_0.8.6_%2B_FTS-336791?style=flat-square&logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
 [![MCP](https://img.shields.io/badge/MCP-7_Zod_Tools_%2B_In--Chat-6B4FBB?style=flat-square)](https://modelcontextprotocol.io/)
-[![React](https://img.shields.io/badge/React_19-Vite_6_%2B_Aqua_Splash_UI-80C9CB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
+[![React](https://img.shields.io/badge/React_19-Vite_6_%2B_Dual_Theme_UI-80C9CB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 [![Terraform](https://img.shields.io/badge/AWS-EKS_%2B_RDS_%2B_CloudFront_%2B_WAF-FF9900?style=flat-square&logo=amazonaws&logoColor=white)](./terraform)
 
 </div>
@@ -67,7 +67,7 @@ Instead of a single-prompt LLM wrapper, it wires together:
 - **9-Node LangGraph `StateGraph`:** Selectively routes requests across `inputGuardrail -> visionExtractor (optional) -> intentClassifier -> queryPlanner -> [retrievalAgent (single or dual-compare) || codeAnalyzer] -> problemSolver -> validator -> synthesizer`.
 - **14 Production RAG & Agentic Flows:** From user-uploaded private notes, GitHub DSA repo sync, and past solved submissions memory to anti-spoiler editorial slicing, similar problem ladders, starter template injection, parallel "X vs Y" concept comparison, and spaced-repetition micro-quizzes.
 - **Unified Interface Layer:** Express REST API v1 + Server-Sent Events (SSE) token/node streaming (`backend/server.js`), Gemini-style **in-chat MCP Tools** + external **stdio MCP server** (`backend/mcp-server.js`), and interactive CLI (`core/cliQuery.js`) all share `services/dsaService.js`.
-- **Minimal Aqua Splash + Winter Aurora React 19 UI:** Crisp Light (`#F7F8F6` / `#FFFFFF` / `#D0CEC5`) and Dark (`#1C2223` / `#303A3B`) modes anchored by `#80C9CB` Aqua accents, subtle northern-lights aurora glow, snowfall stars, and twinkling header fairy lights.
+- **Dual-Theme Winter UI + Responsive IDE Architecture (React 19):** **Dark Mode Aqua Splash** (`#80C9CB` on `#1C2223` / `#303A3B`) and **Light Mode Pastel Christmas Editorial** (`#FAFBF9` / `#FFFFFF`, Pine `#7DC49D`, Cranberry `#DF6B74`, Gold `#D9B15A`) with pre-paint theme hydration (`index.html`), mode-aware 3D clay artifacts (`Holiday3DScene.jsx`), northern-lights auroras, and adaptive responsive layouts verified from `375px` mobile to `1920px+` ultrawide displays.
 
 ---
 
@@ -448,7 +448,7 @@ Tracks inputs (`userQuery`, `submittedCode`, `language`, `hintMode`, `revealSolu
 ## 9. AI Guardrails, Security, Auth & Sandbox Execution
 
 - **Prompt Injection & Secret Protection ([`prompts/guardrails.js`](prompts/guardrails.js)):** Blocks jailbreaks (`ignore previous instructions`, system prompt/secret exfiltration, OS exploit attempts) before LLM calls; wraps all external text/code/chunks inside `<untrusted_*>` tags ([`prompts/contextBuilder.js`](prompts/contextBuilder.js)); strips fabricated `[source:chunk]` citations (`verifyCitations`), scrubs leaked keys (`AIza*`, `AQ.*`, `sk-*`, PII), and injects an explicit static-only verification notice if runtime execution was not executed.
-- **Auth & RBAC ([`services/authService.js`](services/authService.js), [`backend/middleware/auth.js`](backend/middleware/auth.js)):** Pure Node `crypto.scrypt` password hashing, `HS256` JWTs with `jti` revocation table (`revoked_tokens`), `user` vs `admin` roles, and strict `403` ownership checks on private threads/notes/submissions.
+- **Auth, Fail-Closed Config & RBAC ([`services/authService.js`](services/authService.js), [`config/index.js`](config/index.js), [`backend/middleware/auth.js`](backend/middleware/auth.js)):** Pure Node `crypto.scrypt` password hashing, `HS256` JWTs with `jti` revocation table (`revoked_tokens`), `user` vs `admin` roles, fail-closed startup guard (`SECURITY_CONFIG_ERROR`) when `NODE_ENV=production` lacks a non-default `JWT_SECRET`, and strict `403` ownership checks (`assertThreadAccess` + `ownerUserId` checkpoint metadata) across private threads, LangGraph checkpoints, notes, and submissions.
 - **Isolated Code Sandbox ([`execution/sandboxRunner.js`](execution/sandboxRunner.js)):** Default safe `SANDBOX_MODE=disabled` (`static_only`). When `SANDBOX_MODE=docker`, spawns `--rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --user=65534:65534 --memory=128m --cpus=0.5 --pids-limit=32` ephemeral containers across `python:3.12-alpine`, `node:22-alpine`, `gcc:14-alpine`, and `eclipse-temurin:21-alpine`.
 
 ---
@@ -533,18 +533,21 @@ Mounted under `/api/v1/*` with `/api/*` compatibility aliases (`X-Trace-Id` on e
 
 ---
 
-## 12. Frontend Architecture (React 19 + Aqua Splash UI)
+## 12. Frontend Architecture (React 19 + Dual Themes & Responsive UI)
 
-Built under [`src/`](src/App.jsx) using **React 19, Vite 6, Tailwind CSS v4, and Lucide Icons**, styled with an **Aqua Splash Minimal** palette (`#80C9CB` primary; Light `#F7F8F6` / `#FFFFFF` / `#D0CEC5`; Dark `#1C2223` / `#303A3B`) and subtle winter aurora, fairy-light garland, and starlight snowfall:
+Built under [`src/`](src/App.jsx) using **React 19, Vite 6, Tailwind CSS v4, and Lucide Icons**, engineered with two distinct mode-specific palettes and verified across mobile (`375×812`), tablet (`768×1024`), laptop (`1280×800`), desktop (`1440×900`), and ultrawide (`1920×1080`) viewports:
 
-| View / Component | File | Responsibilities |
+- **Dark Mode — Aqua Splash (`html.dark`):** Background `#1C2223`, surface `#303A3B`, elevated `#252D2E`, Aqua `#80C9CB` primary controls/accents, polar aurora mist, snowfall stars, and Aqua 3D clay ornaments.
+- **Light Mode — Pastel Christmas Editorial (`:root`):** Snowy canvas `#FAFBF9`, crisp card surface `#FFFFFF`, elevated `#F1F5F2`, Pastel Pine `#7DC49D` (`#25734E` link), Pastel Cranberry `#DF6B74` (`#9E343D` ink), Champagne Gold `#D9B15A`, soft mint/rose/gold auroras, and festive peppermint/pine 3D clay ornaments. Pre-paint hydration in [`index.html`](index.html) reads `dsa_theme` before React mounts to eliminate initial theme flicker.
+
+| View / Component | File | Responsibilities & Responsive Behavior |
 | :--- | :--- | :--- |
-| **Root Router & Theme Shell** | [`src/App.jsx`](src/App.jsx), [`src/components/Header.jsx`](src/components/Header.jsx) | URL history routing (`/`, `/workspace`, `/knowledge`, `/login`, `/signup`), persistent Light/Dark mode toggle, fairy-light garland header, and `selectedCard` modal. |
-| **Auth Pages** | [`src/components/AuthPage.jsx`](src/components/AuthPage.jsx) | Dedicated `/login` & `/signup` pages with validation, password toggle, and JWT persistence in [`src/utils/apiClient.js`](src/utils/apiClient.js). |
-| **Chat Studio & In-Chat MCP** | [`src/components/GeminiChatView.jsx`](src/components/GeminiChatView.jsx), [`src/components/MarkdownRenderer.jsx`](src/components/MarkdownRenderer.jsx) | Collapsible PostgreSQL thread history sidebar, spaced-repetition due review chips, PNG/JPEG/WEBP image attach & paste, code box, Gemini-style **Tools** selector (all 7 MCP tools), real-time SSE node + token rendering, GFM tables, code Copy button, and expandable source badges. |
-| **Problem-Solving Workspace** | [`src/components/ProblemSolverWorkspace.jsx`](src/components/ProblemSolverWorkspace.jsx), [`src/components/LivePlatformsModal.jsx`](src/components/LivePlatformsModal.jsx) | **Live Platforms** modal (Codeforces Live API + LeetCode URL import), **Similar** progression chips, **Past Solved Pattern Match** reuse pills, language-aware **Templates**, **Save**, anti-spoiler **Editorial** slicer, RAG-grounded **Hints** with citations, **Analyze**, **Validate**, and **Solve**. |
-| **Knowledge Studio** | [`src/components/KnowledgeExplorer.jsx`](src/components/KnowledgeExplorer.jsx), [`src/components/PinterestCard.jsx`](src/components/PinterestCard.jsx) | **My Study Notes (Private RAG)** (file upload + **GitHub Repo** sync + Ask/Delete), **Daily RAG Drill** micro-quiz + SM-2 scoring, and quick-launch DSA cards. |
-| **Atmosphere & Branding** | [`src/components/BrandLogo.jsx`](src/components/BrandLogo.jsx), [`src/components/SnowfallOverlay.jsx`](src/components/SnowfallOverlay.jsx) | Festive geometric DSA-Pine SVG icon with gold star apex + winter aurora radial mist & canvas snowfall. |
+| **Root Router & Theme Shell** | [`src/App.jsx`](src/App.jsx), [`src/components/Header.jsx`](src/components/Header.jsx) | URL history routing (`/`, `/workspace`, `/knowledge`, `/login`, `/signup`), scrollable card modal (`max-h-[90dvh]`), overlap-proof responsive header (`max-w-[1720px]`, compact `< 640px` nav + Sign in pill), and twinkling fairy-light garland. |
+| **Auth Pages** | [`src/components/AuthPage.jsx`](src/components/AuthPage.jsx) | Dedicated `/login` & `/signup` pages (`100dvh` centered layout, `max-w-[400px]` -> `sm:max-w-md`) with validation, password toggle, and JWT persistence in [`src/utils/apiClient.js`](src/utils/apiClient.js). |
+| **Chat Studio & In-Chat MCP** | [`src/components/GeminiChatView.jsx`](src/components/GeminiChatView.jsx), [`src/components/MarkdownRenderer.jsx`](src/components/MarkdownRenderer.jsx) | Fixed overlay thread drawer (`w-72`) with backdrop on mobile (`< md`), persistent sidebar on `md+`, non-overlapping `shrink-0` top bar, `100dvh` viewport sizing, PNG/JPEG/WEBP attach & paste, Gemini-style **Tools** popover (7 MCP tools), SSE live node/token streaming, GFM tables, and LaTeX inline math. |
+| **Problem-Solving Workspace** | [`src/components/ProblemSolverWorkspace.jsx`](src/components/ProblemSolverWorkspace.jsx), [`src/components/LivePlatformsModal.jsx`](src/components/LivePlatformsModal.jsx) | **Adaptive Live Platforms & Results IDE:** On mobile/tablet (`< 1024px`), **Live Platforms** collapses into a compact toolbar button + bottom-sheet modal drawer (`LivePlatformsModal`); on laptop/desktop (`1024px–1535px`) it docks right (`5` cols) beneath on-demand AI Results; on ultrawide (`>= 1536px`) an idle `8/4` split shifts dynamically into a **3-column IDE** (`5/4/3`) when Hints, Editorial Slice, Analysis, Validation, or Solve outputs appear. |
+| **Knowledge Studio** | [`src/components/KnowledgeExplorer.jsx`](src/components/KnowledgeExplorer.jsx), [`src/components/PinterestCard.jsx`](src/components/PinterestCard.jsx) | Responsive **My Study Notes (Private RAG)** (`2xl:grid-cols-4`), GitHub Repo sync, mobile-safe **Daily RAG Drill** MCQ/bug-hunt trainer (`SM-2`), and `1 / 2 / 3 / 4`-column DSA masonry cards. |
+| **3D Clay Artifacts & Atmosphere** | [`src/components/BrandLogo.jsx`](src/components/BrandLogo.jsx), [`src/components/Holiday3DScene.jsx`](src/components/Holiday3DScene.jsx), [`src/components/SnowfallOverlay.jsx`](src/components/SnowfallOverlay.jsx) | Reactive Light/Dark brand logo + 14 custom pointer-parallax & left/right gliding 3D clay SVG figurines (`PageHolidayTrack`), aurora curtains, and bottom snowbank silhouette. |
 
 ---
 
@@ -553,7 +556,9 @@ Built under [`src/`](src/App.jsx) using **React 19, Vite 6, Tailwind CSS v4, and
 ```text
 c:\Users\kshit\Desktop\langhgraph
 ├── .env.example                     # Environment template (DB, Gemini keys, semantic cache, auth, sandbox)
+├── .env.test.example                # Isolated offline test database & deterministic mock LLM template
 ├── .github/workflows/               # deploy.yml & terraform.yml (OIDC, Trivy, EKS, S3/CloudFront)
+├── index.html                       # Vite entry with pre-paint dark/light theme script
 ├── Dockerfile                       # Multi-stage non-root Node 22 container
 ├── docker-compose.yml               # Local pgvector (PG16), Redis 7, migrate, api, worker
 ├── package.json                     # Project scripts & ESM dependencies
@@ -610,10 +615,11 @@ c:\Users\kshit\Desktop\langhgraph
 │   ├── App.jsx
 │   ├── index.css                    # Aqua Splash Light/Dark variables + aurora & twinkle animations
 │   ├── utils/apiClient.js           # authFetch, Bearer injection, platform/notes/quiz/editorial APIs
-│   └── components/                  # Header, BrandLogo, SnowfallOverlay, AuthPage, GeminiChatView, MarkdownRenderer, ProblemSolverWorkspace, LivePlatformsModal, KnowledgeExplorer, PinterestCard, ErrorBoundary
+│   └── components/                  # Header, BrandLogo, Holiday3DScene, SnowfallOverlay, AuthPage, GeminiChatView, MarkdownRenderer, ProblemSolverWorkspace, LivePlatformsModal, KnowledgeExplorer, PinterestCard, ErrorBoundary
 ├── k8s/                             # Kubernetes manifests (deployment, worker, service, hpa, network-policy)
+├── reports/production-readiness/    # Audit evidence report (audit-2026-12-13.md)
 ├── terraform/                       # AWS VPC, EKS, ECR, S3, CloudFront/ALB, WAF, ElastiCache, SQS, RDS, Secrets, OIDC
-└── tests/                           # unit (21), adversarial (9), integration (7), e2e (1)
+└── tests/                           # unit (core + algorithms/regression: 32), adversarial (9), integration (13), e2e (1)
 ```
 
 ---
@@ -640,11 +646,11 @@ c:\Users\kshit\Desktop\langhgraph
    ```
 
 **NPM Scripts Reference:**
-- `npm run build` — Production Vite bundle into `dist/`
-- `npm run lint` — Node `--check` syntax verification across all `51` JS modules
+- `npm run build` — Production Vite bundle into `dist/` (`1603` modules)
+- `npm run lint` — Node `--check` syntax verification across all `54` JS modules
 - `npm run eval` — Runs retrieval metrics; run `node eval/runEval.js --offline --triad` (or `--live`) for full RAG Triad reporting
 - `npm run mcp` — Launches the standalone stdio MCP server
-- `node --test --test-force-exit tests/unit/*.test.js tests/adversarial/*.test.js tests/integration/*.test.js tests/e2e/*.test.js` — Executes all 4 test suites cleanly
+- `node --test --test-force-exit tests/unit/*.test.js tests/adversarial/*.test.js tests/integration/*.test.js tests/e2e/*.test.js` — Executes all `8` test suites (`55` tests) against `.env.test.example` (`dsa_audit_test`) without touching dev/prod data
 
 ---
 
@@ -672,13 +678,19 @@ Evaluated across [`eval/goldenDataset.json`](eval/goldenDataset.json) (`6` curat
   - **Grounded Faithfulness:** `1.0000`
   - **Sandbox Pass Rate:** `null` (honestly omitted until `SANDBOX_MODE=docker` + `--sandbox` is enabled; pass `--judge` with a live Gemini key to blend LLM-as-a-Judge scores).
 
-### 16.2 Test & Build Verification (`38/38` Passing)
-- `npm run lint`: **`51/51` JS modules passed**
-- `npm run build`: **Vite production bundle (`dist/`, `2.38s`)**
-- `tests/unit/coreComponents.test.js`: **`21/21` passed** (chunkers, PII redaction, embeddings, `KeyRotator`, RRF, tenant SQL filters, SM-2 learner memory, semantic cache, Triad eval, compare detector, template library, GitHub URL validator)
-- `tests/adversarial/securityAndResilience.test.js`: **`9/9` passed** (XSS/injection neutralization, SSRF & LeetCode GraphQL blocking, sandbox isolation, malformed MCP calls, circuit breaker, `/health/ready` `503`, RBAC `401/403`, pre-LLM jailbreak block)
-- `tests/integration/apiAndGraph.test.js`: **`7/7` passed** (Swarm routes, parallel `retrievalAgent || codeAnalyzer`, SSE streaming tokens, Conversation CRUD, Private Notes, Semantic Cache, Vision node, Compare dual-retrieval, Micro-Quiz, Editorial-Slice, GitHub connector, plus **live PostgreSQL `pgvector` connectivity**)
-- `tests/e2e/userJourney.test.js`: **`1/1` passed**
+### 16.2 Engineering Audit, Test & Build Verification (`55/55` Passing Across `8` Suites)
+Full evidence is archived in [`reports/production-readiness/audit-2026-12-13.md`](./reports/production-readiness/audit-2026-12-13.md) (executed against isolated PostgreSQL `dsa_audit_test`, Redis DB `15`, and deterministic offline LLM/hash fixtures):
+
+- `npm run lint`: **`54/54` JS modules passed** (`0` syntax errors, `0` circular imports)
+- `npm run build`: **Vite production bundle (`1603` modules cleanly built)**
+- [`tests/unit/coreComponents.test.js`](tests/unit/coreComponents.test.js): **`21/21` passed** (chunkers, PII redaction, embeddings, `KeyRotator`, RRF, tenant SQL filters, SM-2 learner memory, semantic cache, Triad eval, compare detector, template library, GitHub URL validator)
+- [`tests/unit/algorithmsAndRegression.test.js`](tests/unit/algorithmsAndRegression.test.js): **`11/11` passed** (deterministic property/differential algorithm oracles + P0/P1 audit regression checks)
+- [`tests/adversarial/securityAndResilience.test.js`](tests/adversarial/securityAndResilience.test.js): **`9/9` passed** (XSS/injection neutralization, SSRF & LeetCode GraphQL blocking, sandbox isolation, malformed MCP calls, circuit breaker, `/health/ready` `503`, RBAC `401/403`, pre-LLM jailbreak block)
+- [`tests/integration/apiAndGraph.test.js`](tests/integration/apiAndGraph.test.js): **`7/7` passed** (Swarm routes, parallel `retrievalAgent || codeAnalyzer`, SSE streaming tokens, Conversation CRUD, Private Notes, Semantic Cache, Vision node, Compare dual-retrieval, Micro-Quiz, Editorial-Slice, GitHub connector)
+- [`tests/integration/dbPipelineAndLlm.test.js`](tests/integration/dbPipelineAndLlm.test.js): **`4/4` passed** (live `dsa_audit_test` PG/pgvector isolation, `FOR UPDATE SKIP LOCKED` worker concurrency, pipeline & LLM circuit-breaker fallback)
+- [`tests/integration/routesMatrix.test.js`](tests/integration/routesMatrix.test.js): **`2/2` passed** (Express `/api/v1` positive/negative/RBAC matrix + spawned stdio MCP client protocol verification)
+- [`tests/e2e/userJourney.test.js`](tests/e2e/userJourney.test.js): **`1/1` passed** (Chat -> Retrieval -> Sandbox/Validation journey)
+- **Live Browser Responsive & Dual-Theme QA:** Verified across `375×812`, `768×1024`, `1280×800`, `1440×900`, and `1920×1080` in both Pastel Christmas Light Mode and Aqua Splash Dark Mode (`0` console errors, `0` horizontal overflow).
 
 ---
 
@@ -696,7 +708,7 @@ Evaluated across [`eval/goldenDataset.json`](eval/goldenDataset.json) (`6` curat
 | `SEMANTIC_CACHE_THRESHOLD` / `SEMANTIC_CACHE_TTL_SECONDS` | `0.94` / `600` | Cosine match threshold and semantic cache TTL |
 | `SANDBOX_MODE` / `SANDBOX_TIMEOUT_MS` | `disabled` / `5000` | Set `docker` for isolated container execution |
 | `REDIS_URL` / `SQS_QUEUE_URL` | `""` | Optional Redis cache/rate-limiter and AWS SQS queue |
-| `AUTH_MODE` / `JWT_SECRET` / `REQUEST_BODY_LIMIT` | `optional` / `dev-fallback` / `4mb` | Auth enforcement mode, JWT signing secret, body size cap |
+| `AUTH_MODE` / `JWT_SECRET` / `REQUEST_BODY_LIMIT` | `optional` / `dev-fallback` (required in prod) / `4mb` | Auth enforcement mode, JWT signing secret (fail-closed in `NODE_ENV=production`), body size cap |
 
 ---
 
