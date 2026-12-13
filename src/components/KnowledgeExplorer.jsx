@@ -160,7 +160,7 @@ export default function KnowledgeExplorer({
   return (
     <>
       <PageHolidayTrack page="knowledge" />
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-7 pb-14 space-y-5 text-[var(--text-primary)] relative z-10">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-11 pb-14 space-y-5 text-[var(--text-primary)] relative z-10">
       {/* User-Scoped Bring Your Own Notes (Private RAG) */}
       <div className="surface-card rounded-2xl p-5 space-y-3 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -175,7 +175,7 @@ export default function KnowledgeExplorer({
               <button
                 type="button"
                 onClick={() => setGhOpen(!ghOpen)}
-                className="px-3.5 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[#80C9CB] text-xs font-medium inline-flex items-center gap-1.5"
+                className="px-3.5 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--primary)] text-xs font-medium inline-flex items-center gap-1.5"
               >
                 <GitBranch className="w-3.5 h-3.5 text-[var(--primary-link)]" />
                 GitHub Repo
@@ -191,7 +191,7 @@ export default function KnowledgeExplorer({
                 type="button"
                 disabled={noteUploading}
                 onClick={() => noteFileInputRef.current?.click()}
-                className="px-4 py-1.5 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90"
+                className="px-4 py-1.5 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90"
               >
                 <FileUp className="w-3.5 h-3.5" />
                 {noteUploading ? 'Indexing...' : 'Upload Note'}
@@ -202,7 +202,7 @@ export default function KnowledgeExplorer({
               <button
                 type="button"
                 onClick={() => onOpenAuth('login')}
-                className="px-3.5 py-1.5 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold hover:opacity-90"
+                className="px-3.5 py-1.5 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-xs font-semibold hover:opacity-90"
               >
                 Sign in to Upload
               </button>
@@ -218,12 +218,12 @@ export default function KnowledgeExplorer({
               value={ghUrl}
               onChange={(e) => setGhUrl(e.target.value)}
               placeholder="https://github.com/username/dsa-solutions"
-              className="flex-1 px-3.5 py-2 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[#80C9CB]"
+              className="flex-1 px-3.5 py-2 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[var(--primary)]"
             />
             <button
               type="submit"
               disabled={ghSyncing}
-              className="px-4 py-2 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold hover:opacity-90 shrink-0"
+              className="px-4 py-2 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-xs font-semibold hover:opacity-90 shrink-0"
             >
               {ghSyncing ? 'Syncing...' : 'Sync Public Repo'}
             </button>
@@ -296,13 +296,13 @@ export default function KnowledgeExplorer({
               value={quizTopic}
               onChange={(e) => setQuizTopic(e.target.value)}
               placeholder="Auto (due topic) or enter e.g. graphs..."
-              className="px-3.5 py-1.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs w-56 focus:outline-none focus:border-[#80C9CB]"
+              className="px-3.5 py-1.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs w-56 focus:outline-none focus:border-[var(--primary)]"
             />
             <button
               type="button"
               onClick={handleGenerateMicroQuiz}
               disabled={quizLoading}
-              className="px-4 py-1.5 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold hover:opacity-90 shrink-0"
+              className="px-4 py-1.5 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-xs font-semibold hover:opacity-90 shrink-0"
             >
               {quizLoading ? 'Generating...' : 'Generate Drill'}
             </button>
@@ -328,7 +328,7 @@ export default function KnowledgeExplorer({
                 const answered = quizAnswerIdx !== null;
                 const isCorrect = idx === quizData.correctIndex;
                 const isPicked = idx === quizAnswerIdx;
-                let cls = 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[#80C9CB]';
+                let cls = 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--primary)]';
                 if (answered && isCorrect) cls = 'bg-emerald-500/15 border-emerald-500 text-emerald-600 dark:text-emerald-300';
                 else if (answered && isPicked && !isCorrect) cls = 'bg-rose-500/15 border-rose-500 text-rose-600 dark:text-rose-300';
 

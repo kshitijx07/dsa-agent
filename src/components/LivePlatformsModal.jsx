@@ -148,7 +148,7 @@ export default function LivePlatformsModal({
                 }}
                 className={`px-3 py-1 rounded-full font-medium transition-colors ${
                   platformTab === 'codeforces'
-                    ? 'bg-[#80C9CB] text-[#162122] font-semibold'
+                    ? 'bg-[var(--primary)] text-[var(--primary-ink)] font-semibold'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -162,7 +162,7 @@ export default function LivePlatformsModal({
                 }}
                 className={`px-3 py-1 rounded-full font-medium transition-colors ${
                   platformTab === 'leetcode'
-                    ? 'bg-[#80C9CB] text-[#162122] font-semibold'
+                    ? 'bg-[var(--primary)] text-[var(--primary-ink)] font-semibold'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -219,14 +219,14 @@ export default function LivePlatformsModal({
                 onChange={(e) => setCfQuery(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && loadLiveCodeforces()}
                 placeholder="Filter title or contest ID..."
-                className="px-3.5 py-1.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs w-52 focus:outline-none focus:border-[#80C9CB]"
+                className="px-3.5 py-1.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs w-52 focus:outline-none focus:border-[var(--primary)]"
               />
 
               <button
                 type="button"
                 onClick={() => loadLiveCodeforces()}
                 disabled={cfLoading}
-                className="px-4 py-1.5 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
+                className="px-4 py-1.5 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${cfLoading ? 'animate-spin' : ''}`} />
                 Fetch Live
@@ -242,7 +242,7 @@ export default function LivePlatformsModal({
                   >
                     <div className="space-y-1">
                       <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
-                        <span className="px-2 py-0.5 rounded-full bg-[#80C9CB]/25 text-[var(--primary-link)] font-semibold">
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--accent-red-soft)] dark:bg-[#80C9CB]/25 text-[var(--accent-red-ink)] dark:text-[var(--primary-link)] font-semibold">
                           {p.rating ? `Rating ${p.rating}` : p.difficulty}
                         </span>
                         <span className="text-[var(--text-muted)]">{p.solvedCount.toLocaleString()} solved</span>
@@ -270,7 +270,7 @@ export default function LivePlatformsModal({
                         type="button"
                         onClick={() => handleImportCodeforces(p)}
                         disabled={importingKey === p.problemKey}
-                        className="px-2.5 py-1 rounded-full bg-[#80C9CB] text-[#162122] text-[11px] font-semibold flex items-center gap-1 hover:opacity-90"
+                        className="px-2.5 py-1 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-[11px] font-semibold flex items-center gap-1 hover:opacity-90"
                       >
                         <Code2 className="w-3 h-3" />
                         {importingKey === p.problemKey ? 'Importing...' : 'Import & Solve'}
@@ -292,7 +292,7 @@ export default function LivePlatformsModal({
                     href={c.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[#80C9CB] truncate max-w-[260px]"
+                    className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--primary)] truncate max-w-[260px]"
                   >
                     {c.phase === 'BEFORE' ? 'Upcoming: ' : ''}
                     {c.name}
@@ -313,7 +313,7 @@ export default function LivePlatformsModal({
                 value={lcUrl}
                 onChange={(e) => setLcUrl(e.target.value)}
                 placeholder="https://leetcode.com/problems/trapping-rain-water/"
-                className="md:col-span-2 px-3.5 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[#80C9CB]"
+                className="md:col-span-2 px-3.5 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[var(--primary)]"
               />
               <select
                 value={lcDifficulty}
@@ -331,14 +331,14 @@ export default function LivePlatformsModal({
                 value={lcTitle}
                 onChange={(e) => setLcTitle(e.target.value)}
                 placeholder="Title (auto-derived from URL if blank)"
-                className="px-3.5 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[#80C9CB]"
+                className="px-3.5 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[var(--primary)]"
               />
               <input
                 type="text"
                 value={lcTopics}
                 onChange={(e) => setLcTopics(e.target.value)}
                 placeholder="Topics (comma-separated)"
-                className="px-3.5 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[#80C9CB]"
+                className="px-3.5 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[var(--primary)]"
               />
             </div>
             <div className="flex flex-col sm:flex-row gap-2.5">
@@ -347,12 +347,12 @@ export default function LivePlatformsModal({
                 value={lcStatement}
                 onChange={(e) => setLcStatement(e.target.value)}
                 placeholder="Optional problem notes or constraints to pass into AI Workspace..."
-                className="flex-1 p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[#80C9CB]"
+                className="flex-1 p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[var(--primary)]"
               />
               <button
                 type="submit"
                 disabled={lcSubmitting}
-                className="px-5 py-2.5 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold self-end hover:opacity-90"
+                className="px-5 py-2.5 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-xs font-semibold self-end hover:opacity-90"
               >
                 {lcSubmitting ? 'Importing...' : 'Add & Solve'}
               </button>

@@ -1,28 +1,38 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Light Mode – Aqua Minimal: Background #F7F8F6 | Muted Surface/Border #D0CEC5 | Primary #80C9CB */
+/* Light Mode – Pastel Christmas Editorial: Snowy White #FAFBF9 | Surface #FFFFFF | Pastel Pine Green #7DC49D | Pastel Cranberry Red #DF6B74 | Champagne Gold #D9B15A */
 :root {
-  --primary: #80C9CB;
-  --primary-ink: #162122;
-  --primary-link: #29777A;
-  --bg-canvas: #F7F8F6;
+  --primary: #7DC49D;
+  --primary-ink: #12281C;
+  --primary-link: #25734E;
+  --primary-soft: rgba(125, 196, 157, 0.18);
+  --accent-red: #DF6B74;
+  --accent-red-soft: rgba(223, 107, 116, 0.14);
+  --accent-red-ink: #9E343D;
+  --accent-gold: #D9B15A;
+  --bg-canvas: #FAFBF9;
   --bg-surface: #FFFFFF;
-  --bg-elevated: #ECEBE6;
-  --bg-muted-surface: #D0CEC5;
-  --bg-hover: #D0CEC5;
-  --border-subtle: #D0CEC5;
-  --text-primary: #182021;
-  --text-secondary: #535D5E;
-  --text-muted: #707A7B;
-  --code-bg: #1C2223;
+  --bg-elevated: #F1F5F2;
+  --bg-muted-surface: #E3EBE5;
+  --bg-hover: #E1EAE4;
+  --border-subtle: #D5E0D8;
+  --text-primary: #18241E;
+  --text-secondary: #4E5E55;
+  --text-muted: #73847B;
+  --code-bg: #1B2420;
 }
 
-/* Dark Mode – Aqua Splash: Background #1C2223 | Surface #303A3B | Primary #80C9CB */
+/* Dark Mode – Aqua Splash (Preserved): Background #1C2223 | Surface #303A3B | Primary #80C9CB */
 .dark {
   --primary: #80C9CB;
   --primary-ink: #131B1C;
   --primary-link: #80C9CB;
+  --primary-soft: rgba(128, 201, 203, 0.18);
+  --accent-red: #DF7E84;
+  --accent-red-soft: rgba(223, 126, 132, 0.14);
+  --accent-red-ink: #F2A4A9;
+  --accent-gold: #E6C77A;
   --bg-canvas: #1C2223;
   --bg-surface: #303A3B;
   --bg-elevated: #252D2E;

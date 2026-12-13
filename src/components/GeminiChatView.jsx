@@ -604,7 +604,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
                   onClick={() => handleLoadThread(c.id)}
                   className={`group flex items-center justify-between gap-1 px-3 py-2 rounded-full text-xs cursor-pointer transition-colors ${
                     c.id === threadId
-                      ? 'bg-[#80C9CB] text-[#162122] font-semibold'
+                      ? 'bg-[var(--primary)] text-[var(--primary-ink)] font-semibold'
                       : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                   }`}
                 >
@@ -686,7 +686,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
                           type="button"
                           onClick={() => handleMarkTopicReviewed(item.topic)}
                           title="Mark reviewed"
-                          className="p-0.5 rounded-full hover:bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[#80C9CB]"
+                          className="p-0.5 rounded-full hover:bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--primary)]"
                         >
                           <Check className="w-3 h-3" />
                         </button>
@@ -712,7 +712,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
                         {m.content}
                       </div>
                       {m.code && (
-                        <pre className="p-3 rounded-2xl bg-[var(--code-bg)] border border-[var(--border-subtle)] text-xs font-mono text-[#80C9CB] overflow-x-auto">
+                        <pre className="p-3 rounded-2xl bg-[var(--code-bg)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--primary)] overflow-x-auto">
                           {m.code}
                         </pre>
                       )}
@@ -784,7 +784,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
                   <BrandLogo size={26} className="shrink-0 mt-0.5 animate-pulse" />
                   <div className="flex-1 min-w-0 space-y-2">
                     <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] text-[var(--primary-link)] font-medium">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#80C9CB] animate-ping" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-red)] dark:bg-[#80C9CB] animate-ping" />
                       <span>{streamStage || 'Thinking...'}</span>
                     </div>
                     {streamingText && <MarkdownRenderer content={streamingText} />}
@@ -810,19 +810,19 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
               <path
                 d="M0,16 Q25,8 62,12 T140,10 T225,12 T310,9 T405,12 T500,10 T595,12 T685,9 T755,12 T800,16 Z"
                 fill="currentColor"
-                className="text-[#E6F1F5] dark:text-[#DFECF0]"
+                className="text-[#E6EFE9] dark:text-[#DFECF0]"
               />
               {/* Tiny embedded festive pine & ornament artifact along right snow ridge */}
-              <g transform="translate(742, 0)" opacity="0.9">
-                <polygon points="5,0 1,9 9,9" fill="#4FA89C" />
-                <circle cx="5" cy="0" r="1.2" fill="#E6C77A" />
+              <g transform="translate(742, 0)" opacity="0.95">
+                <polygon points="5,0 1,9 9,9" className="fill-[#25734E] dark:fill-[#4FA89C]" />
+                <circle cx="5" cy="0" r="1.3" className="fill-[#D9B15A] dark:fill-[#E6C77A]" />
               </g>
-              <circle cx="760" cy="7.5" r="2.1" fill="#DF7E84" />
+              <circle cx="760" cy="7.5" r="2.2" className="fill-[#DF6B74] dark:fill-[#DF7E84]" />
             </svg>
 
             <form
               onSubmit={handleSendMessage}
-              className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[#80C9CB] px-4 py-3 transition-all shadow-sm"
+              className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[var(--primary)] px-4 py-3 transition-all shadow-sm"
             >
             {showCodeBox && (
               <textarea
@@ -830,7 +830,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
                 onChange={(e) => setSubmittedCode(e.target.value)}
                 rows={4}
                 placeholder={`Paste ${language} code...`}
-                className="w-full mb-2.5 p-3 rounded-2xl bg-[var(--code-bg)] border border-[var(--border-subtle)] font-mono text-xs text-[#80C9CB] focus:outline-none focus:border-[#80C9CB]"
+                className="w-full mb-2.5 p-3 rounded-2xl bg-[var(--code-bg)] border border-[var(--border-subtle)] font-mono text-xs text-[var(--primary)] focus:outline-none focus:border-[var(--primary)]"
               />
             )}
 
@@ -895,7 +895,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
                   onClick={handleHintModeToggle}
                   className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 transition-colors ${
                     hintMode
-                      ? 'bg-[#80C9CB] text-[#162122]'
+                      ? 'bg-[var(--primary)] text-[var(--primary-ink)]'
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
@@ -908,7 +908,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
                   onClick={() => setShowCodeBox(!showCodeBox)}
                   className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 transition-colors ${
                     showCodeBox
-                      ? 'bg-[#80C9CB] text-[#162122]'
+                      ? 'bg-[var(--primary)] text-[var(--primary-ink)]'
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
@@ -921,7 +921,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
                   onClick={() => imageInputRef.current?.click()}
                   className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 transition-colors ${
                     attachedImage
-                      ? 'bg-[#80C9CB] text-[#162122]'
+                      ? 'bg-[var(--primary)] text-[var(--primary-ink)]'
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                   title="Attach problem screenshot or whiteboard diagram"
@@ -936,7 +936,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
                   onClick={() => setToolsMenuOpen(!toolsMenuOpen)}
                   className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 transition-colors ${
                     selectedTool !== 'auto'
-                      ? 'bg-[#80C9CB] text-[#162122] font-semibold'
+                      ? 'bg-[var(--primary)] text-[var(--primary-ink)] font-semibold'
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                   title="Select MCP plugin tool"
@@ -974,7 +974,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
                         }}
                         className={`w-full text-left px-3 py-2 rounded-xl transition-colors flex items-start justify-between gap-2 ${
                           selectedTool === tool.id
-                            ? 'bg-[#80C9CB]/20 text-[var(--text-primary)]'
+                            ? 'bg-[var(--primary-soft)] text-[var(--text-primary)]'
                             : 'hover:bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                         }`}
                       >
@@ -992,10 +992,10 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
               <button
                 type="submit"
                 disabled={isStreaming || (!inputQuery.trim() && !attachedImage)}
-                className="w-8 h-8 rounded-full bg-[#80C9CB] text-[#162122] hover:opacity-90 disabled:opacity-35 flex items-center justify-center transition-opacity shrink-0"
+                className="w-8 h-8 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] hover:opacity-90 disabled:opacity-30 shadow-xs flex items-center justify-center transition-opacity shrink-0"
                 title="Send"
               >
-                <ArrowUp className="w-4 h-4" />
+                <ArrowUp className="w-4 h-4 stroke-[2.5]" />
               </button>
             </div>
             </form>

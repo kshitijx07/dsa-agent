@@ -3,7 +3,7 @@ import { Copy, Check, Terminal } from 'lucide-react';
 
 function renderInlineSegments(text) {
   const tokens = [];
-  const regex = /(\*\*[^*]+\*\*|`[^`]+`|\[[a-zA-Z0-9_.:-]{3,80}\])/g;
+  const regex = /(\*\*[^*]+\*\*|`[^`]+`|\$[^$\n]{1,60}\$|\[[a-zA-Z0-9_.:-]{3,80}\])/g;
   let lastIndex = 0;
   let match;
 
@@ -15,6 +15,8 @@ function renderInlineSegments(text) {
     if (raw.startsWith('**') && raw.endsWith('**')) {
       tokens.push({ type: 'bold', value: raw.slice(2, -2) });
     } else if (raw.startsWith('`') && raw.endsWith('`')) {
+      tokens.push({ type: 'code', value: raw.slice(1, -1) });
+    } else if (raw.startsWith('$') && raw.endsWith('$')) {
       tokens.push({ type: 'code', value: raw.slice(1, -1) });
     } else {
       tokens.push({ type: 'citation', value: raw.slice(1, -1) });
@@ -47,7 +49,7 @@ function renderInlineSegments(text) {
       return (
         <span
           key={i}
-          className="inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded bg-[#80C9CB]/20 border border-[#80C9CB]/45 text-[10px] font-mono text-[var(--primary-link)] align-middle"
+          className="inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded bg-[var(--primary-soft)] border border-[var(--primary)]/45 text-[10px] font-mono text-[var(--primary-link)] align-middle"
         >
           [{tok.value}]
         </span>
@@ -70,7 +72,7 @@ function CodeBlock({ language, code }) {
     <div className="my-3 rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--code-bg)] shadow-xs">
       <div className="flex items-center justify-between px-3.5 py-1.5 bg-black/20 border-b border-white/10">
         <span className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[#B4C0C2]">
-          <Terminal className="w-3 h-3 text-[#80C9CB]" />
+          <Terminal className="w-3 h-3 text-[var(--primary)]" />
           {language || 'code'}
         </span>
         <button
@@ -78,7 +80,7 @@ function CodeBlock({ language, code }) {
           onClick={handleCopy}
           className="inline-flex items-center gap-1 text-[10px] font-mono text-[#B4C0C2] hover:text-white transition-colors"
         >
-          {copied ? <Check className="w-3 h-3 text-[#80C9CB]" /> : <Copy className="w-3 h-3" />}
+          {copied ? <Check className="w-3 h-3 text-[var(--primary)]" /> : <Copy className="w-3 h-3" />}
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
@@ -181,6 +183,9 @@ export default function MarkdownRenderer({ content = '' }) {
 
               const { line, trimmed } = blk;
               if (!trimmed) return <div key={lineIdx} className="h-1" />;
+              if (/^[-*_]{3,}$/.test(trimmed)) {
+                return <hr key={lineIdx} className="border-t border-[var(--border-subtle)] my-2.5" />;
+              }
 
               if (trimmed.startsWith('### ')) {
                 return (
@@ -207,7 +212,7 @@ export default function MarkdownRenderer({ content = '' }) {
                 return (
                   <blockquote
                     key={lineIdx}
-                    className="pl-3 border-l-2 border-[#80C9CB] bg-[#80C9CB]/10 py-1.5 px-3 rounded-r-lg text-xs text-[var(--text-secondary)]"
+                    className="pl-3 border-l-2 border-[var(--primary)] bg-[var(--primary-soft)] py-1.5 px-3 rounded-r-lg text-xs text-[var(--text-secondary)]"
                   >
                     {renderInlineSegments(trimmed.slice(2))}
                   </blockquote>
@@ -216,7 +221,7 @@ export default function MarkdownRenderer({ content = '' }) {
               if (/^[-*]\s+/.test(trimmed)) {
                 return (
                   <div key={lineIdx} className="flex items-start gap-2 pl-2">
-                    <span className="mt-2 w-1.5 h-1.5 rounded-full bg-[#80C9CB] shrink-0" />
+                    <span className="mt-2 w-1.5 h-1.5 rounded-full bg-[var(--accent-red)] dark:bg-[#80C9CB] shrink-0" />
                     <span>{renderInlineSegments(trimmed.replace(/^[-*]\s+/, ''))}</span>
                   </div>
                 );

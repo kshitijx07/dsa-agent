@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>DSA Studio</title>
+    <script>
+      try {
+        var t = localStorage.getItem('dsa_theme');
+        if (t ? t === 'dark' : true) document.documentElement.classList.add('dark');
+      } catch (e) {}
+    </script>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect x='2' y='2' width='36' height='36' rx='11' fill='%230c1f2c'/%3E%3Cpath d='M20 11.5L13.5 20.5M20 11.5L26.5 20.5M13.5 20.5L9.5 29.5M13.5 20.5L17.5 29.5M26.5 20.5L22.5 29.5M26.5 20.5L30.5 29.5M10 29.5H30' stroke='%2334d399' stroke-width='1.8' stroke-linecap='round'/%3E%3Ccircle cx='20' cy='10.5' r='2.8' fill='%23fbbf24'/%3E%3Ccircle cx='9.5' cy='29.5' r='2' fill='%23fb7185'/%3E%3Ccircle cx='30.5' cy='29.5' r='2' fill='%23fb7185'/%3E%3C/svg%3E" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

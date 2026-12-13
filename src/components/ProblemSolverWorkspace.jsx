@@ -123,7 +123,9 @@ export default function ProblemSolverWorkspace({
       .then((d) => {
         if (Array.isArray(d.problems) && d.problems.length > 0) {
           setProblems(d.problems);
-          const preferredKey = initialProblemKey || d.problems[0].problem_key;
+          const preferredKey =
+            initialProblemKey ||
+            (d.problems.some((p) => p.problem_key === 'two-sum') ? 'two-sum' : d.problems[0].problem_key);
           handleSelectProblem(preferredKey, d.problems);
         }
       })
@@ -302,13 +304,13 @@ export default function ProblemSolverWorkspace({
   return (
     <>
       <PageHolidayTrack page="workspace" />
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-7 pb-14 space-y-5 text-[var(--text-primary)] relative z-10">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-11 pb-14 space-y-5 text-[var(--text-primary)] relative z-10">
       <div className="surface-card rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
         <div className="flex flex-wrap items-center gap-2.5 text-sm font-semibold">
           <Code2 className="w-4 h-4 text-[var(--primary-link)]" />
           <span>Workspace</span>
           {selectedProblemMeta?.source_platform && (
-            <span className="px-2 py-0.5 rounded-full bg-[#80C9CB]/20 text-[var(--primary-link)] border border-[#80C9CB]/40 text-[10px] font-mono uppercase">
+            <span className="px-2 py-0.5 rounded-full bg-[var(--accent-red-soft)] dark:bg-[#80C9CB]/20 text-[var(--accent-red-ink)] dark:text-[var(--primary-link)] border border-[var(--accent-red)]/35 dark:border-[#80C9CB]/40 text-[10px] font-mono uppercase">
               {selectedProblemMeta.source_platform}
             </span>
           )}
@@ -328,7 +330,7 @@ export default function ProblemSolverWorkspace({
           <button
             type="button"
             onClick={() => setPlatformsModalOpen(true)}
-            className="px-3.5 py-1.5 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 transition-opacity"
+            className="px-3.5 py-1.5 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 transition-opacity"
           >
             <Globe className="w-3.5 h-3.5" />
             Live Platforms
@@ -372,7 +374,7 @@ export default function ProblemSolverWorkspace({
               rows={3}
               value={customStatement}
               onChange={(e) => setCustomStatement(e.target.value)}
-              className="w-full p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#80C9CB]"
+              className="w-full p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--primary)]"
             />
             {constraintsText && (
               <div className="text-[11px] font-mono text-[var(--text-secondary)] pt-0.5">{constraintsText}</div>
@@ -388,7 +390,7 @@ export default function ProblemSolverWorkspace({
                     key={sp.problem_key}
                     type="button"
                     onClick={() => handleSelectProblem(sp.problem_key)}
-                    className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] hover:border-[#80C9CB] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] transition-colors"
+                    className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] hover:border-[var(--primary)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] transition-colors"
                   >
                     {sp.title} <span className="text-[var(--primary-link)]">({sp.progression})</span>
                   </button>
@@ -408,7 +410,7 @@ export default function ProblemSolverWorkspace({
                       type="button"
                       onClick={() => setCode(sub.content)}
                       title="Load past submission into editor"
-                      className="px-2.5 py-1 rounded-full bg-[#80C9CB]/15 border border-[#80C9CB]/40 text-[11px] text-[var(--primary-link)] font-medium hover:opacity-85"
+                      className="px-2.5 py-1 rounded-full bg-[var(--primary-soft)] border border-[var(--primary)]/40 text-[11px] text-[var(--primary-link)] font-medium hover:opacity-85"
                     >
                       Reuse: {sub.title}
                     </button>
@@ -481,7 +483,7 @@ export default function ProblemSolverWorkspace({
                   onClick={() => setEditorialOpen(!editorialOpen)}
                   className={`px-3 py-1.5 rounded-full border text-xs font-medium flex items-center gap-1 transition-colors ${
                     editorialOpen
-                      ? 'bg-[#80C9CB]/20 border-[#80C9CB] text-[var(--primary-link)]'
+                      ? 'bg-[var(--primary-soft)] border-[var(--primary)] text-[var(--primary-link)]'
                       : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border-[var(--border-subtle)]'
                   }`}
                 >
@@ -492,7 +494,7 @@ export default function ProblemSolverWorkspace({
                   type="button"
                   onClick={handleSolveWithSwarm}
                   disabled={Boolean(loadingAction)}
-                  className="px-3.5 py-1.5 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold flex items-center gap-1 hover:opacity-90 transition-opacity"
+                  className="px-3.5 py-1.5 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-xs font-semibold flex items-center gap-1 hover:opacity-90 transition-opacity"
                 >
                   {loadingAction === 'solve' ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -518,7 +520,7 @@ export default function ProblemSolverWorkspace({
                     key={tpl.id}
                     type="button"
                     onClick={() => setCode(tpl.code)}
-                    className="px-2.5 py-0.5 rounded-full bg-[var(--bg-elevated)] hover:border-[#80C9CB] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                    className="px-2.5 py-0.5 rounded-full bg-[var(--bg-elevated)] hover:border-[var(--primary)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
                   >
                     + {tpl.title}
                   </button>
@@ -536,7 +538,7 @@ export default function ProblemSolverWorkspace({
                     type="button"
                     onClick={handleEditorialSlice}
                     disabled={Boolean(loadingAction) || editorialText.trim().length < 10}
-                    className="px-3 py-1 rounded-full bg-[#80C9CB] text-[#162122] text-[11px] font-semibold hover:opacity-90 shrink-0"
+                    className="px-3 py-1 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-[11px] font-semibold hover:opacity-90 shrink-0"
                   >
                     {loadingAction === 'editorial' ? 'Matching...' : 'Find Missing Step'}
                   </button>
@@ -546,7 +548,7 @@ export default function ProblemSolverWorkspace({
                   value={editorialText}
                   onChange={(e) => setEditorialText(e.target.value)}
                   placeholder="Paste full editorial or tutorial notes here..."
-                  className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[#80C9CB]"
+                  className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[var(--primary)]"
                 />
               </div>
             )}
@@ -555,7 +557,7 @@ export default function ProblemSolverWorkspace({
               value={code}
               onChange={(e) => setCode(e.target.value)}
               spellCheck={false}
-              className="w-full p-3.5 rounded-xl bg-[var(--code-bg)] border border-[var(--border-subtle)] font-mono text-xs text-[#EEF2F2] focus:outline-none focus:border-[#80C9CB]"
+              className="w-full p-3.5 rounded-xl bg-[var(--code-bg)] border border-[var(--border-subtle)] font-mono text-xs text-[#EEF2F2] focus:outline-none focus:border-[var(--primary)]"
             />
           </div>
         </div>
@@ -587,7 +589,7 @@ export default function ProblemSolverWorkspace({
           )}
 
           {editorialSlice && (
-            <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs border-[#80C9CB]/60">
+            <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs border-[var(--primary)]/60">
               <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
                 <BookOpen className="w-4 h-4" /> Missing Step: {editorialSlice.matchedStepTitle}
               </h3>

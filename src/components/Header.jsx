@@ -33,14 +33,14 @@ export default function Header({
           strokeWidth="1"
         />
         {[
-          { x: 75, y: 7, color: '#80C9CB', cls: 'fairy-bulb-a' },
-          { x: 225, y: 7, color: '#E6C77A', cls: 'fairy-bulb-b' },
-          { x: 375, y: 7, color: '#DF7E84', cls: 'fairy-bulb-c' },
-          { x: 525, y: 7, color: '#80C9CB', cls: 'fairy-bulb-b' },
-          { x: 675, y: 7, color: '#63B3A8', cls: 'fairy-bulb-a' },
-          { x: 825, y: 7, color: '#E6C77A', cls: 'fairy-bulb-c' },
-          { x: 975, y: 7, color: '#DF7E84', cls: 'fairy-bulb-a' },
-          { x: 1125, y: 7, color: '#80C9CB', cls: 'fairy-bulb-b' },
+          { x: 75, y: 7, color: darkMode ? '#80C9CB' : '#7DC49D', cls: 'fairy-bulb-a' },
+          { x: 225, y: 7, color: darkMode ? '#E6C77A' : '#D9B15A', cls: 'fairy-bulb-b' },
+          { x: 375, y: 7, color: darkMode ? '#DF7E84' : '#DF6B74', cls: 'fairy-bulb-c' },
+          { x: 525, y: 7, color: darkMode ? '#80C9CB' : '#7DC49D', cls: 'fairy-bulb-b' },
+          { x: 675, y: 7, color: darkMode ? '#63B3A8' : '#DF6B74', cls: 'fairy-bulb-a' },
+          { x: 825, y: 7, color: darkMode ? '#E6C77A' : '#D9B15A', cls: 'fairy-bulb-c' },
+          { x: 975, y: 7, color: darkMode ? '#DF7E84' : '#7DC49D', cls: 'fairy-bulb-a' },
+          { x: 1125, y: 7, color: darkMode ? '#80C9CB' : '#DF6B74', cls: 'fairy-bulb-b' },
         ].map((b) => (
           <g key={b.x} className={b.cls}>
             <circle cx={b.x} cy={b.y} r="4.2" fill={b.color} fillOpacity="0.22" />
@@ -67,7 +67,7 @@ export default function Header({
               onClick={() => setActiveTab(item.id)}
               className={`px-3.5 py-1 rounded-full text-xs font-medium transition-all ${
                 activeTab === item.id
-                  ? 'bg-[#80C9CB] text-[#162122] font-semibold shadow-2xs'
+                  ? 'bg-[var(--primary)] text-[var(--primary-ink)] font-semibold shadow-2xs'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -83,7 +83,7 @@ export default function Header({
                 {user.name || user.email}
               </span>
               {user.role === 'admin' && (
-                <span className="px-2 py-0.5 rounded-full bg-[#80C9CB] text-[#162122] text-[10px] font-semibold">
+                <span className="px-2 py-0.5 rounded-full bg-[var(--accent-red-soft)] dark:bg-[#80C9CB] text-[var(--accent-red-ink)] dark:text-[#162122] border border-[var(--accent-red)]/30 dark:border-transparent text-[10px] font-semibold">
                   admin
                 </span>
               )}
@@ -111,7 +111,7 @@ export default function Header({
                 <button
                   type="button"
                   onClick={() => onOpenAuth('signup')}
-                  className="px-3.5 py-1.5 rounded-full bg-[#80C9CB] text-[#162122] hover:opacity-90 text-xs font-semibold transition-opacity"
+                  className="px-3.5 py-1.5 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] hover:opacity-90 text-xs font-semibold transition-opacity"
                 >
                   Sign up
                 </button>
@@ -126,7 +126,7 @@ export default function Header({
             className="p-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
             title={darkMode ? 'Light mode' : 'Dark mode'}
           >
-            {darkMode ? <Sun className="w-4 h-4 text-[#80C9CB]" /> : <Moon className="w-4 h-4 text-[var(--text-primary)]" />}
+            {darkMode ? <Sun className="w-4 h-4 text-[#80C9CB]" /> : <Moon className="w-4 h-4 text-[var(--accent-red-ink)]" />}
           </button>
         </div>
       </div>
