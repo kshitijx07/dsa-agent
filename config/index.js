@@ -52,6 +52,9 @@ const ConfigSchema = z.object({
   maxTokenBudget: z.coerce.number().int().positive().default(12000),
   maxModelCalls: z.coerce.number().int().positive().default(10),
   recursionLimit: z.coerce.number().int().positive().default(15),
+  // The local (stdio) MCP server has no login. Set this to your user id so its personal tools
+  // (your notes, past solutions, learning profile) work from your editor.
+  mcpUserId: z.string().max(120).optional(),
 
   // Optional OpenAI-compatible fallback
   openaiCompatibleBaseUrl: z.string().optional().default(''),
@@ -142,6 +145,7 @@ export function loadConfig(env = process.env) {
     maxTokenBudget: env.MAX_TOKEN_BUDGET,
     maxModelCalls: env.MAX_MODEL_CALLS,
     recursionLimit: env.LANGGRAPH_RECURSION_LIMIT,
+    mcpUserId: env.MCP_USER_ID || undefined,
 
     openaiCompatibleBaseUrl: env.OPENAI_COMPATIBLE_BASE_URL,
     openaiCompatibleApiKey: env.OPENAI_COMPATIBLE_API_KEY,

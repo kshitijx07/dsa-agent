@@ -1,0 +1,205 @@
+import { z } from 'zod';
+import { sanitizeText } from '../backend/middleware/sanitizer.js';
+import { evaluateInputGuardrail } from '../prompts/guardrails.js';
+
+/**
+ * The single list of tools. The MCP server (external clients such as an editor) and the in-app Coach
+ * both call tools through callTool(), so they run exactly the same code with the same checks.
+ *
+ * A tool is { name, description, jsonSchema (shown to MCP clients), input (zod), output (zod), run }.
+ * run(args, ctx) gets ctx = { service, userId, traceId }. userId always comes from the caller's login
+ * (or MCP_USER_ID for the local MCP server), never from the tool arguments.
+ */
+const LANGS = ['cpp', 'java', 'python', 'javascript'];
+
+const TOOLS = [
+  {
+    name: 'query_dsa_knowledge_base',
+    description: 'Hybrid dense+lexical (pgvector + FTS + RRF) search against indexed DSA textbook, notes, and problem metadata.',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'DSA concept, algorithm, or problem query' },
+        topK: { type: 'number', description: 'Number of chunks (1-20, default 5)' },
+        mode: { type: 'string', enum: ['hybrid', 'dense', 'lexical'], description: 'Retrieval mode' },
+      },
+      required: ['query'],
+    },
+    input: z.object({
+      query: z.string().min(1).max(8000),
+      topK: z.number().int().min(1).max(20).optional().default(5),
+      mode: z.enum(['hybrid', 'dense', 'lexical']).optional().default('hybrid'),
+    }),
+    output: z.object({ query: z.string(), mode: z.string(), matches: z.array(z.any()) }),
+    run: (a, ctx) =>
+      ctx.service.queryKnowledgeBase({
+        query: sanitizeText(a.query),
+        topK: a.topK,
+        mode: a.mode,
+        userId: ctx.userId,
+        traceId: ctx.traceId,
+      }),
+  },
+  {
+    name: 'search_dsa_problems',
+    description: 'Search curated & imported DSA problems by keyword, difficulty, and topic.',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        difficulty: { type: 'string', enum: ['easy', 'medium', 'hard'] },
+        topic: { type: 'string' },
+        limit: { type: 'number' },
+      },
+    },
+    input: z.object({
+      query: z.string().max(300).optional().default(''),
+      difficulty: z.enum(['easy', 'medium', 'hard', '']).optional().default(''),
+      topic: z.string().max(100).optional().default(''),
+      limit: z.number().int().min(1).max(50).optional().default(10),
+    }),
+    output: z.object({ problems: z.array(z.any()) }),
+    run: async (a, ctx) => ({ problems: await ctx.service.searchProblems(a) }),
+  },
+  {
+    name: 'get_problem_context',
+    description: 'Retrieve full problem statement, constraints, deterministic test cases, and related RAG knowledge chunks.',
+    jsonSchema: { type: 'object', properties: { problemKey: { type: 'string' } }, required: ['problemKey'] },
+    input: z.object({ problemKey: z.string().min(1).max(120) }),
+    output: z.object({ problem: z.any(), relatedKnowledge: z.array(z.any()) }),
+    run: (a, ctx) => ctx.service.getProblemContext({ problemKey: a.problemKey, userId: ctx.userId }),
+  },
+  {
+    name: 'analyze_algorithm_complexity',
+    description: 'Evaluate Big-O time/space complexity, edge cases, and optimization paths for an algorithm or snippet.',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        codeOrDescription: { type: 'string' },
+        language: { type: 'string', enum: [...LANGS, 'agnostic'] },
+      },
+      required: ['codeOrDescription'],
+    },
+    input: z.object({
+      codeOrDescription: z.string().min(1).max(8000),
+      language: z.enum([...LANGS, 'agnostic']).optional().default('python'),
+    }),
+    output: z.object({ language: z.string(), analysis: z.any() }),
+    run: (a, ctx) =>
+      ctx.service.analyzeCode({ codeOrDescription: sanitizeText(a.codeOrDescription), language: a.language, traceId: ctx.traceId }),
+  },
+  {
+    name: 'analyze_code',
+    description: 'Debug and analyze submitted code for logical bugs, edge cases, and complexity.',
+    jsonSchema: {
+      type: 'object',
+      properties: { code: { type: 'string' }, language: { type: 'string', enum: LANGS } },
+      required: ['code'],
+    },
+    input: z.object({
+      code: z.string().min(1).max(12000),
+      language: z.enum(LANGS).optional().default('python'),
+    }),
+    output: z.object({ language: z.string(), analysis: z.any() }),
+    run: (a, ctx) =>
+      ctx.service.analyzeCode({ codeOrDescription: sanitizeText(a.code), language: a.language, traceId: ctx.traceId }),
+  },
+  {
+    name: 'generate_progressive_hints',
+    description: 'Return progressive hint-first guidance without revealing the full implementation.',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        problemStatement: { type: 'string' },
+        problemKey: { type: 'string' },
+        hintLevel: { type: 'number', description: 'Hint tier 1..3' },
+        language: { type: 'string', enum: LANGS },
+      },
+    },
+    input: z.object({
+      problemStatement: z.string().max(4000).optional().default(''),
+      problemKey: z.string().max(120).optional().nullable().default(null),
+      hintLevel: z.number().int().min(1).max(3).optional().default(1),
+      language: z.enum(LANGS).optional().default('python'),
+    }),
+    output: z.object({ hintLevel: z.number(), hints: z.array(z.string()) }),
+    run: (a, ctx) =>
+      ctx.service.generateProgressiveHints({
+        problemStatement: sanitizeText(a.problemStatement),
+        problemKey: a.problemKey,
+        hintLevel: a.hintLevel,
+        language: a.language,
+        userId: ctx.userId,
+        traceId: ctx.traceId,
+      }),
+  },
+  {
+    name: 'validate_solution',
+    description: 'Validate submitted code via isolated ephemeral Docker sandbox when enabled, or report static-only policy.',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        code: { type: 'string' },
+        language: { type: 'string', enum: LANGS },
+        problemKey: { type: 'string' },
+        execute: { type: 'boolean' },
+      },
+      required: ['code', 'language'],
+    },
+    input: z.object({
+      code: z.string().min(1).max(12000),
+      language: z.enum(LANGS),
+      problemKey: z.string().max(120).optional().nullable().default(null),
+      execute: z.boolean().optional().default(true),
+    }),
+    output: z.object({ executed: z.boolean(), executionStatus: z.string(), language: z.string() }),
+    run: (a, ctx) =>
+      ctx.service.validateSolution({
+        code: a.code,
+        language: a.language,
+        problemKey: a.problemKey,
+        execute: a.execute,
+        userId: ctx.userId,
+        traceId: ctx.traceId,
+      }),
+  },
+];
+
+export const TOOL_REGISTRY = Object.freeze(TOOLS.map((t) => Object.freeze(t)));
+
+export function getTool(name) {
+  return TOOL_REGISTRY.find((t) => t.name === name) || null;
+}
+
+const toolError = (message, code, extra = {}) => Object.assign(new Error(message), { code, ...extra });
+
+/**
+ * Runs one tool: allow-list, input validation, prompt-injection guardrail, the tool itself, output check.
+ * Returns { result, parsedArgs }. Throws ZodError for bad input, or an Error with code FORBIDDEN_TOOL,
+ * BLOCKED_BY_GUARDRAIL or SIGN_IN_NEEDED.
+ */
+export async function callTool(name, args, ctx) {
+  const tool = getTool(name);
+  if (!tool) throw toolError(`Tool '${name}' is not permitted by MCP Safety Policy.`, 'FORBIDDEN_TOOL');
+  const parsedArgs = tool.input.parse(args || {});
+
+  const textToInspect = [parsedArgs.query, parsedArgs.codeOrDescription, parsedArgs.code, parsedArgs.problemStatement]
+    .filter(Boolean)
+    .join('\n');
+  const guard = evaluateInputGuardrail({ query: textToInspect, submittedCode: parsedArgs.code || '' });
+  if (!guard.allowed) {
+    throw toolError(guard.safeMessage, 'BLOCKED_BY_GUARDRAIL', { blockedReason: guard.blockedReason, parsedArgs });
+  }
+
+  const userId = ctx?.userId || 'anonymous';
+  if (tool.personal && userId === 'anonymous') {
+    throw toolError(
+      `'${name}' uses your own notes and history: sign in (or set MCP_USER_ID for the local MCP server).`,
+      'SIGN_IN_NEEDED'
+    );
+  }
+
+  const result = await tool.run(parsedArgs, { ...ctx, userId });
+  tool.output.passthrough().parse(result);
+  return { result, parsedArgs };
+}

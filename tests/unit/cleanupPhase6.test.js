@@ -168,9 +168,9 @@ describe('Fix 6.5: README claims match the code', () => {
     assert.ok(row.includes(`| \`${loadConfig({}).authMode}\` /`), row);
   });
 
-  it('removed or false claims stay gone', () => {
+  it('removed or false claims stay gone', async () => {
     assert.doesNotMatch(readme, /`pinecone` optional|Pinecone adapter|0` circular imports|--test-force-exit \.\.\.` so|dsa_audit_test|reports\//);
-    const mcpTools = (readFileSync(new URL('../../backend/mcp-server.js', import.meta.url), 'utf8').match(/inputSchema/g) || []).length; // only tools have an inputSchema
-    assert.match(readme, new RegExp(`\\*\\*${mcpTools} Zod-validated tools\\*\\*`), `README tool count matches the ${mcpTools} tools in mcp-server.js`);
+    const mcpTools = (await import('../../core/toolRegistry.js')).TOOL_REGISTRY.length; // the one list of tools
+    assert.match(readme, new RegExp(`\\*\\*${mcpTools} Zod-validated tools\\*\\*`), `README tool count matches the ${mcpTools} tools in the registry`);
   });
 });
