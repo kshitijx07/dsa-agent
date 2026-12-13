@@ -227,3 +227,43 @@ describe('Fix 1.2: public sign-up never grants admin', async () => {
     assert.equal(repo.users.find((u) => u.email === 'boss@dsa.dev').role, 'user');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Fix 1.3 — role and active status come from the database on every request
+// ---------------------------------------------------------------------------
+describe('Fix 1.3: demoting or disabling a user takes effect immediately', async () => {
+  const { AuthService } = await import('../../services/authService.js');
+
+  async function adminWithToken() {
+    const repo = memoryUserRepo();
+    const svc = new AuthService({
+      repo,
+      secret: TEST_SECRET,
+      defaultAdminEmail: 'boss@dsa.dev',
+      defaultAdminPassword: 'SetupPass123!',
+    });
+    await svc.ensureSeedAdmin();
+    const { token } = await svc.login({ email: 'boss@dsa.dev', password: 'SetupPass123!' });
+    const row = repo.users.find((u) => u.email === 'boss@dsa.dev');
+    return { repo, svc, token, row };
+  }
+
+  it('a token issued while admin is treated as a normal user after demotion', async () => {
+    const { svc, token, row } = await adminWithToken();
+    assert.equal((await svc.verifyAccessToken(token)).user.role, 'admin');
+    row.role = 'user';
+    assert.equal((await svc.verifyAccessToken(token)).user.role, 'user');
+  });
+
+  it('a token for a disabled account is rejected with 401', async () => {
+    const { svc, token, row } = await adminWithToken();
+    row.is_active = false;
+    await assert.rejects(() => svc.verifyAccessToken(token), (err) => err.statusCode === 401);
+  });
+
+  it('a token for a deleted account is rejected with 401', async () => {
+    const { repo, svc, token } = await adminWithToken();
+    repo.users.length = 0;
+    await assert.rejects(() => svc.verifyAccessToken(token), (err) => err.statusCode === 401);
+  });
+});

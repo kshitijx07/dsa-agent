@@ -250,12 +250,18 @@ export class AuthService {
     if (claims.jti && (await this.repo.isTokenRevoked(claims.jti))) {
       throw Object.assign(new Error('Session token has been revoked.'), { statusCode: 401 });
     }
+    // Role and account status are read from the database on every request, so demoting
+    // or disabling a user takes effect immediately instead of when the token expires.
+    const record = await this.repo.findById(claims.sub);
+    if (!record || record.is_active === false) {
+      throw Object.assign(new Error('Account is disabled or no longer exists.'), { statusCode: 401 });
+    }
     return {
       user: {
-        id: claims.sub,
-        email: claims.email,
-        name: claims.name,
-        role: claims.role || 'user',
+        id: record.id,
+        email: record.email,
+        name: record.name,
+        role: record.role || 'user',
       },
       claims,
     };
