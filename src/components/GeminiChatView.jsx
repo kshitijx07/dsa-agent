@@ -16,6 +16,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import BrandLogo from './BrandLogo';
+import Holiday3DScene from './Holiday3DScene';
 import {
   buildAuthHeaders,
   listConversationsRequest,
@@ -648,7 +649,9 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
 
         <div className="flex-1 overflow-y-auto px-4 sm:px-6">
           {messages.length === 0 ? (
-            <div className="h-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center pb-10 gap-5">
+            <div className="h-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center pb-10 gap-4">
+              <Holiday3DScene variant="hero" />
+
               <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--text-primary)]">
                 {firstName ? `Welcome back, ${firstName}` : 'Algorithmic clarity.'}
               </h1>

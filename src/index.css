@@ -111,6 +111,63 @@ body {
   animation: auroraShimmer 21s ease-in-out infinite;
 }
 
+@keyframes float3dBob {
+  0%, 100% {
+    transform: translate3d(0, 0px, 0) rotateX(4deg) rotateY(-8deg) rotateZ(-1.5deg);
+  }
+  50% {
+    transform: translate3d(0, -14px, 18px) rotateX(-5deg) rotateY(10deg) rotateZ(1.5deg);
+  }
+}
+
+@keyframes spin3dSway {
+  0%, 100% {
+    transform: translate3d(0, 0px, 0) rotateY(-12deg) rotateX(6deg) scale(1);
+  }
+  50% {
+    transform: translate3d(4px, -11px, 24px) rotateY(14deg) rotateX(-4deg) scale(1.03);
+  }
+}
+
+@keyframes rollBall3d {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotateZ(0deg);
+  }
+  50% {
+    transform: translate3d(6px, -4px, 10px) rotateZ(8deg);
+  }
+}
+
+@keyframes flameFlicker3d {
+  0%, 100% {
+    transform: scale(1) rotate(-2deg);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.12, 0.95) rotate(3deg);
+    opacity: 1;
+  }
+}
+
+.clay-3d-float {
+  transform-style: preserve-3d;
+  animation: float3dBob 6.5s ease-in-out infinite;
+}
+
+.clay-3d-gift {
+  transform-style: preserve-3d;
+  animation: spin3dSway 7.2s ease-in-out infinite;
+}
+
+.clay-3d-roll {
+  animation: rollBall3d 4.8s ease-in-out infinite;
+}
+
+.clay-3d-flame {
+  transform-origin: center bottom;
+  animation: flameFlicker3d 1.4s ease-in-out infinite;
+}
+
 .fairy-bulb-a {
   animation: bulbTwinkle 2.6s ease-in-out infinite;
 }
