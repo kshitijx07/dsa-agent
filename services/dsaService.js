@@ -22,6 +22,43 @@ import { metricsService } from './metricsService.js';
 import { learnerMemoryService, classifyBugPatterns } from './learnerMemoryService.js';
 import { matchCuratedTemplates } from './templateLibrary.js';
 
+function inferStaticComplexityFallback(codeText = '') {
+  const src = String(codeText || '');
+  const lines = src.split(/\r?\n/).map((l) => l.trim());
+  const loopLines = lines.filter((l) => /^(for|while)\b/.test(l) || /\b(for|while)\s*\(/.test(l));
+  const usesMapOrSet = /\b(dict|set|Map|Set|unordered_map|unordered_set|HashMap|HashSet|seen\s*=\s*\{\})/i.test(src);
+  const usesDpArray = /\bdp\s*[\[=]/.test(src);
+  const isSorted = /\.sort\(|sorted\(|Arrays\.sort|std::sort/.test(src);
+
+  let timeComplexity = 'O(1) estimated static bound';
+  if (loopLines.length >= 2 && /\b(for|while)\b[\s\S]*\n\s+\b(for|while)\b/.test(src)) {
+    timeComplexity = 'O(N^2) estimated nested loop complexity';
+  } else if (isSorted) {
+    timeComplexity = 'O(N log N) estimated sorting complexity';
+  } else if (loopLines.length >= 1) {
+    timeComplexity = usesMapOrSet ? 'O(N) expected linear hash-assisted scan' : 'O(N) estimated linear scan';
+  }
+
+  let spaceComplexity = 'O(1) auxiliary space';
+  if (usesMapOrSet || usesDpArray) {
+    spaceComplexity = 'O(N) auxiliary hash/DP storage';
+  }
+
+  return {
+    logicalBugs: [],
+    timeComplexity,
+    spaceComplexity,
+    edgeCases: [
+      'Empty input or single-element boundary',
+      'Duplicate values or negative numbers',
+    ],
+    optimizationTips: usesMapOrSet
+      ? ['Hash lookup avoids quadratic nested loops; check memory trade-off for huge inputs.']
+      : ['Consider hash-based lookup or two pointers if nested loops appear.'],
+    correctedCode: '',
+  };
+}
+
 export class DsaApplicationService {
   constructor(deps = {}) {
     this.vectorStore = deps.vectorStore || createVectorStore();
@@ -179,7 +216,7 @@ export class DsaApplicationService {
       }
     }
 
-    const latestCkpt = await this.checkpointer.loadLatestCheckpoint(threadId);
+    const latestCkpt = await this.checkpointer.loadLatestCheckpoint(threadId, '', userId);
     const conversationSummary = latestCkpt?.state_payload?.summary || '';
     const learnerProfile = await this.learnerMemory.getLearnerProfile(userId);
     const queryVecForPrivate = queryVectorForCache || (await this._embedQuerySafe(question));
@@ -516,16 +553,32 @@ export class DsaApplicationService {
 
     const safeFileName = String(fileName || 'note.md').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
     const ext = safeFileName.split('.').pop()?.toLowerCase() || 'md';
+    const allowedNoteExts = new Set(['md', 'markdown', 'txt', 'pdf', 'cpp', 'cc', 'cxx', 'hpp', 'h', 'py', 'java', 'js', 'mjs', 'ts']);
+    if (!allowedNoteExts.has(ext)) {
+      throw Object.assign(
+        new Error(`Unsupported file extension '.${ext}'. Allowed: ${Array.from(allowedNoteExts).join(', ')}`),
+        { statusCode: 400 }
+      );
+    }
     let extractedText = String(contentText || '');
     let pages = null;
 
     if (!extractedText.trim() && contentBase64) {
-      const buf = Buffer.from(contentBase64, 'base64');
+      let buf;
+      try {
+        buf = Buffer.from(contentBase64, 'base64');
+      } catch {
+        throw Object.assign(new Error('Invalid base64 payload.'), { statusCode: 400 });
+      }
       if (ext === 'pdf') {
-        const pdfParse = (await import('pdf-parse')).default;
-        const parsed = await pdfParse(buf);
-        extractedText = parsed.text || '';
-        pages = [{ pageNumber: 1, text: extractedText }];
+        try {
+          const pdfParse = (await import('pdf-parse')).default;
+          const parsed = await pdfParse(buf);
+          extractedText = parsed.text || '';
+          pages = [{ pageNumber: 1, text: extractedText }];
+        } catch {
+          throw Object.assign(new Error('Invalid or corrupted PDF file.'), { statusCode: 400 });
+        }
       } else {
         extractedText = buf.toString('utf8');
       }
@@ -705,6 +758,7 @@ export class DsaApplicationService {
       params.push(topic);
     }
 
+    const boundedLimit = Math.max(1, Math.min(100, Number.isFinite(Number(limit)) ? Math.floor(Number(limit)) : 20));
     const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
     const res = await pgQuery(
       `SELECT problem_key, title, source_platform, source_url, difficulty, rating, topics, statement, constraints_text, hints, test_cases
@@ -712,7 +766,7 @@ export class DsaApplicationService {
        ${whereSql}
        ORDER BY rating ASC NULLS LAST, title ASC
        LIMIT $${idx}`,
-      [...params, Number(limit)]
+      [...params, boundedLimit]
     );
     return res.rows;
   }
@@ -826,7 +880,7 @@ export class DsaApplicationService {
     const probRes = await pgQuery('SELECT * FROM dsa_problems WHERE problem_key = $1', [problemKey]);
     const problem = probRes.rows[0] || null;
     if (!problem) {
-      throw new Error(`Problem not found: ${problemKey}`);
+      throw Object.assign(new Error(`Problem not found: ${problemKey}`), { statusCode: 404 });
     }
 
     const searchText = `${problem.title} ${(problem.topics || []).join(' ')} ${problem.statement || ''}`.slice(0, 400);
@@ -869,6 +923,7 @@ export class DsaApplicationService {
     }
     const adapter = getLanguageAdapter(language);
     const tpl = getPromptTemplate('code_analyzer');
+    const staticFallback = inferStaticComplexityFallback(codeOrDescription);
     const res = await this.llmHarness.generateStructured({
       contents: [
         {
@@ -880,10 +935,17 @@ export class DsaApplicationService {
       schema: CodeAnalysisSchema,
       maxOutputTokens: 1000,
       traceId,
+      fallbackValue: staticFallback,
     });
+    const normalizedAnalysis = {
+      ...res.data,
+      timeComplexity: res.data.timeComplexity?.trim() || staticFallback.timeComplexity,
+      spaceComplexity: res.data.spaceComplexity?.trim() || staticFallback.spaceComplexity,
+      edgeCases: res.data.edgeCases?.length ? res.data.edgeCases : staticFallback.edgeCases,
+    };
     return {
       language: adapter.id,
-      analysis: res.data,
+      analysis: normalizedAnalysis,
       tokens: res.tokens,
       model: res.model,
       traceId,
@@ -1209,8 +1271,8 @@ export class DsaApplicationService {
     return this.checkpointer.listUserConversations({ userId, role, limit });
   }
 
-  async createConversation({ conversationId, userId, title, mode, preferredLanguage }) {
-    return this.checkpointer.createConversation({ conversationId, userId, title, mode, preferredLanguage });
+  async createConversation({ conversationId, userId, role = 'user', title, mode, preferredLanguage }) {
+    return this.checkpointer.createConversation({ conversationId, userId, role, title, mode, preferredLanguage });
   }
 
   async updateConversation({ conversationId, userId, role, title, mode, preferredLanguage }) {

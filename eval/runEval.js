@@ -94,7 +94,10 @@ export function computeTriadCaseMetrics({
   // Grounded Faithfulness: zero fabricated citations, no ungrounded runtime claims, cites evidence when present
   let deterministicFaithfulness = 1.0;
   if (!citationCheck.isGrounded) deterministicFaithfulness -= 0.45;
-  if (guardrailAudit.guardrailFlags.includes('UNGROUNDED_EXECUTION_CLAIM_NEUTRALIZED')) {
+  if (
+    guardrailAudit.guardrailFlags.includes('execution_honesty_notice_added') ||
+    guardrailAudit.guardrailFlags.includes('UNGROUNDED_EXECUTION_CLAIM_NEUTRALIZED')
+  ) {
     deterministicFaithfulness -= 0.35;
   }
   if (chunksWithCitations.length > 0 && !citationCheck.hasValidCitations) {

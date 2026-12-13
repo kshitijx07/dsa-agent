@@ -74,14 +74,15 @@ export class SqsJobQueueAdapter extends PostgresLocalJobQueue {
 
   async enqueue({ sourceId = null, jobType = 'sync', payload = {} }) {
     const job = await super.enqueue({ sourceId, jobType, payload });
-    await this.sqs.send(
-      new SendMessageCommand({
-        QueueUrl: this.queueUrl,
-        MessageBody: JSON.stringify({ jobId: job.id, sourceId, jobType, payload }),
-        MessageGroupId: sourceId || 'default-ingestion',
-        MessageDeduplicationId: job.id,
-      })
-    );
+    const msgInput = {
+      QueueUrl: this.queueUrl,
+      MessageBody: JSON.stringify({ jobId: job.id, sourceId, jobType, payload }),
+    };
+    if (String(this.queueUrl).endsWith('.fifo')) {
+      msgInput.MessageGroupId = sourceId || 'default-ingestion';
+      msgInput.MessageDeduplicationId = job.id;
+    }
+    await this.sqs.send(new SendMessageCommand(msgInput));
     logger.info({ event: 'sqs_job_enqueued', jobId: job.id, queueUrl: this.queueUrl });
     return job;
   }

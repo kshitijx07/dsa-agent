@@ -44,31 +44,63 @@ export class PgCheckpointer {
     }
   }
 
-  async loadLatestCheckpoint(threadId, checkpointNs = '') {
+  async assertThreadAccess({ conversationId, userId = 'anonymous', role = 'user' }) {
+    try {
+      const existing = await pgQuery('SELECT user_id FROM conversations WHERE id = $1 LIMIT 1', [conversationId]);
+      const conv = existing.rows[0];
+      if (conv && conv.user_id !== 'anonymous' && conv.user_id !== userId && role !== 'admin') {
+        throw Object.assign(new Error('Forbidden: thread belongs to another user.'), { statusCode: 403 });
+      }
+      return true;
+    } catch (err) {
+      if (err.statusCode === 403) throw err;
+      return true; // Non-fatal fallback when DB is unavailable in unit/offline tests
+    }
+  }
+
+  async loadLatestCheckpoint(threadId, checkpointNs = '', userId = null, role = 'user') {
+    if (userId) {
+      await this.assertThreadAccess({ conversationId: threadId, userId, role });
+    }
     try {
       const res = await pgQuery(
-        `SELECT checkpoint_id, state_payload, metadata, created_at
-         FROM langgraph_checkpoints
-         WHERE thread_id = $1 AND checkpoint_ns = $2
-         ORDER BY created_at DESC
+        `SELECT lc.checkpoint_id, lc.state_payload, lc.metadata, lc.created_at
+         FROM langgraph_checkpoints lc
+         LEFT JOIN conversations c ON c.id = lc.thread_id
+         WHERE lc.thread_id = $1
+           AND lc.checkpoint_ns = $2
+           AND (
+             $3::text IS NULL
+             OR $4::text = 'admin'
+             OR COALESCE(c.user_id, lc.metadata->>'ownerUserId', 'anonymous') = 'anonymous'
+             OR COALESCE(c.user_id, lc.metadata->>'ownerUserId') = $3
+           )
+         ORDER BY lc.created_at DESC
          LIMIT 1`,
-        [threadId, checkpointNs]
+        [threadId, checkpointNs, userId, role]
       );
       if (res.rows[0]) {
         return res.rows[0];
       }
     } catch (err) {
+      if (err.statusCode === 403) throw err;
       logger.warn({ event: 'pg_checkpointer_load_fallback', error: err.message });
     }
-    return memoryFallbackStore.get(`${threadId}:${checkpointNs}`) || null;
+    const mem = memoryFallbackStore.get(`${threadId}:${checkpointNs}`) || null;
+    if (mem && userId && role !== 'admin' && mem.ownerUserId && mem.ownerUserId !== 'anonymous' && mem.ownerUserId !== userId) {
+      return null;
+    }
+    return mem;
   }
 
-  async saveCheckpoint({ threadId, checkpointNs = '', parentCheckpointId = null, statePayload, metadata = {} }) {
+  async saveCheckpoint({ threadId, checkpointNs = '', parentCheckpointId = null, statePayload, metadata = {}, userId = 'anonymous' }) {
     const checkpointId = `ckpt-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    const enrichedMeta = { ...(metadata || {}), ownerUserId: userId || 'anonymous' };
     const record = {
       checkpoint_id: checkpointId,
+      ownerUserId: userId,
       state_payload: statePayload,
-      metadata,
+      metadata: enrichedMeta,
       created_at: new Date().toISOString(),
     };
     memoryFallbackStore.set(`${threadId}:${checkpointNs}`, record);
@@ -77,7 +109,7 @@ export class PgCheckpointer {
       await pgQuery(
         `INSERT INTO langgraph_checkpoints (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, state_payload, metadata)
          VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)`,
-        [threadId, checkpointNs, checkpointId, parentCheckpointId, JSON.stringify(statePayload), JSON.stringify(metadata)]
+        [threadId, checkpointNs, checkpointId, parentCheckpointId, JSON.stringify(statePayload), JSON.stringify(enrichedMeta)]
       );
     } catch (err) {
       logger.warn({ event: 'pg_checkpointer_save_fallback', error: err.message });
@@ -141,22 +173,37 @@ export class PgCheckpointer {
   async createConversation({
     conversationId,
     userId = 'anonymous',
+    role = 'user',
     title = 'New chat',
     mode = 'standard',
     preferredLanguage = 'python',
   }) {
     const id = conversationId || `thread-${Date.now()}`;
-    await pgQuery(
-      `INSERT INTO conversations (id, user_id, title, mode, preferred_language)
-       VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (id) DO NOTHING`,
-      [id, userId, String(title || 'New chat').slice(0, 120), mode, preferredLanguage]
-    );
-    const res = await pgQuery(
+    const existing = await pgQuery(
       'SELECT id, user_id, title, mode, preferred_language, summary, created_at, updated_at FROM conversations WHERE id = $1 LIMIT 1',
       [id]
     );
-    return res.rows[0];
+    if (existing.rows[0]) {
+      const owner = existing.rows[0].user_id;
+      if (owner !== 'anonymous' && owner !== userId && role !== 'admin') {
+        throw Object.assign(new Error('Forbidden: thread ID already belongs to another user.'), { statusCode: 403 });
+      }
+      if (owner === 'anonymous' && userId !== 'anonymous') {
+        const claimed = await pgQuery(
+          'UPDATE conversations SET user_id = $2, updated_at = NOW() WHERE id = $1 RETURNING id, user_id, title, mode, preferred_language, summary, created_at, updated_at',
+          [id, userId]
+        );
+        return claimed.rows[0];
+      }
+      return existing.rows[0];
+    }
+    const inserted = await pgQuery(
+      `INSERT INTO conversations (id, user_id, title, mode, preferred_language)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, user_id, title, mode, preferred_language, summary, created_at, updated_at`,
+      [id, userId, String(title || 'New chat').slice(0, 120), mode, preferredLanguage]
+    );
+    return inserted.rows[0];
   }
 
   async updateConversation({ conversationId, userId, role = 'user', title, mode, preferredLanguage }) {

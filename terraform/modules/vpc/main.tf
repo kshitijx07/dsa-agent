@@ -15,7 +15,7 @@ resource "aws_subnet" "public_1" {
   map_public_ip_on_launch = true
 
   tags = {
-    Name = "dsa-public-1-${var.environment}"
+    Name                     = "dsa-public-1-${var.environment}"
     "kubernetes.io/role/elb" = "1"
   }
 }
@@ -27,7 +27,7 @@ resource "aws_subnet" "public_2" {
   map_public_ip_on_launch = true
 
   tags = {
-    Name = "dsa-public-2-${var.environment}"
+    Name                     = "dsa-public-2-${var.environment}"
     "kubernetes.io/role/elb" = "1"
   }
 }
@@ -38,7 +38,7 @@ resource "aws_subnet" "private_1" {
   availability_zone = "${var.aws_region}a"
 
   tags = {
-    Name = "dsa-private-1-${var.environment}"
+    Name                              = "dsa-private-1-${var.environment}"
     "kubernetes.io/role/internal-elb" = "1"
   }
 }
@@ -49,7 +49,7 @@ resource "aws_subnet" "private_2" {
   availability_zone = "${var.aws_region}b"
 
   tags = {
-    Name = "dsa-private-2-${var.environment}"
+    Name                              = "dsa-private-2-${var.environment}"
     "kubernetes.io/role/internal-elb" = "1"
   }
 }

@@ -1,6 +1,6 @@
 import { BaseSourceConnector, normalizeSourceDocument } from './baseConnector.js';
 
-const BLOCKED_PRIVATE_HOSTS = /^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0|\[::1\])/i;
+const BLOCKED_PRIVATE_HOSTS = /^(localhost|127\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|0\.0\.0\.0|\[::1\]|\[f[cd]|\[fe80)/i;
 
 /**
  * Authorized external URL / curated JSON or Markdown dataset connector.

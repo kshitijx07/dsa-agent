@@ -5,7 +5,15 @@ import { query as pgQuery } from '../db/pool.js';
 import { logger } from '../core/utils/logger.js';
 
 const scryptAsync = promisify(crypto.scrypt);
-const memoryRevokedJtis = new Set();
+const memoryRevokedJtis = new Map(); // jti -> expiresAtMs
+
+function pruneExpiredMemoryJtis() {
+  if (memoryRevokedJtis.size < 256) return;
+  const now = Date.now();
+  for (const [k, exp] of memoryRevokedJtis.entries()) {
+    if (exp <= now) memoryRevokedJtis.delete(k);
+  }
+}
 
 function base64UrlEncode(input) {
   return Buffer.from(input).toString('base64url');
@@ -142,7 +150,9 @@ export class PostgresUserRepository {
   }
 
   async isTokenRevoked(jti) {
-    if (memoryRevokedJtis.has(jti)) return true;
+    const memExp = memoryRevokedJtis.get(jti);
+    if (memExp && memExp > Date.now()) return true;
+    if (memExp && memExp <= Date.now()) memoryRevokedJtis.delete(jti);
     const res = await pgQuery(
       'SELECT 1 FROM revoked_tokens WHERE jti = $1 AND expires_at > NOW() LIMIT 1',
       [jti]
@@ -151,7 +161,9 @@ export class PostgresUserRepository {
   }
 
   async revokeToken({ jti, userId, expiresAt }) {
-    memoryRevokedJtis.add(jti);
+    pruneExpiredMemoryJtis();
+    const expMs = expiresAt ? new Date(expiresAt).getTime() : Date.now() + 86400000;
+    memoryRevokedJtis.set(jti, expMs);
     await pgQuery(
       `INSERT INTO revoked_tokens (jti, user_id, expires_at)
        VALUES ($1, $2, $3)

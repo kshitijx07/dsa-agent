@@ -220,6 +220,17 @@ class CacheService {
     semanticMemoryCache.length = 0;
     memoryCache.clear();
   }
+
+  async close() {
+    if (this.redis) {
+      try {
+        await this.redis.quit();
+      } catch {
+        this.redis.disconnect();
+      }
+      this.redis = null;
+    }
+  }
 }
 
 export const cacheService = new CacheService();

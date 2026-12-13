@@ -69,7 +69,7 @@ export function chunkStructuredDocument({
   maxParentTokens = 1400,
 } = {}) {
   const normalizedPages =
-    pages.length > 0
+    Array.isArray(pages) && pages.length > 0
       ? pages
       : [{ pageNumber: 1, text: String(rawText || '') }];
 

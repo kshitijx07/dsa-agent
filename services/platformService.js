@@ -4,7 +4,29 @@ import { evaluateInputGuardrail } from '../prompts/guardrails.js';
 import { logger } from '../core/utils/logger.js';
 
 const CODEFORCES_API_BASE = 'https://codeforces.com/api';
-const BLOCKED_HOSTS = /^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0|\[::1\])/i;
+const BLOCKED_HOSTS = /^(localhost|127\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|0\.0\.0\.0|\[::1\]|\[f[cd]|\[fe80)/i;
+
+export function assertSafePublicHttpUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl).trim());
+  } catch {
+    throw Object.assign(new Error('Invalid URL format.'), { statusCode: 400 });
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw Object.assign(new Error('Unsupported URL protocol.'), { statusCode: 400 });
+  }
+  if (BLOCKED_HOSTS.test(parsed.hostname)) {
+    throw Object.assign(new Error(`Blocked non-public URL host: ${parsed.hostname}`), { statusCode: 400 });
+  }
+  if (/leetcode\.com\/graphql/i.test(rawUrl)) {
+    throw Object.assign(
+      new Error('Undocumented LeetCode GraphQL endpoints are disallowed; provide a canonical problem page URL and statement.'),
+      { statusCode: 400 }
+    );
+  }
+  return parsed;
+}
 
 let lastCodeforcesCallAt = 0;
 
@@ -25,19 +47,7 @@ export function ratingToDifficulty(rating) {
 
 export function normalizeLeetCodeUrl(rawUrl) {
   if (!rawUrl) return null;
-  const parsed = new URL(String(rawUrl).trim());
-  if (!['http:', 'https:'].includes(parsed.protocol)) {
-    throw Object.assign(new Error('Unsupported URL protocol.'), { statusCode: 400 });
-  }
-  if (BLOCKED_HOSTS.test(parsed.hostname)) {
-    throw Object.assign(new Error(`Blocked non-public URL host: ${parsed.hostname}`), { statusCode: 400 });
-  }
-  if (/leetcode\.com\/graphql/i.test(rawUrl)) {
-    throw Object.assign(
-      new Error('Undocumented LeetCode GraphQL endpoints are disallowed; provide a canonical problem page URL and statement.'),
-      { statusCode: 400 }
-    );
-  }
+  const parsed = assertSafePublicHttpUrl(rawUrl);
   const match = parsed.pathname.match(/^\/problems\/([a-z0-9-]+)/i);
   const slug = match ? match[1].toLowerCase() : null;
   const derivedTitle = slug
@@ -192,12 +202,16 @@ export class PlatformService {
     let resolvedTitle = String(title || '').trim();
     let slug = null;
 
-    if (platform === 'leetcode' && sourceUrl) {
-      const normalized = normalizeLeetCodeUrl(sourceUrl);
-      resolvedUrl = normalized.canonicalUrl;
-      slug = normalized.slug;
-      if (!resolvedTitle && normalized.derivedTitle) {
-        resolvedTitle = normalized.derivedTitle;
+    if (sourceUrl) {
+      if (platform === 'leetcode') {
+        const normalized = normalizeLeetCodeUrl(sourceUrl);
+        resolvedUrl = normalized.canonicalUrl;
+        slug = normalized.slug;
+        if (!resolvedTitle && normalized.derivedTitle) {
+          resolvedTitle = normalized.derivedTitle;
+        }
+      } else {
+        resolvedUrl = assertSafePublicHttpUrl(sourceUrl).toString();
       }
     }
 

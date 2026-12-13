@@ -9,6 +9,7 @@ import config from '../config/index.js';
 import { dsaService } from '../services/dsaService.js';
 import { authService } from '../services/authService.js';
 import { platformService } from '../services/platformService.js';
+import { cacheService } from '../services/cacheService.js';
 import { checkDatabaseHealth, closePool } from '../db/pool.js';
 import { requestSanitizerMiddleware } from './middleware/sanitizer.js';
 import { traceMiddleware, errorHandlerMiddleware } from './middleware/trace.js';
@@ -156,6 +157,12 @@ const PlatformImportSchema = z.object({
   hints: z.array(z.string()).optional().default([]),
 });
 
+function parseBoundedLimit(raw, defaultVal = 20, maxVal = 100) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return defaultVal;
+  return Math.min(maxVal, Math.floor(n));
+}
+
 export function createApp(service = dsaService, deps = {}) {
   const checkDb = deps.checkDatabaseHealth || checkDatabaseHealth;
   const authSvc = deps.authService || authService;
@@ -300,7 +307,7 @@ export function createApp(service = dsaService, deps = {}) {
       const conversations = await service.listConversations({
         userId: req.user.id,
         role: req.user.role,
-        limit: Number(req.query.limit || 25),
+        limit: parseBoundedLimit(req.query.limit, 25, 100),
       });
       res.json({ conversations });
     } catch (err) {
@@ -314,6 +321,7 @@ export function createApp(service = dsaService, deps = {}) {
       const conversation = await service.createConversation({
         conversationId: payload.threadId,
         userId: req.user.id,
+        role: req.user.role,
         title: payload.title,
         mode: payload.mode,
         preferredLanguage: payload.preferredLanguage,
@@ -330,7 +338,7 @@ export function createApp(service = dsaService, deps = {}) {
         conversationId: req.params.threadId,
         userId: req.user.id,
         role: req.user.role,
-        limit: Number(req.query.limit || 30),
+        limit: parseBoundedLimit(req.query.limit, 30, 100),
       });
       res.json(detail);
     } catch (err) {
@@ -505,7 +513,7 @@ export function createApp(service = dsaService, deps = {}) {
         query: String(req.query.q || ''),
         difficulty: String(req.query.difficulty || ''),
         topic: String(req.query.topic || ''),
-        limit: Number(req.query.limit || 20),
+        limit: parseBoundedLimit(req.query.limit, 20, 100),
       });
       res.json({ problems, supportedLanguages: ALLOWED_LANGUAGES });
     } catch (err) {
@@ -522,7 +530,6 @@ export function createApp(service = dsaService, deps = {}) {
       });
       res.json(data);
     } catch (err) {
-      err.statusCode = 404;
       next(err);
     }
   });
@@ -563,7 +570,7 @@ export function createApp(service = dsaService, deps = {}) {
         q: String(req.query.q || ''),
         minRating: req.query.minRating ?? null,
         maxRating: req.query.maxRating ?? null,
-        limit: Number(req.query.limit || 20),
+        limit: parseBoundedLimit(req.query.limit, 20, 50),
       });
       res.json(data);
     } catch (err) {
@@ -574,7 +581,7 @@ export function createApp(service = dsaService, deps = {}) {
   apiRouter.get('/platforms/codeforces/contests', async (req, res, next) => {
     try {
       const data = await platSvc.fetchCodeforcesContests({
-        limit: Number(req.query.limit || 8),
+        limit: parseBoundedLimit(req.query.limit, 8, 20),
       });
       res.json(data);
     } catch (err) {
@@ -650,7 +657,7 @@ export function createApp(service = dsaService, deps = {}) {
 
   apiRouter.get('/ingestion/jobs', async (req, res, next) => {
     try {
-      const jobs = await service.listIngestionJobs(Number(req.query.limit || 20));
+      const jobs = await service.listIngestionJobs(parseBoundedLimit(req.query.limit, 20, 100));
       res.json({ jobs, supportedConnectors: listSupportedConnectors() });
     } catch (err) {
       next(err);
@@ -695,6 +702,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 
   const shutdown = async () => {
     server.close(async () => {
+      await cacheService.close();
       await closePool();
       process.exit(0);
     });

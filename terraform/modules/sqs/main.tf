@@ -1,6 +1,6 @@
 resource "aws_sqs_queue" "dlq" {
-  name                      = "dsa-swarm-dlq-${var.environment}.fifo"
-  fifo_queue                = true
+  name                        = "dsa-swarm-dlq-${var.environment}.fifo"
+  fifo_queue                  = true
   content_based_deduplication = true
 }
 

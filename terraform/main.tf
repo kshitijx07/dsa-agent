@@ -21,10 +21,10 @@ provider "aws" {
 
 # 1. AWS VPC & Networking
 module "vpc" {
-  source       = "./modules/vpc"
-  environment  = var.environment
-  aws_region   = var.aws_region
-  vpc_cidr     = var.vpc_cidr
+  source      = "./modules/vpc"
+  environment = var.environment
+  aws_region  = var.aws_region
+  vpc_cidr    = var.vpc_cidr
 }
 
 # 2. Amazon ECR Repository
@@ -35,9 +35,9 @@ module "ecr" {
 
 # 3. Amazon EKS Cluster
 module "eks" {
-  source            = "./modules/eks"
-  environment       = var.environment
-  vpc_id            = module.vpc.vpc_id
+  source             = "./modules/eks"
+  environment        = var.environment
+  vpc_id             = module.vpc.vpc_id
   private_subnet_ids = module.vpc.private_subnet_ids
 }
 
@@ -55,13 +55,13 @@ module "waf" {
 
 # 6. AWS CloudFront & Application Load Balancer (Zero CORS)
 module "cloudfront_alb" {
-  source             = "./modules/cloudfront_alb"
-  environment        = var.environment
-  s3_bucket_domain   = module.s3.bucket_regional_domain_name
-  s3_bucket_arn      = module.s3.bucket_arn
-  waf_web_acl_arn    = module.waf.web_acl_arn
-  vpc_id             = module.vpc.vpc_id
-  public_subnet_ids  = module.vpc.public_subnet_ids
+  source            = "./modules/cloudfront_alb"
+  environment       = var.environment
+  s3_bucket_domain  = module.s3.bucket_regional_domain_name
+  s3_bucket_arn     = module.s3.bucket_arn
+  waf_web_acl_arn   = module.waf.web_acl_arn
+  vpc_id            = module.vpc.vpc_id
+  public_subnet_ids = module.vpc.public_subnet_ids
 }
 
 # 7. Amazon ElastiCache for Redis
@@ -92,9 +92,9 @@ module "secrets" {
 
 # 11. AWS IAM OIDC for GitHub Actions
 module "iam_oidc" {
-  source             = "./modules/iam_oidc"
-  environment        = var.environment
-  github_repo_full   = var.github_repo
+  source           = "./modules/iam_oidc"
+  environment      = var.environment
+  github_repo_full = var.github_repo
 }
 
 # 12. Amazon RDS PostgreSQL 16 (pgvector-compatible)

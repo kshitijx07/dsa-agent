@@ -4,7 +4,7 @@ resource "aws_secretsmanager_secret" "api_keys" {
 }
 
 resource "aws_secretsmanager_secret_version" "api_keys_val" {
-  secret_id     = aws_secretsmanager_secret.api_keys.id
+  secret_id = aws_secretsmanager_secret.api_keys.id
   secret_string = jsonencode({
     GEMINI_API_KEY      = "PLACEHOLDER_GEMINI_KEY"
     PINECONE_API_KEY    = "PLACEHOLDER_PINECONE_KEY"

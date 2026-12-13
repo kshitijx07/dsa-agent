@@ -158,6 +158,16 @@ export function loadConfig(env = process.env) {
     semanticCacheTtlSeconds: env.SEMANTIC_CACHE_TTL_SECONDS,
   });
 
+  if (parsed.nodeEnv === 'production') {
+    const weakDefaults = new Set([
+      'dev-insecure-change-me-32-chars-minimum!',
+      'replace-with-strong-32-char-random-secret-in-prod',
+    ]);
+    if (!env.JWT_SECRET || weakDefaults.has(parsed.jwtSecret)) {
+      throw new Error('SECURITY_CONFIG_ERROR: Strong non-default JWT_SECRET is required when NODE_ENV=production.');
+    }
+  }
+
   return Object.freeze(parsed);
 }
 

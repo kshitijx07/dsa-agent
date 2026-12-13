@@ -894,6 +894,7 @@ export function createMultiAgentSwarm(deps = {}) {
     });
     await checkpointer.saveCheckpoint({
       threadId: state.threadId,
+      userId: state.userId || 'anonymous',
       statePayload: {
         summary: nextSummary,
         lastIntent: state.intentClassification?.intent,
