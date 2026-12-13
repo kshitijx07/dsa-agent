@@ -614,7 +614,7 @@ Built under [`src/`](src/App.jsx) using **React 19, Vite 6, Tailwind CSS v4, and
 ## 13. Repository Directory Structure
 
 ```text
-c:\Users\kshit\Desktop\langhgraph
+dsa-agent/
 ├── .env.example                     # Environment template (DB, Gemini keys, semantic cache, auth, sandbox)
 ├── .env.test.example                # Isolated offline test database & deterministic mock LLM template
 ├── .github/workflows/               # deploy.yml & terraform.yml (OIDC, Trivy, EKS, S3/CloudFront)
