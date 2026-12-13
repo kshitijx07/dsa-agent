@@ -617,7 +617,6 @@ c:\Users\kshit\Desktop\langhgraph
 │   ├── utils/apiClient.js           # authFetch, Bearer injection, platform/notes/quiz/editorial APIs
 │   └── components/                  # Header, BrandLogo, Holiday3DScene, SnowfallOverlay, AuthPage, GeminiChatView, MarkdownRenderer, ProblemSolverWorkspace, LivePlatformsModal, KnowledgeExplorer, PinterestCard, ErrorBoundary
 ├── k8s/                             # Kubernetes manifests (deployment, worker, service, hpa, network-policy)
-├── reports/production-readiness/    # Audit evidence report (audit-2026-12-13.md)
 ├── terraform/                       # AWS VPC, EKS, ECR, S3, CloudFront/ALB, WAF, ElastiCache, SQS, RDS, Secrets, OIDC
 └── tests/                           # unit (core + algorithms/regression: 32), adversarial (9), integration (13), e2e (1)
 ```
@@ -679,7 +678,6 @@ Evaluated across [`eval/goldenDataset.json`](eval/goldenDataset.json) (`6` curat
   - **Sandbox Pass Rate:** `null` (honestly omitted until `SANDBOX_MODE=docker` + `--sandbox` is enabled; pass `--judge` with a live Gemini key to blend LLM-as-a-Judge scores).
 
 ### 16.2 Engineering Audit, Test & Build Verification (`55/55` Passing Across `8` Suites)
-Full evidence is archived in [`reports/production-readiness/audit-2026-12-13.md`](./reports/production-readiness/audit-2026-12-13.md) (executed against isolated PostgreSQL `dsa_audit_test`, Redis DB `15`, and deterministic offline LLM/hash fixtures):
 
 - `npm run lint`: **`54/54` JS modules passed** (`0` syntax errors, `0` circular imports)
 - `npm run build`: **Vite production bundle (`1603` modules cleanly built)**
