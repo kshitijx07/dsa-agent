@@ -13,6 +13,7 @@ import {
   X,
   RotateCw,
   Check,
+  SlidersHorizontal,
 } from 'lucide-react';
 import BrandLogo from './BrandLogo';
 import {
@@ -39,6 +40,96 @@ const NODE_LABELS = {
   validator: 'Validate',
   synthesizer: 'Synthesizing',
 };
+
+const MCP_CHAT_TOOLS = [
+  { id: 'auto', label: 'Auto (LangGraph Swarm)', desc: 'Full multi-agent RAG + Solver + Validator', placeholder: 'Ask anything, paste code, or drop a whiteboard/graph image...' },
+  { id: 'query_dsa_knowledge_base', label: 'Knowledge Base Search', desc: 'Hybrid pgvector + FTS search', placeholder: 'Search shared docs & personal notes (e.g. BST complexity)...' },
+  { id: 'search_dsa_problems', label: 'Search DSA Problems', desc: 'Find problems in catalog', placeholder: 'Search problems by topic or title (e.g. knapsack, two sum)...' },
+  { id: 'get_problem_context', label: 'Get Problem Context', desc: 'Problem statement + RAG chunks', placeholder: 'Enter problem key (e.g. two-sum, longest-increasing-subsequence)...' },
+  { id: 'analyze_algorithm_complexity', label: 'Complexity Analyzer', desc: 'Time/space Big-O & optimization', placeholder: 'Describe an algorithm or attach code to compute Big-O...' },
+  { id: 'analyze_code', label: 'Code Debugger', desc: 'Find logical bugs & edge cases', placeholder: 'Attach code via Code button (or inline) to inspect bugs...' },
+  { id: 'generate_progressive_hints', label: 'Progressive Hints', desc: 'Step-by-step hints without spoilers', placeholder: 'Enter problem statement or problemKey (e.g. two-sum)...' },
+  { id: 'validate_solution', label: 'Validate Solution', desc: 'Sandbox or static correctness check', placeholder: 'Enter problemKey (e.g. two-sum) + attach code to validate...' },
+];
+
+function formatMcpToolMarkdown(toolId, data) {
+  if (!data) return 'No tool output returned.';
+  if (data.error) return `**Tool Error:** ${data.error}`;
+
+  if (toolId === 'query_dsa_knowledge_base') {
+    const matches = data.matches || [];
+    if (!matches.length) return `No matching chunks found for \`${data.query || ''}\`.`;
+    return [
+      `### Knowledge Base Matches (${matches.length})`,
+      ...matches.slice(0, 5).map(
+        (m, i) =>
+          `${i + 1}. **${m.title || 'Doc'}** ${m.heading ? `— ${m.heading}` : ''} \`[${m.citationId || m.id}]\` (score: \`${Number(m.finalScore || m.rrfScore || 0).toFixed(3)}\`)\n   ${String(m.content || '').slice(0, 260)}...`
+      ),
+    ].join('\n\n');
+  }
+
+  if (toolId === 'search_dsa_problems') {
+    const probs = data.problems || [];
+    if (!probs.length) return 'No matching problems found in catalog.';
+    return [
+      `### Matching Problems (${probs.length})`,
+      ...probs.slice(0, 8).map(
+        (p) =>
+          `- **${p.title}** (\`${p.problem_key}\`) — ${p.difficulty}${p.rating ? ` • ${p.rating}` : ''} • Topics: ${(p.topics || []).join(', ') || 'general'}`
+      ),
+    ].join('\n');
+  }
+
+  if (toolId === 'get_problem_context') {
+    const p = data.problem;
+    if (!p) return 'Problem not found.';
+    const rel = data.relatedKnowledge || [];
+    return [
+      `### ${p.title} (\`${p.problem_key}\`)`,
+      `**Difficulty:** ${p.difficulty} • **Topics:** ${(p.topics || []).join(', ')}`,
+      p.statement || '',
+      p.constraints_text ? `**Constraints:** ${p.constraints_text}` : '',
+      rel.length ? `**Related Knowledge Chunks:** ${rel.map((r) => `\`[${r.citationId}]\``).join(', ')}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+  }
+
+  if (toolId === 'analyze_algorithm_complexity' || toolId === 'analyze_code') {
+    const a = data.analysis || {};
+    const parts = [`### ${toolId === 'analyze_code' ? 'Code Analysis' : 'Complexity Analysis'} (${data.language || 'python'})`];
+    if (a.timeComplexity || a.spaceComplexity) {
+      parts.push(`**Time:** \`${a.timeComplexity || 'N/A'}\` | **Space:** \`${a.spaceComplexity || 'N/A'}\``);
+    }
+    if (a.logicalBugs?.length) parts.push(`**Logical Bugs:**\n${a.logicalBugs.map((b) => `- ${b}`).join('\n')}`);
+    if (a.edgeCases?.length) parts.push(`**Edge Cases:**\n${a.edgeCases.map((e) => `- ${e}`).join('\n')}`);
+    if (a.optimizationTips?.length) parts.push(`**Optimizations:**\n${a.optimizationTips.map((o) => `- ${o}`).join('\n')}`);
+    if (a.correctedCode) parts.push(`\`\`\`${data.language || 'python'}\n${a.correctedCode}\n\`\`\``);
+    return parts.join('\n\n');
+  }
+
+  if (toolId === 'generate_progressive_hints') {
+    const hints = data.hints || [];
+    if (!hints.length) return 'No hints generated.';
+    return [
+      `### Progressive Hints (${data.hintLevel || 1}/${data.totalHints || hints.length})`,
+      ...hints.map((h, i) => `${i + 1}. ${h}`),
+    ].join('\n\n');
+  }
+
+  if (toolId === 'validate_solution') {
+    return [
+      `### Solution Validation (${data.language || 'python'})`,
+      `**Execution Status:** \`${data.executionStatus || 'unknown'}\` (Executed: \`${Boolean(data.executed)}\`)`,
+      data.message ? `**Details:** ${data.message}` : '',
+      data.passedCount !== undefined ? `**Test Cases:** ${data.passedCount}/${data.totalCount} passed` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+  }
+
+  return `\`\`\`json\n${JSON.stringify(data, null, 2)}\n\`\`\``;
+}
 
 function readImageAsAttachment(file) {
   return new Promise((resolve, reject) => {
@@ -82,9 +173,23 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
   const [streamingText, setStreamingText] = useState('');
   const [attachedImage, setAttachedImage] = useState(null);
   const [learnerMemory, setLearnerMemory] = useState(null);
+  const [selectedTool, setSelectedTool] = useState('auto');
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [expandedSourcesIdx, setExpandedSourcesIdx] = useState(null);
   const messagesEndRef = useRef(null);
   const imageInputRef = useRef(null);
+  const toolsPopoverRef = useRef(null);
+
+  useEffect(() => {
+    if (!toolsMenuOpen) return undefined;
+    const onDocClick = (evt) => {
+      if (toolsPopoverRef.current && !toolsPopoverRef.current.contains(evt.target)) {
+        setToolsMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [toolsMenuOpen]);
 
   const loadLearnerMemory = useCallback(async () => {
     if (!user) {
@@ -267,13 +372,89 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
         content: userText,
         code: attachedCode,
         imagePreviewUrl: imageToSend?.previewUrl || null,
+        toolUsed: selectedTool !== 'auto' ? selectedTool : null,
       },
     ]);
     setIsStreaming(true);
-    setStreamStage('Starting swarm...');
+    setStreamStage(selectedTool !== 'auto' ? `Running MCP Tool: ${selectedTool}` : 'Starting swarm...');
     setStreamingText('');
+    setToolsMenuOpen(false);
 
     try {
+      if (selectedTool !== 'auto') {
+        let toolRes;
+        const cleanKey = userText.toLowerCase().replace(/\s+/g, '-').slice(0, 80);
+        if (selectedTool === 'query_dsa_knowledge_base') {
+          toolRes = await fetch('/api/v1/mcp/query', {
+            method: 'POST',
+            headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ query: userText, topK: 5, mode: 'hybrid' }),
+          });
+        } else if (selectedTool === 'search_dsa_problems') {
+          toolRes = await fetch(`/api/v1/problems?q=${encodeURIComponent(userText)}`, {
+            headers: buildAuthHeaders(),
+          });
+        } else if (selectedTool === 'get_problem_context') {
+          toolRes = await fetch(`/api/v1/problems/${encodeURIComponent(cleanKey)}`, {
+            headers: buildAuthHeaders(),
+          });
+        } else if (selectedTool === 'analyze_algorithm_complexity' || selectedTool === 'analyze_code') {
+          toolRes = await fetch('/api/v1/mcp/analyze', {
+            method: 'POST',
+            headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ codeOrDescription: attachedCode || userText, language }),
+          });
+        } else if (selectedTool === 'generate_progressive_hints') {
+          const looksLikeKey = /^[a-z0-9-]+$/i.test(userText);
+          toolRes = await fetch('/api/v1/hints', {
+            method: 'POST',
+            headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+              problemKey: looksLikeKey ? userText : null,
+              problemStatement: userText,
+              hintLevel: 2,
+              language,
+            }),
+          });
+        } else {
+          const looksLikeKey = /^[a-z0-9-]+$/i.test(userText);
+          toolRes = await fetch('/api/v1/validate', {
+            method: 'POST',
+            headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+              code: attachedCode || userText,
+              language,
+              problemKey: attachedCode && looksLikeKey ? userText : null,
+              execute: true,
+            }),
+          });
+        }
+
+        const toolData = await toolRes.json().catch(() => ({ error: `HTTP ${toolRes.status}` }));
+        if (!toolRes.ok) {
+          throw new Error(toolData.error || `Tool failed (${toolRes.status})`);
+        }
+
+        const formatted = formatMcpToolMarkdown(selectedTool, toolData);
+        const toolCitations = (toolData.matches || toolData.relatedKnowledge || []).map((m) => ({
+          citationId: m.citationId || m.id,
+          title: m.title,
+          heading: m.heading,
+        }));
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            content: formatted,
+            intent: `MCP:${selectedTool}`,
+            toolUsed: selectedTool,
+            citations: toolCitations,
+            blocked: false,
+          },
+        ]);
+        return;
+      }
+
       const res = await fetch('/api/v1/chat/stream', {
         method: 'POST',
         headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
@@ -542,8 +723,13 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                       <div className="flex-1 min-w-0 space-y-2">
                         <MarkdownRenderer content={m.content} />
 
-                        {(m.citations?.length > 0 || m.cacheHit === 'semantic') && (
+                        {(m.citations?.length > 0 || m.cacheHit === 'semantic' || m.toolUsed) && (
                           <div className="pt-1 flex flex-wrap items-center gap-3">
+                            {m.toolUsed && (
+                              <span className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--primary-link)] font-medium">
+                                MCP: {m.toolUsed}
+                              </span>
+                            )}
                             {m.cacheHit === 'semantic' && (
                               <span className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] text-[var(--primary-link)] font-medium">
                                 Semantic cache ({Math.round((m.cacheSimilarity || 0.95) * 100)}%)
@@ -644,12 +830,15 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
               value={inputQuery}
               onChange={(e) => setInputQuery(e.target.value)}
               onPaste={handlePaste}
-              placeholder="Ask anything, paste code, or drop a whiteboard/graph image..."
+              placeholder={
+                MCP_CHAT_TOOLS.find((t) => t.id === selectedTool)?.placeholder ||
+                'Ask anything, paste code, or drop a whiteboard/graph image...'
+              }
               className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none px-1 py-1"
             />
 
             <div className="mt-2.5 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 relative" ref={toolsPopoverRef}>
                 <input
                   ref={imageInputRef}
                   type="file"
@@ -712,6 +901,64 @@ export default function GeminiChatView({ initialPrompt = '', user = null, onOpen
                   <ImagePlus className="w-3 h-3" />
                   Image
                 </button>
+
+                {/* Gemini-style In-Chat MCP Tools Selector */}
+                <button
+                  type="button"
+                  onClick={() => setToolsMenuOpen(!toolsMenuOpen)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 transition-colors ${
+                    selectedTool !== 'auto'
+                      ? 'bg-[#80C9CB] text-[#162122] font-semibold'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+                  }`}
+                  title="Select MCP plugin tool"
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>{selectedTool === 'auto' ? 'Tools' : selectedTool}</span>
+                </button>
+
+                {selectedTool !== 'auto' && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTool('auto')}
+                    title="Reset to Auto (Full Swarm)"
+                    className="p-1 rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+
+                {toolsMenuOpen && (
+                  <div className="absolute bottom-10 left-0 z-30 w-80 max-w-[calc(100vw-3rem)] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl p-1.5 space-y-0.5">
+                    <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      MCP Plugin Tools
+                    </div>
+                    {MCP_CHAT_TOOLS.map((tool) => (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedTool(tool.id);
+                          setToolsMenuOpen(false);
+                          if ((tool.id === 'analyze_code' || tool.id === 'validate_solution') && !showCodeBox) {
+                            setShowCodeBox(true);
+                          }
+                        }}
+                        className={`w-full text-left px-3 py-2 rounded-xl transition-colors flex items-start justify-between gap-2 ${
+                          selectedTool === tool.id
+                            ? 'bg-[#80C9CB]/20 text-[var(--text-primary)]'
+                            : 'hover:bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium truncate">{tool.label}</div>
+                          <div className="text-[11px] text-[var(--text-secondary)] truncate">{tool.desc}</div>
+                        </div>
+                        {selectedTool === tool.id && <Check className="w-3.5 h-3.5 text-[var(--primary-link)] shrink-0 mt-0.5" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <button

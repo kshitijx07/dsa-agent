@@ -4,7 +4,6 @@ import ErrorBoundary from './components/ErrorBoundary';
 import GeminiChatView from './components/GeminiChatView';
 import ProblemSolverWorkspace from './components/ProblemSolverWorkspace';
 import KnowledgeExplorer from './components/KnowledgeExplorer';
-import McpToolTester from './components/McpToolTester';
 import AuthPage from './components/AuthPage';
 import SnowfallOverlay from './components/SnowfallOverlay';
 import { authFetch, getStoredUser, getStoredToken, clearAuthSession, logoutRequest } from './utils/apiClient';
@@ -58,7 +57,6 @@ const PATH_TO_TAB = {
   '/chat': 'chat',
   '/workspace': 'workspace',
   '/knowledge': 'feed',
-  '/tools': 'mcp',
   '/login': 'login',
   '/signup': 'signup',
 };
@@ -67,7 +65,6 @@ const TAB_TO_PATH = {
   chat: '/',
   workspace: '/workspace',
   feed: '/knowledge',
-  mcp: '/tools',
   login: '/login',
   signup: '/signup',
 };
@@ -250,7 +247,6 @@ export default function App() {
               onAskTopic={(title) => launchInChat(`Explain ${title} with complexity and example code.`)}
             />
           )}
-          {activeTab === 'mcp' && <McpToolTester user={user} onOpenAuth={openAuth} />}
         </ErrorBoundary>
       </main>
 
