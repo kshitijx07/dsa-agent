@@ -1308,7 +1308,7 @@ export class DsaApplicationService {
       problemsCount: 0,
     };
 
-    if (dbHealth.healthy || config.vectorStoreBackend === 'pinecone') {
+    if (dbHealth.healthy) {
       try {
         storeStats = await this.vectorStore.getStats();
       } catch {

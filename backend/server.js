@@ -214,7 +214,7 @@ export function createApp(service = dsaService, deps = {}) {
 
   app.get('/health/ready', async (req, res) => {
     const db = await checkDb();
-    const ready = config.vectorStoreBackend === 'pinecone' ? true : db.healthy && db.pgvectorInstalled;
+    const ready = db.healthy && db.pgvectorInstalled;
     res.status(ready ? 200 : 503).json({
       status: ready ? 'ready' : 'degraded',
       vectorStoreBackend: config.vectorStoreBackend,

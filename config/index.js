@@ -22,9 +22,15 @@ const ConfigSchema = z.object({
   // PostgreSQL & Vector Store
   databaseUrl: z.string().default('postgresql://postgres:postgres@localhost:5432/dsa_intelligence'),
   pgPoolMax: z.coerce.number().int().positive().default(15),
-  vectorStoreBackend: z.enum(['pgvector', 'pinecone']).default('pgvector'),
+  vectorStoreBackend: z
+    .enum(['pgvector'], {
+      errorMap: () => ({
+        message: 'VECTOR_STORE_BACKEND must be "pgvector" (the Pinecone backend was removed; copy old data with npm run migrate:pinecone)',
+      }),
+    })
+    .default('pgvector'),
 
-  // Optional Pinecone adapter
+  // Only used by the one-time copy script ingestion/migratePineconeToPg.js
   pineconeApiKey: z.string().optional().default(''),
   pineconeIndexName: z.string().default('kshitij'),
 

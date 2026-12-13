@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { Pinecone } from '@pinecone-database/pinecone';
 import config from '../config/index.js';
 import { query as pgQuery, withTransaction } from './pool.js';
 import { logger } from '../core/utils/logger.js';
@@ -617,103 +616,8 @@ export class PostgresPgvectorStore {
   }
 }
 
-export class PineconeVectorStore {
-  constructor() {
-    if (!config.pineconeApiKey) {
-      throw new Error('PINECONE_API_KEY is required when VECTOR_STORE_BACKEND=pinecone');
-    }
-    this.pinecone = new Pinecone({ apiKey: config.pineconeApiKey });
-    this.index = this.pinecone.Index(config.pineconeIndexName);
-  }
-
-  async hybridSearch(_queryText, queryEmbedding, options = {}) {
-    const topK = options.finalTopK ?? config.retrievalFinalTopK;
-    const res = await this.index.query({
-      topK,
-      vector: queryEmbedding,
-      includeMetadata: true,
-    });
-    return (res.matches || []).map((m, idx) => ({
-      rank: idx + 1,
-      id: m.id,
-      chunkKey: m.id,
-      citationId: `pinecone:${m.id}`,
-      title: m.metadata?.source || config.pineconeIndexName,
-      heading: m.metadata?.heading || '',
-      content: m.metadata?.text || '',
-      parentContent: null,
-      denseScore: Number(m.score || 0),
-      lexicalScore: 0,
-      rrfScore: Number(m.score || 0),
-      finalScore: Number(m.score || 0),
-      metadata: m.metadata || {},
-    }));
-  }
-
-  async listUserNotes(userId) {
-    if (!userId || userId === 'anonymous') return [];
-    const res = await this.dbQuery(
-      `SELECT
-         d.id,
-         d.external_id AS "externalId",
-         d.title,
-         d.doc_type AS "docType",
-         d.language,
-         d.topics,
-         d.visibility,
-         d.version,
-         d.created_at AS "createdAt",
-         d.updated_at AS "updatedAt",
-         COUNT(c.id) FILTER (WHERE c.is_deleted = FALSE)::int AS "chunkCount"
-       FROM documents d
-       LEFT JOIN chunks c ON c.document_id = d.id
-       WHERE d.owner_user_id = $1 AND d.visibility = 'private' AND d.is_deleted = FALSE
-       GROUP BY d.id
-       ORDER BY d.updated_at DESC
-       LIMIT 100`,
-      [userId]
-    );
-    return res.rows;
-  }
-
-  async deleteUserNote({ documentId, userId }) {
-    if (!userId || userId === 'anonymous' || !documentId) return { deleted: false };
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(documentId));
-    return withTransaction(async (client) => {
-      const docRes = await client.query(
-        isUuid
-          ? `UPDATE documents
-             SET is_deleted = TRUE, updated_at = NOW()
-             WHERE id = $1 AND owner_user_id = $2 AND visibility = 'private' AND is_deleted = FALSE
-             RETURNING id, title`
-          : `UPDATE documents
-             SET is_deleted = TRUE, updated_at = NOW()
-             WHERE external_id = $1 AND owner_user_id = $2 AND visibility = 'private' AND is_deleted = FALSE
-             RETURNING id, title`,
-        [documentId, userId]
-      );
-      if (docRes.rows.length === 0) return { deleted: false };
-      await client.query('UPDATE chunks SET is_deleted = TRUE, updated_at = NOW() WHERE document_id = $1', [docRes.rows[0].id]);
-      return { deleted: true, document: docRes.rows[0] };
-    });
-  }
-
-  async getStats() {
-    const stats = await this.index.describeIndexStats();
-    return {
-      backend: 'pinecone',
-      indexName: config.pineconeIndexName,
-      dimension: stats.dimension || config.embeddingDimension,
-      totalRecordCount: stats.totalRecordCount || 0,
-      namespaces: stats.namespaces || {},
-    };
-  }
-}
-
-export function createVectorStore(backend = config.vectorStoreBackend) {
-  if (backend === 'pinecone') {
-    logger.info({ event: 'vector_store_selected', backend: 'pinecone' });
-    return new PineconeVectorStore();
-  }
+// pgvector is the only runtime backend. (The Pinecone adapter was removed: it ignored tenant filters and
+// could not ingest. To copy old Pinecone vectors into Postgres, use `npm run migrate:pinecone`.)
+export function createVectorStore() {
   return new PostgresPgvectorStore();
 }
