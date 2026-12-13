@@ -47,9 +47,10 @@ spec:
               value: "production"
             - name: PORT
               value: "3001"
-            # One AWS ALB in front of the pods: trust exactly one X-Forwarded-For hop for client IPs.
+            # Two proxies in front of the pods: CloudFront, then the ALB. Trust exactly those two
+            # X-Forwarded-For hops so each user gets their own rate limit.
             - name: TRUST_PROXY
-              value: "1"
+              value: "2"
             - name: VECTOR_STORE_BACKEND
               value: "pgvector"
             - name: GEMINI_MODEL

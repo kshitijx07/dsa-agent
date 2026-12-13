@@ -1,0 +1,16 @@
+# Registers the API pods (by pod IP) in the ALB target group that Terraform creates
+# (module cloudfront_alb, aws_lb_target_group.api_tg). Without this the ALB has no targets.
+# Needs the AWS Load Balancer Controller in the cluster (see DEPLOY.md).
+# The deploy workflow replaces the placeholder with the `api_target_group_arn` Terraform output.
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata:
+  name: dsa-swarm-api-tgb
+  labels:
+    app: dsa-swarm-api
+spec:
+  serviceRef:
+    name: dsa-swarm-service
+    port: 3001
+  targetGroupARN: REPLACE_WITH_API_TARGET_GROUP_ARN
+  targetType: ip

@@ -68,6 +68,17 @@ module "cloudfront_alb" {
   public_subnet_ids = module.vpc.public_subnet_ids
 }
 
+# 6b. Let the ALB reach the API pods (pod-IP targets registered by the TargetGroupBinding in k8s/).
+# The ALB security group already allows egress to the VPC on 3001; this is the matching ingress on the cluster side.
+resource "aws_vpc_security_group_ingress_rule" "alb_to_pods" {
+  security_group_id            = module.eks.cluster_security_group_id
+  referenced_security_group_id = module.cloudfront_alb.alb_security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = 3001
+  to_port                      = 3001
+  description                  = "ALB to API pods"
+}
+
 # 7. Amazon ElastiCache for Redis
 module "elasticache" {
   source             = "./modules/elasticache"

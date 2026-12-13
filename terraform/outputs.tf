@@ -23,6 +23,11 @@ output "alb_dns_name" {
   value       = module.cloudfront_alb.alb_dns_name
 }
 
+output "api_target_group_arn" {
+  description = "ALB target group for the API pods (set as GitHub variable API_TARGET_GROUP_ARN)"
+  value       = module.cloudfront_alb.api_target_group_arn
+}
+
 output "eks_cluster_name" {
   description = "Amazon EKS Cluster Name"
   value       = module.eks.cluster_name
