@@ -118,7 +118,7 @@ flowchart TD
     subgraph Edge["Production Edge & Local Dev Proxy"]
         WAF["AWS WAFv2"] --> CF["Amazon CloudFront\n(/* -> S3, /api/* -> ALB)"]
         CF --> ALB["Application Load Balancer"]
-        ViteProxy["Vite Dev Proxy (:5173)\n/api & /health -> :3001"] -. local dev .-> API
+        ViteProxy["Vite Dev Proxy (:3000)\n/api & /health -> :3001"] -. local dev .-> API
     end
 
     subgraph AppLayer["Application, Orchestration & AI Harness"]
@@ -641,7 +641,7 @@ c:\Users\kshit\Desktop\langhgraph
 3. **Run Servers for Development:**
    ```bash
    npm run server    # Express API on http://localhost:3001
-   npm run dev       # Vite SPA on http://127.0.0.1:5173 (proxies /api & /health -> :3001)
+   npm run dev       # Vite SPA on http://localhost:3000 (proxies /api & /health -> :3001)
    npm run worker    # Optional background ingestion queue worker
    ```
 
