@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import config from '../config/index.js';
 import { query as pgQuery, withTransaction } from './pool.js';
-import { logger } from '../core/utils/logger.js';
 
 export function formatPgVector(vector) {
   if (!Array.isArray(vector) || vector.length === 0) {
