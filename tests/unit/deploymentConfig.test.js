@@ -200,3 +200,16 @@ describe('Fix 5.3: the GitHub deploy role has only what the deploy needs', () =>
     assert.doesNotMatch(script, /kubectl set image/, 'image is set in the manifest, not patched afterwards');
   });
 });
+
+describe('CI fixes found after the first push', () => {
+  it('the Trivy scan action is pinned to a full commit SHA (the old 0.28.0 tag no longer exists)', () => {
+    const uses = read('.github/workflows/deploy.yml').match(/uses:\s*aquasecurity\/trivy-action@(\S+)/);
+    assert.ok(uses, 'Trivy scan step exists');
+    assert.match(uses[1], /^[0-9a-f]{40}$/, 'pinned to an immutable commit');
+  });
+
+  it('the Terraform lock file has provider checksums for Linux CI as well as Windows', () => {
+    const lock = read('terraform/.terraform.lock.hcl');
+    assert.ok((lock.match(/"h1:/g) || []).length >= 3, 'h1 checksums for several platforms (CI uses -lockfile=readonly)');
+  });
+});
