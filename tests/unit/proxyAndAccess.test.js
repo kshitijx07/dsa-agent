@@ -74,3 +74,16 @@ describe('Fix 4.1: client IP behind a load balancer (trust proxy)', () => {
     });
   });
 });
+
+describe('Ingestion job list is admin-only', () => {
+  it('no login -> 401, normal user -> 403, admin -> 200', async () => {
+    await withServer(createApp(fakeService, { authService: memoryAuth }), async (base) => {
+      const url = `${base}/api/v1/ingestion/jobs`;
+      assert.equal((await fetch(url)).status, 401);
+      assert.equal((await fetch(url, { headers: { Authorization: 'Bearer user-jwt' } })).status, 403);
+      const ok = await fetch(url, { headers: { Authorization: 'Bearer admin-jwt' } });
+      assert.equal(ok.status, 200);
+      assert.equal((await ok.json()).jobs.length, 1);
+    });
+  });
+});

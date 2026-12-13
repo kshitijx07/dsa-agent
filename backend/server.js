@@ -675,7 +675,7 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
-  apiRouter.get('/ingestion/jobs', async (req, res, next) => {
+  apiRouter.get('/ingestion/jobs', requireRole('admin'), async (req, res, next) => {
     try {
       const jobs = await service.listIngestionJobs(parseBoundedLimit(req.query.limit, 20, 100));
       res.json({ jobs, supportedConnectors: listSupportedConnectors() });
