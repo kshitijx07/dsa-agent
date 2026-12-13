@@ -25,8 +25,26 @@ import {
   sliceEditorialRequest,
 } from '../utils/apiClient';
 import MarkdownRenderer from './MarkdownRenderer';
-import LivePlatformsModal from './LivePlatformsModal';
+import LivePlatformsModal, { LivePlatformsPanel } from './LivePlatformsModal';
 import { PageHolidayTrack } from './Holiday3DScene';
+
+function useIsLargeScreen() {
+  const [isLarge, setIsLarge] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e) => setIsLarge(e.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  return isLarge;
+}
 
 const DEFAULT_TEMPLATES = {
   python: `def solve(nums, target):\n    seen = {}\n    for i, x in enumerate(nums):\n        if target - x in seen:\n            return [seen[target - x], i]\n        seen[x] = i\n    return []\n`,
@@ -43,6 +61,8 @@ export default function ProblemSolverWorkspace({
 }) {
   const [problems, setProblems] = useState([]);
   const [platformsModalOpen, setPlatformsModalOpen] = useState(false);
+  const [platformsCollapsed, setPlatformsCollapsed] = useState(false);
+  const isLargeScreen = useIsLargeScreen();
   const [selectedProblemKey, setSelectedProblemKey] = useState(initialProblemKey || 'two-sum');
   const [selectedProblemMeta, setSelectedProblemMeta] = useState(null);
   const [customStatement, setCustomStatement] = useState(
@@ -304,13 +324,13 @@ export default function ProblemSolverWorkspace({
   return (
     <>
       <PageHolidayTrack page="workspace" />
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-11 pb-14 space-y-5 text-[var(--text-primary)] relative z-10">
-      <div className="surface-card rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
-        <div className="flex flex-wrap items-center gap-2.5 text-sm font-semibold">
-          <Code2 className="w-4 h-4 text-[var(--primary-link)]" />
+      <div className="w-full max-w-[1720px] mx-auto px-3 sm:px-5 lg:px-6 pt-5 sm:pt-8 md:pt-11 pb-12 sm:pb-14 space-y-4 sm:space-y-5 text-[var(--text-primary)] relative z-10">
+      <div className="surface-card rounded-2xl px-3.5 sm:px-5 py-3 sm:py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3 shadow-2xs">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 text-sm font-semibold min-w-0">
+          <Code2 className="w-4 h-4 text-[var(--primary-link)] shrink-0" />
           <span>Workspace</span>
           {selectedProblemMeta?.source_platform && (
-            <span className="px-2 py-0.5 rounded-full bg-[var(--accent-red-soft)] dark:bg-[#80C9CB]/20 text-[var(--accent-red-ink)] dark:text-[var(--primary-link)] border border-[var(--accent-red)]/35 dark:border-[#80C9CB]/40 text-[10px] font-mono uppercase">
+            <span className="px-2 py-0.5 rounded-full bg-[var(--accent-red-soft)] dark:bg-[#80C9CB]/20 text-[var(--accent-red-ink)] dark:text-[var(--primary-link)] border border-[var(--accent-red)]/35 dark:border-[#80C9CB]/40 text-[10px] font-mono uppercase shrink-0">
               {selectedProblemMeta.source_platform}
             </span>
           )}
@@ -319,27 +339,19 @@ export default function ProblemSolverWorkspace({
               href={selectedProblemMeta.source_url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--primary-link)] hover:underline"
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--primary-link)] hover:underline whitespace-nowrap shrink-0"
             >
               Open problem <ExternalLink className="w-3 h-3" />
             </a>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setPlatformsModalOpen(true)}
-            className="px-3.5 py-1.5 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 transition-opacity"
-          >
-            <Globe className="w-3.5 h-3.5" />
-            Live Platforms
-          </button>
-
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0">
           <select
             value={selectedProblemKey}
             onChange={(e) => handleSelectProblem(e.target.value)}
-            className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium focus:outline-none"
+            aria-label="Select problem"
+            className="flex-1 sm:flex-initial min-w-0 w-full sm:w-auto sm:max-w-[230px] md:max-w-[260px] px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium focus:outline-none truncate"
           >
             {problems.length === 0 ? (
               <option value="two-sum">Two Sum (Seed)</option>
@@ -356,18 +368,29 @@ export default function ProblemSolverWorkspace({
           <select
             value={language}
             onChange={(e) => handleLanguageChange(e.target.value)}
-            className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-mono focus:outline-none"
+            aria-label="Select programming language"
+            className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-mono focus:outline-none shrink-0"
           >
             <option value="python">Python 3</option>
             <option value="javascript">JavaScript</option>
             <option value="cpp">C++17</option>
             <option value="java">Java 21</option>
           </select>
+
+          <button
+            type="button"
+            onClick={() => setPlatformsModalOpen(true)}
+            className="lg:hidden px-3 py-1.5 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 transition-opacity shrink-0"
+          >
+            <Globe className="w-3.5 h-3.5" />
+            <span className="hidden xs:inline sm:inline">Live Platforms</span>
+            <span className="sm:hidden">Platforms</span>
+          </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-6 space-y-4">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
+        <div className="lg:col-span-7 2xl:col-span-5 space-y-4 min-w-0">
           <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
             <label className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">Problem</label>
             <textarea
@@ -553,16 +576,17 @@ export default function ProblemSolverWorkspace({
               </div>
             )}
             <textarea
-              rows={13}
+              rows={11}
               value={code}
               onChange={(e) => setCode(e.target.value)}
               spellCheck={false}
-              className="w-full p-3.5 rounded-xl bg-[var(--code-bg)] border border-[var(--border-subtle)] font-mono text-xs text-[#EEF2F2] focus:outline-none focus:border-[var(--primary)]"
+              className="w-full min-h-[220px] sm:min-h-[270px] lg:min-h-[320px] 2xl:min-h-[380px] p-3 sm:p-3.5 rounded-xl bg-[var(--code-bg)] border border-[var(--border-subtle)] font-mono text-xs text-[#EEF2F2] focus:outline-none focus:border-[var(--primary)]"
             />
           </div>
         </div>
 
-        <div className="lg:col-span-6 space-y-4">
+        <div className="lg:col-span-5 2xl:col-span-7 grid grid-cols-1 2xl:grid-cols-7 gap-4 items-start min-w-0">
+          <div className="2xl:col-span-4 space-y-4 min-w-0">
           {hints.length > 0 && (
             <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
               <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
@@ -676,10 +700,21 @@ export default function ProblemSolverWorkspace({
           )}
 
           {!hints.length && !editorialSlice && !validation && !analysis && !swarmOutput && (
-            <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] p-10 text-center text-xs text-[var(--text-muted)]">
+            <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] px-4 py-4 sm:py-5 text-center text-xs text-[var(--text-muted)]">
               Choose Hint, Analyze, Validate, or Solve to inspect results.
             </div>
           )}
+          </div>
+
+          <aside className="hidden lg:block 2xl:col-span-3 surface-card rounded-2xl p-4 shadow-2xs min-w-0">
+            <LivePlatformsPanel
+              compact
+              active={isLargeScreen}
+              collapsed={platformsCollapsed}
+              onToggleCollapse={() => setPlatformsCollapsed((v) => !v)}
+              onProblemImported={handleProblemImported}
+            />
+          </aside>
         </div>
       </div>
 

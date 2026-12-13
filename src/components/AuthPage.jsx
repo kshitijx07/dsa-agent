@@ -64,12 +64,12 @@ export default function AuthPage({
   };
 
   return (
-    <div className="min-h-[calc(100vh-3.5rem)] bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center px-4 py-10 transition-colors relative overflow-hidden">
+    <div className="min-h-[calc(100dvh-3.5rem)] bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center px-3 sm:px-6 py-6 sm:py-10 transition-colors relative overflow-hidden">
       <PageHolidayTrack page="auth" />
-      <div className="w-full max-w-sm space-y-6 relative z-10">
+      <div className="w-full max-w-[400px] sm:max-w-md space-y-5 sm:space-y-6 relative z-10">
         <div className="text-center space-y-2">
           <BrandLogo size={44} className="mx-auto shadow-md" />
-          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
             {mode === 'login' ? 'Welcome back' : 'Create account'}
           </h1>
           <p className="text-xs text-[var(--text-secondary)]">
@@ -81,7 +81,7 @@ export default function AuthPage({
 
         <form
           onSubmit={handleSubmit}
-          className="rounded-3xl surface-card p-6 space-y-4 shadow-sm dark:shadow-none"
+          className="rounded-2xl sm:rounded-3xl surface-card p-5 sm:p-6 space-y-4 shadow-sm dark:shadow-none"
         >
           {error && (
             <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-300 flex items-center gap-2">

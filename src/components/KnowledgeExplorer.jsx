@@ -160,18 +160,18 @@ export default function KnowledgeExplorer({
   return (
     <>
       <PageHolidayTrack page="knowledge" />
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-11 pb-14 space-y-5 text-[var(--text-primary)] relative z-10">
+      <div className="w-full max-w-[1720px] mx-auto px-3 sm:px-5 lg:px-6 pt-5 sm:pt-8 md:pt-11 pb-12 sm:pb-14 space-y-4 sm:space-y-5 text-[var(--text-primary)] relative z-10">
       {/* User-Scoped Bring Your Own Notes (Private RAG) */}
-      <div className="surface-card rounded-2xl p-5 space-y-3 shadow-2xs">
+      <div className="surface-card rounded-2xl p-4 sm:p-5 space-y-3 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Lock className="w-4 h-4 text-[var(--primary-link)]" />
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <Lock className="w-4 h-4 text-[var(--primary-link)] shrink-0" />
             <span className="text-sm font-semibold">My Study Notes (Private RAG)</span>
             <span className="text-[11px] text-[var(--text-muted)]">PDF, Markdown, C++, Python, Java, JS</span>
           </div>
 
           {user ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setGhOpen(!ghOpen)}
@@ -243,7 +243,7 @@ export default function KnowledgeExplorer({
         )}
 
         {privateNotes.length > 0 && (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2.5">
             {privateNotes.map((note) => (
               <div
                 key={note.id || note.externalId}
@@ -282,21 +282,21 @@ export default function KnowledgeExplorer({
       </div>
 
       {/* Spaced-Repetition RAG Micro-Quiz & Bug-Hunt Drill */}
-      <div className="surface-card rounded-2xl p-5 space-y-3 shadow-2xs">
+      <div className="surface-card rounded-2xl p-4 sm:p-5 space-y-3 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Zap className="w-4 h-4 text-[var(--primary-link)]" />
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <Zap className="w-4 h-4 text-[var(--primary-link)] shrink-0" />
             <span className="text-sm font-semibold">Daily RAG Drill</span>
             <span className="text-[11px] text-[var(--text-muted)]">Spaced-repetition quiz from indexed docs</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto">
             <input
               type="text"
               value={quizTopic}
               onChange={(e) => setQuizTopic(e.target.value)}
               placeholder="Auto (due topic) or enter e.g. graphs..."
-              className="px-3.5 py-1.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs w-56 focus:outline-none focus:border-[var(--primary)]"
+              className="px-3.5 py-1.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs flex-1 sm:flex-initial sm:w-64 min-w-0 focus:outline-none focus:border-[var(--primary)]"
             />
             <button
               type="button"

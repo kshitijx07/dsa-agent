@@ -222,19 +222,19 @@ export default function App() {
 
       {selectedCard && (
         <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
           onClick={() => setSelectedCard(null)}
         >
           <div
-            className="max-w-xl w-full rounded-3xl surface-card p-6 space-y-4 shadow-2xl border border-[var(--border-subtle)]"
+            className="max-w-xl w-full max-h-[90dvh] overflow-y-auto rounded-2xl sm:rounded-3xl surface-card p-4 sm:p-6 space-y-4 shadow-2xl border border-[var(--border-subtle)]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-semibold text-[var(--text-primary)]">{selectedCard.title}</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base sm:text-lg font-semibold text-[var(--text-primary)]">{selectedCard.title}</h3>
               <button
                 type="button"
                 onClick={() => setSelectedCard(null)}
-                className="p-1.5 rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+                className="p-1.5 rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -251,7 +251,7 @@ export default function App() {
                   setSelectedCard(null);
                   launchInChat(`Explain ${title} step by step.`);
                 }}
-                className="px-4 py-2 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold hover:opacity-90 transition-opacity"
+                className="px-4 py-2 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-xs font-semibold hover:opacity-90 transition-opacity"
               >
                 Explore in Chat
               </button>

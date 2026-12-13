@@ -49,6 +49,7 @@ html,
 body {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
+  overflow-x: clip;
   transition: background-color 200ms ease, color 200ms ease;
 }
 

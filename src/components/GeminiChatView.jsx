@@ -557,18 +557,38 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
   const firstName = user?.name ? user.name.split(' ')[0] : '';
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] bg-[var(--bg-canvas)] text-[var(--text-primary)] overflow-hidden transition-colors duration-200">
+    <div className="flex h-[calc(100dvh-3.5rem)] bg-[var(--bg-canvas)] text-[var(--text-primary)] overflow-hidden transition-colors duration-200 relative">
+      {/* Mobile Drawer Backdrop */}
+      {sidebarOpen && (
+        <div
+          aria-hidden="true"
+          onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 top-14 z-20 bg-black/40 backdrop-blur-[1px] md:hidden"
+        />
+      )}
+
       {/* Collapsible History Drawer */}
       {sidebarOpen && (
-        <aside className="w-64 shrink-0 bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] flex flex-col">
-          <div className="p-3">
+        <aside className="fixed inset-y-0 top-14 left-0 z-30 w-72 shadow-2xl md:static md:top-auto md:inset-y-auto md:w-64 lg:w-72 md:shadow-none shrink-0 bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] flex flex-col">
+          <div className="p-3 flex items-center gap-2">
             <button
               type="button"
-              onClick={handleNewChat}
-              className="w-full py-2.5 px-3.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2 transition-colors"
+              onClick={() => {
+                handleNewChat();
+                if (typeof window !== 'undefined' && window.innerWidth < 768) setSidebarOpen(false);
+              }}
+              className="flex-1 py-2.5 px-3.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2 transition-colors"
             >
               <Plus className="w-4 h-4 text-[var(--text-secondary)]" />
               New thread
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              aria-label="Close threads drawer"
+              className="p-2 rounded-full hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] md:hidden"
+            >
+              <X className="w-4 h-4" />
             </button>
           </div>
 
@@ -601,7 +621,10 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
               conversations.map((c) => (
                 <div
                   key={c.id}
-                  onClick={() => handleLoadThread(c.id)}
+                  onClick={() => {
+                    handleLoadThread(c.id);
+                    if (typeof window !== 'undefined' && window.innerWidth < 768) setSidebarOpen(false);
+                  }}
                   className={`group flex items-center justify-between gap-1 px-3 py-2 rounded-full text-xs cursor-pointer transition-colors ${
                     c.id === threadId
                       ? 'bg-[var(--primary)] text-[var(--primary-ink)] font-semibold'
@@ -627,11 +650,12 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 relative">
         <PageHolidayTrack page="chat" />
-        <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5">
+        <div className="shrink-0 px-3 sm:px-4 pt-2.5 pb-1 z-10 flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setSidebarOpen(!sidebarOpen)}
             title="Toggle threads"
+            aria-label="Toggle threads"
             className="p-2 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] transition-colors"
           >
             <PanelLeft className="w-4 h-4" />
@@ -641,6 +665,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
               type="button"
               onClick={handleNewChat}
               title="New thread"
+              aria-label="New thread"
               className="p-2 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] transition-colors"
             >
               <Plus className="w-4 h-4" />
@@ -648,12 +673,14 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto px-4 sm:px-6">
+        <div className="flex-1 overflow-y-auto px-3 sm:px-6">
           {messages.length === 0 ? (
-            <div className="h-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center pb-10 gap-4">
-              <Holiday3DScene variant="hero" />
+            <div className="h-full max-w-2xl xl:max-w-3xl mx-auto flex flex-col items-center justify-center text-center pb-6 sm:pb-10 gap-3 sm:gap-4">
+              <div className="scale-90 sm:scale-100">
+                <Holiday3DScene variant="hero" />
+              </div>
 
-              <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--text-primary)]">
+              <h1 className="text-2xl sm:text-3xl lg:text-4xl font-semibold tracking-tight text-[var(--text-primary)] px-2">
                 {firstName ? `Welcome back, ${firstName}` : 'Algorithmic clarity.'}
               </h1>
 
@@ -696,11 +723,11 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
               )}
             </div>
           ) : (
-            <div className="max-w-3xl mx-auto py-8 space-y-7">
+            <div className="max-w-3xl xl:max-w-4xl 2xl:max-w-5xl mx-auto py-4 sm:py-6 space-y-6 sm:space-y-7">
               {messages.map((m, idx) => (
                 <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                   {m.role === 'user' ? (
-                    <div className="max-w-[82%] space-y-2">
+                    <div className="max-w-[88%] sm:max-w-[80%] space-y-2">
                       {m.imagePreviewUrl && (
                         <img
                           src={m.imagePreviewUrl}
@@ -708,7 +735,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
                           className="max-h-48 rounded-2xl border border-[var(--border-subtle)] ml-auto object-contain bg-[var(--bg-surface)]"
                         />
                       )}
-                      <div className="px-5 py-3 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap shadow-2xs">
+                      <div className="px-4 sm:px-5 py-2.5 sm:py-3 rounded-2xl sm:rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap shadow-2xs">
                         {m.content}
                       </div>
                       {m.code && (
@@ -798,8 +825,8 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
         </div>
 
         {/* Minimal Composer with Settled Arctic Snow Deposit Cap */}
-        <div className="px-4 sm:px-6 pb-8 pt-2 relative z-10">
-          <div className="max-w-3xl mx-auto relative">
+        <div className="px-3 sm:px-6 pb-4 sm:pb-7 pt-1.5 relative z-10">
+          <div className="max-w-3xl xl:max-w-4xl 2xl:max-w-5xl mx-auto relative">
             {/* Organic Snow Deposit Ridge resting cleanly on top of composer */}
             <svg
               aria-hidden="true"
@@ -865,8 +892,8 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
               className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none px-1 py-1"
             />
 
-            <div className="mt-2.5 flex items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5 relative" ref={toolsPopoverRef}>
+            <div className="mt-2.5 flex items-end sm:items-center justify-between gap-2">
+              <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1 sm:gap-1.5 relative" ref={toolsPopoverRef}>
                 <input
                   ref={imageInputRef}
                   type="file"
@@ -957,7 +984,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
                 )}
 
                 {toolsMenuOpen && (
-                  <div className="absolute bottom-10 left-0 z-30 w-80 max-w-[calc(100vw-3rem)] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl p-1.5 space-y-0.5">
+                  <div className="absolute bottom-10 left-0 z-30 w-72 sm:w-80 max-w-[calc(100vw-2rem)] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl p-1.5 space-y-0.5">
                     <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                       MCP Plugin Tools
                     </div>
