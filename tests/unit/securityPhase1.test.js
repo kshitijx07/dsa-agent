@@ -267,3 +267,35 @@ describe('Fix 1.3: demoting or disabling a user takes effect immediately', async
     await assert.rejects(() => svc.verifyAccessToken(token), (err) => err.statusCode === 401);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Fix 1.4 — production refuses weak or placeholder JWT secrets
+// ---------------------------------------------------------------------------
+describe('Fix 1.4: production refuses weak or placeholder JWT secrets', async () => {
+  const { loadConfig } = await import('../../config/index.js');
+  const prod = (JWT_SECRET) => ({ NODE_ENV: 'production', ...(JWT_SECRET === undefined ? {} : { JWT_SECRET }) });
+
+  for (const [label, secret] of [
+    ['missing', undefined],
+    ['Terraform placeholder', 'REPLACE_WITH_STRONG_RANDOM_SECRET'],
+    ['.env.example value', 'replace-with-strong-32-char-random-secret-in-prod'],
+    ['.env.test.example value', 'audit-only-32-byte-strong-test-secret-0123456789'],
+    ['dev default', 'dev-insecure-change-me-32-chars-minimum!'],
+    ['short (20 chars)', 'aB3dE5gH7jK9mN1pQ3sT'],
+    ['placeholder word, long', 'please-change-me-before-going-live-0123456789'],
+  ]) {
+    it(`rejects ${label}`, () => {
+      assert.throws(() => loadConfig(prod(secret)), /JWT_SECRET/);
+    });
+  }
+
+  it('accepts a strong random 48-character secret', () => {
+    const cfg = loadConfig(prod('q8Zr2LwT5nXv1Kc9Hd4Js7Pm0Bf3Gy6Ua8Ne1Ri5Ow2Tx4Lz'));
+    assert.equal(cfg.nodeEnv, 'production');
+  });
+
+  it('development still starts without any JWT_SECRET', () => {
+    const cfg = loadConfig({ NODE_ENV: 'development' });
+    assert.equal(cfg.nodeEnv, 'development');
+  });
+});

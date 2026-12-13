@@ -159,12 +159,27 @@ export function loadConfig(env = process.env) {
   });
 
   if (parsed.nodeEnv === 'production') {
-    const weakDefaults = new Set([
+    // Every example/placeholder value that ships in this repo (code default, .env examples,
+    // Terraform secret template) plus common placeholder words. HS256 needs >= 32 bytes.
+    const MIN_PROD_JWT_SECRET_LENGTH = 32;
+    const knownExampleSecrets = new Set([
       'dev-insecure-change-me-32-chars-minimum!',
       'replace-with-strong-32-char-random-secret-in-prod',
+      'audit-only-32-byte-strong-test-secret-0123456789',
+      'replace_with_strong_random_secret',
     ]);
-    if (!env.JWT_SECRET || weakDefaults.has(parsed.jwtSecret)) {
-      throw new Error('SECURITY_CONFIG_ERROR: Strong non-default JWT_SECRET is required when NODE_ENV=production.');
+    const placeholderPattern = /replace|change[-_ ]?me|placeholder|insecure|example|your[-_ ]?secret/i;
+    const secret = env.JWT_SECRET ? String(env.JWT_SECRET) : '';
+    if (
+      !secret ||
+      secret.length < MIN_PROD_JWT_SECRET_LENGTH ||
+      knownExampleSecrets.has(secret.toLowerCase()) ||
+      placeholderPattern.test(secret)
+    ) {
+      throw new Error(
+        `SECURITY_CONFIG_ERROR: A strong, random JWT_SECRET of at least ${MIN_PROD_JWT_SECRET_LENGTH} characters ` +
+          '(not an example or placeholder value) is required when NODE_ENV=production.'
+      );
     }
   }
 
