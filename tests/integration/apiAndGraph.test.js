@@ -410,6 +410,160 @@ describe('Integration Tests: LangGraph Swarm & Express API', () => {
     }
   });
 
+  it('supports Past-Submission RAG, Dual Compare retrieval, RAG Hints, Starter Templates, Micro-Quiz, Editorial-Slice, and GitHub Sync', async () => {
+    const localEmb = new LocalHashEmbeddingProvider();
+    let searchCalls = [];
+    const mockStore = {
+      async hybridSearch(q) {
+        searchCalls.push(q);
+        return [
+          {
+            id: `hit-${searchCalls.length}`,
+            citationId: `seed-dsa:chk-${searchCalls.length}`,
+            title: 'Algorithms Textbook',
+            heading: q.slice(0, 40),
+            content: `${q}: Optimal complexity uses invariant tracking and monotonicity.`,
+            finalScore: 0.89,
+          },
+        ];
+      },
+      async ensureSource() {
+        throw new Error('offline-memory');
+      },
+    };
+    const mockLlm = {
+      async generate({ systemInstruction }) {
+        return { text: `Grounded comparison (${systemInstruction.slice(0, 15)})`, tokens: 45, model: 'mock-gemini' };
+      },
+      async generateStructured({ schema, fallbackValue }) {
+        return { data: schema.parse(fallbackValue || {}), tokens: 35, model: 'mock-gemini' };
+      },
+    };
+    const mockCheckpointer = {
+      async loadLatestCheckpoint() { return null; },
+      async ensureConversation() {},
+      async recordTurn() {},
+      async saveCheckpoint() {},
+    };
+
+    const svc = new DsaApplicationService({
+      vectorStore: mockStore,
+      embeddingProvider: localEmb,
+      llmHarness: mockLlm,
+      checkpointer: mockCheckpointer,
+    });
+
+    // 1. Past-Submission RAG + Starter Template retrieval
+    await svc.saveSubmissionMemory({
+      userId: 'u-rag-1',
+      problemKey: 'trapping-rain-water',
+      title: 'Trapping Rain Water',
+      language: 'python',
+      code: 'def trap(h):\n  l, r = 0, len(h)-1\n  return 0',
+      topics: ['two-pointers'],
+    });
+    const templates = await svc.getStarterTemplates({
+      problemKey: 'trapping-rain-water',
+      topics: ['two-pointers'],
+      language: 'python',
+      userId: 'u-rag-1',
+    });
+    assert.ok(templates.some((t) => t.source === 'past-submission'));
+
+    // 2. RAG-grounded progressive hints
+    const hintsRes = await svc.generateProgressiveHints({
+      problemStatement: 'Find shortest path with non-negative weights',
+      language: 'python',
+      userId: 'u-rag-1',
+    });
+    assert.ok(hintsRes.hints.length >= 1);
+    assert.ok(hintsRes.citations.length >= 1);
+
+    // 3. Concept Compare dual parallel retrieval
+    searchCalls = [];
+    const swarm = createMultiAgentSwarm({
+      llmHarness: mockLlm,
+      vectorStore: mockStore,
+      embeddingProvider: localEmb,
+      checkpointer: mockCheckpointer,
+    });
+    const cmpRes = await swarm.invoke({
+      userQuery: 'Compare Dijkstra vs Bellman-Ford',
+      language: 'python',
+      threadId: 'cmp-thread-1',
+    });
+    assert.deepEqual(cmpRes.compareEntities, ['Dijkstra', 'Bellman-Ford']);
+    assert.equal(searchCalls.length, 2);
+
+    // 4. Micro-Quiz + Editorial Slice RAG
+    const quizRes = await svc.generateMicroQuiz({ userId: 'u-rag-1', topic: 'two-pointers' });
+    assert.ok(quizRes.quiz.options.length >= 2);
+    const edRes = await svc.sliceEditorialHint({
+      problemKey: 'cf-100a',
+      code: 'for i in range(n): pass',
+      language: 'python',
+      editorialText: 'Step 1: Sort the array first.\n\nStep 2: Use two pointers to maintain monotonic difference in O(N).',
+    });
+    assert.ok(edRes.slice.missingLemmaHint.length > 0);
+
+    // 5. GitHub Repo Connector with mock fetch
+    const ghSync = await svc.syncGitHubRepoNotes({
+      userId: 'u-rag-1',
+      repoUrl: 'https://github.com/octocat/dsa-solutions',
+      limit: 2,
+      fetchFn: async (url) => {
+        if (url.includes('/repos/octocat/dsa-solutions/git/trees')) {
+          return new Response(JSON.stringify({ tree: [{ type: 'blob', path: 'dp/knapsack.py', size: 120 }] }), { status: 200 });
+        }
+        if (url.includes('/repos/octocat/dsa-solutions')) {
+          return new Response(JSON.stringify({ default_branch: 'main' }), { status: 200 });
+        }
+        return new Response('def knapsack(w, v, cap):\n    return 0\n', { status: 200 });
+      },
+    });
+    assert.equal(ghSync.syncedCount, 1);
+
+    // 6. REST API checks
+    const memoryAuth = {
+      async verifyAccessToken(tok) {
+        if (tok === 'u-rag-jwt') return { user: { id: 'u-rag-1', email: 'r@dsa.dev', name: 'R', role: 'user' }, claims: {} };
+        throw Object.assign(new Error('Invalid'), { statusCode: 401 });
+      },
+    };
+    const app = createApp(svc, { authService: memoryAuth });
+    const server = app.listen(0);
+    try {
+      const port = server.address().port;
+      const quizHttp = await fetch(`http://127.0.0.1:${port}/api/v1/knowledge/quiz`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer u-rag-jwt' },
+        body: JSON.stringify({ topic: 'two-pointers' }),
+      });
+      assert.equal(quizHttp.status, 200);
+
+      const tplHttp = await fetch(`http://127.0.0.1:${port}/api/v1/problems/two-sum/templates?language=cpp`);
+      assert.equal(tplHttp.status, 200);
+      const tplJson = await tplHttp.json();
+      assert.ok(tplJson.templates.length >= 1);
+
+      const subHttp = await fetch(`http://127.0.0.1:${port}/api/v1/submissions/save`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer u-rag-jwt' },
+        body: JSON.stringify({ problemKey: 'two-sum', title: 'Two Sum', language: 'python', code: 'def twoSum(): return []' }),
+      });
+      assert.equal(subHttp.status, 201);
+
+      const edHttp = await fetch(`http://127.0.0.1:${port}/api/v1/problems/two-sum/editorial-slice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: 'def solve(): pass', language: 'python', editorialText: 'Use a hash map to look up target - nums[i] in O(1).' }),
+      });
+      assert.equal(edHttp.status, 200);
+    } finally {
+      server.close();
+    }
+  });
+
   it('optional live PostgreSQL check runs cleanly when DATABASE_URL is reachable', async (t) => {
     const health = await checkDatabaseHealth();
     if (!health.healthy) {

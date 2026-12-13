@@ -76,6 +76,24 @@ export const RagJudgeSchema = z.object({
   reasoning: z.string().default(''),
 });
 
+export const MicroQuizSchema = z.object({
+  topic: z.string().default('algorithms'),
+  questionType: z.enum(['bug_hunt', 'conceptual_mcq']).default('conceptual_mcq'),
+  prompt: z.string().min(5),
+  codeSnippet: z.string().optional().default(''),
+  options: z.array(z.string()).min(2).max(5),
+  correctIndex: z.number().int().min(0).max(4).default(0),
+  explanation: z.string().default(''),
+  citationIds: z.array(z.string()).optional().default([]),
+});
+
+export const EditorialSliceSchema = z.object({
+  matchedStepTitle: z.string().default('Key Invariant'),
+  missingLemmaHint: z.string().default(''),
+  relevantExcerpt: z.string().default(''),
+  nextMicroAction: z.string().default(''),
+});
+
 /**
  * Extracts citation markers like [seed-dsa-pdf:chk-0-abcd] and checks against retrieved chunks.
  */

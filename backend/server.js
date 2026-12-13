@@ -54,6 +54,31 @@ const LearnerReviewSchema = z.object({
   quality: z.coerce.number().int().min(0).max(5).default(4),
 });
 
+const GitHubSyncSchema = z.object({
+  repoUrl: z.string().url().max(300),
+  branch: z.string().max(80).optional().default(''),
+  limit: z.coerce.number().int().min(1).max(20).optional().default(8),
+});
+
+const SaveSubmissionSchema = z.object({
+  problemKey: z.string().max(120).optional().default('custom'),
+  title: z.string().max(200).optional().default(''),
+  language: z.enum(['cpp', 'java', 'python', 'javascript']).optional().default('python'),
+  code: z.string().min(1).max(32000),
+  takeaway: z.string().max(500).optional().default(''),
+  topics: z.array(z.string().max(60)).max(10).optional().default([]),
+});
+
+const EditorialSliceSchema = z.object({
+  code: z.string().max(32000).optional().default(''),
+  language: z.enum(['cpp', 'java', 'python', 'javascript']).optional().default('python'),
+  editorialText: z.string().min(10).max(20000),
+});
+
+const MicroQuizRequestSchema = z.object({
+  topic: z.string().max(120).optional().default(''),
+});
+
 const McpQuerySchema = z.object({
   query: z.string().min(1).max(1000),
   topK: z.coerce.number().int().min(1).max(20).optional().default(5),
@@ -84,7 +109,7 @@ const ValidateSchema = z.object({
 const IngestionSyncSchema = z.object({
   sourceKey: z.string().min(1).max(120),
   name: z.string().min(1).max(200).optional(),
-  sourceType: z.enum(['pdf', 'markdown', 'codeforces', 'url']),
+  sourceType: z.enum(['pdf', 'markdown', 'codeforces', 'url', 'github']),
   uri: z.string().min(1).max(1000).optional().default('./docs/dsa.pdf'),
   tags: z.array(z.string()).optional().default([]),
   limit: z.coerce.number().int().min(1).max(50).optional().default(15),
@@ -382,6 +407,48 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
+  apiRouter.post('/notes/github-sync', requireAuth, async (req, res, next) => {
+    try {
+      const payload = GitHubSyncSchema.parse(req.body || {});
+      const result = await service.syncGitHubRepoNotes({
+        ...payload,
+        userId: req.user.id,
+        traceId: req.traceId,
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/submissions/save', requireAuth, async (req, res, next) => {
+    try {
+      const payload = SaveSubmissionSchema.parse(req.body || {});
+      const result = await service.saveSubmissionMemory({
+        ...payload,
+        userId: req.user.id,
+        traceId: req.traceId,
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/knowledge/quiz', async (req, res, next) => {
+    try {
+      const payload = MicroQuizRequestSchema.parse(req.body || {});
+      const result = await service.generateMicroQuiz({
+        userId: req.user?.id || 'anonymous',
+        topic: payload.topic,
+        traceId: req.traceId,
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   apiRouter.delete('/notes/:documentId', requireAuth, async (req, res, next) => {
     try {
       const result = await service.deletePersonalNote({
@@ -448,10 +515,42 @@ export function createApp(service = dsaService, deps = {}) {
 
   apiRouter.get('/problems/:problemKey', async (req, res, next) => {
     try {
-      const data = await service.getProblemContext({ problemKey: req.params.problemKey });
+      const data = await service.getProblemContext({
+        problemKey: req.params.problemKey,
+        userId: req.user?.id || 'anonymous',
+        language: String(req.query.language || 'python'),
+      });
       res.json(data);
     } catch (err) {
       err.statusCode = 404;
+      next(err);
+    }
+  });
+
+  apiRouter.get('/problems/:problemKey/templates', async (req, res, next) => {
+    try {
+      const templates = await service.getStarterTemplates({
+        problemKey: req.params.problemKey,
+        query: String(req.query.q || ''),
+        language: String(req.query.language || 'python'),
+        userId: req.user?.id || 'anonymous',
+      });
+      res.json({ templates });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/problems/:problemKey/editorial-slice', async (req, res, next) => {
+    try {
+      const payload = EditorialSliceSchema.parse(req.body || {});
+      const result = await service.sliceEditorialHint({
+        problemKey: req.params.problemKey,
+        ...payload,
+        traceId: req.traceId,
+      });
+      res.json(result);
+    } catch (err) {
       next(err);
     }
   });
@@ -499,7 +598,11 @@ export function createApp(service = dsaService, deps = {}) {
   apiRouter.post('/hints', async (req, res, next) => {
     try {
       const payload = HintsSchema.parse(req.body);
-      const result = await service.generateProgressiveHints({ ...payload, traceId: req.traceId });
+      const result = await service.generateProgressiveHints({
+        ...payload,
+        userId: req.user?.id || 'anonymous',
+        traceId: req.traceId,
+      });
       res.json(result);
     } catch (err) {
       next(err);
@@ -509,7 +612,11 @@ export function createApp(service = dsaService, deps = {}) {
   apiRouter.post('/validate', async (req, res, next) => {
     try {
       const payload = ValidateSchema.parse(req.body);
-      const result = await service.validateSolution({ ...payload, traceId: req.traceId });
+      const result = await service.validateSolution({
+        ...payload,
+        userId: req.user?.id || 'anonymous',
+        traceId: req.traceId,
+      });
       res.json(result);
     } catch (err) {
       next(err);

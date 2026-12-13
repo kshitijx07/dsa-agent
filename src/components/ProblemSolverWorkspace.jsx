@@ -1,6 +1,29 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Code2, Play, Lightbulb, ShieldCheck, Bug, Sparkles, Clock, HardDrive, RefreshCw, ExternalLink, Globe } from 'lucide-react';
-import { authFetch, apiJson } from '../utils/apiClient';
+import {
+  Code2,
+  Play,
+  Lightbulb,
+  ShieldCheck,
+  Bug,
+  Sparkles,
+  Clock,
+  HardDrive,
+  RefreshCw,
+  ExternalLink,
+  Globe,
+  History,
+  BookmarkPlus,
+  Compass,
+  BookOpen,
+  Check,
+} from 'lucide-react';
+import {
+  authFetch,
+  apiJson,
+  saveSubmissionMemoryRequest,
+  fetchProblemTemplatesRequest,
+  sliceEditorialRequest,
+} from '../utils/apiClient';
 import MarkdownRenderer from './MarkdownRenderer';
 import LivePlatformsModal from './LivePlatformsModal';
 
@@ -29,6 +52,14 @@ export default function ProblemSolverWorkspace({
   const [code, setCode] = useState(initialCode || DEFAULT_TEMPLATES.python);
   const [hintLevel, setHintLevel] = useState(1);
   const [hints, setHints] = useState([]);
+  const [hintCitations, setHintCitations] = useState([]);
+  const [similarProblems, setSimilarProblems] = useState([]);
+  const [pastSubmissions, setPastSubmissions] = useState([]);
+  const [starterTemplates, setStarterTemplates] = useState([]);
+  const [saveNotice, setSaveNotice] = useState('');
+  const [editorialOpen, setEditorialOpen] = useState(false);
+  const [editorialText, setEditorialText] = useState('');
+  const [editorialSlice, setEditorialSlice] = useState(null);
   const [analysis, setAnalysis] = useState(null);
   const [validation, setValidation] = useState(null);
   const [swarmOutput, setSwarmOutput] = useState(null);
@@ -41,15 +72,22 @@ export default function ProblemSolverWorkspace({
   }, [initialCode]);
 
   const handleSelectProblem = useCallback(
-    async (key, listOverride = null) => {
+    async (key, listOverride = null, langOverride = null) => {
+      const targetLang = langOverride || language;
       setSelectedProblemKey(key);
       setHintLevel(1);
       setHints([]);
+      setHintCitations([]);
       setValidation(null);
+      setEditorialSlice(null);
+      setSaveNotice('');
       setActionError('');
       if (!key) {
         setConstraintsText('');
         setSelectedProblemMeta(null);
+        setSimilarProblems([]);
+        setPastSubmissions([]);
+        setStarterTemplates([]);
         return;
       }
       const sourceList = listOverride || problems;
@@ -60,17 +98,22 @@ export default function ProblemSolverWorkspace({
         setSelectedProblemMeta(found);
       }
       try {
-        const detail = await apiJson(`/api/v1/problems/${encodeURIComponent(key)}`);
+        const detail = await apiJson(
+          `/api/v1/problems/${encodeURIComponent(key)}?language=${encodeURIComponent(targetLang)}`
+        );
         if (detail?.problem) {
           setSelectedProblemMeta(detail.problem);
           if (detail.problem.statement) setCustomStatement(detail.problem.statement);
           setConstraintsText(detail.problem.constraints_text || '');
         }
+        setSimilarProblems(detail?.similarProblems || []);
+        setPastSubmissions(detail?.pastSubmissions || []);
+        setStarterTemplates(detail?.starterTemplates || []);
       } catch {
         // keep local catalog data if offline
       }
     },
-    [problems]
+    [problems, language]
   );
 
   useEffect(() => {
@@ -86,9 +129,19 @@ export default function ProblemSolverWorkspace({
       .catch(() => {});
   }, [initialProblemKey]);
 
-  const handleLanguageChange = (lang) => {
+  const handleLanguageChange = async (lang) => {
     setLanguage(lang);
     setCode(DEFAULT_TEMPLATES[lang] || '');
+    try {
+      const tplData = await fetchProblemTemplatesRequest({
+        problemKey: selectedProblemKey || 'custom',
+        language: lang,
+        query: customStatement.slice(0, 120),
+      });
+      setStarterTemplates(tplData.templates || []);
+    } catch {
+      // non-fatal
+    }
   };
 
   const handleErr = (err) => {
@@ -112,6 +165,7 @@ export default function ProblemSolverWorkspace({
         }),
       });
       setHints(data.hints || []);
+      setHintCitations(data.citations || []);
       setHintLevel((prev) => Math.min(3, prev + 1));
     } catch (err) {
       handleErr(err);
@@ -179,6 +233,48 @@ export default function ProblemSolverWorkspace({
         }),
       });
       setSwarmOutput(data);
+    } catch (err) {
+      handleErr(err);
+    } finally {
+      setLoadingAction('');
+    }
+  };
+
+  const handleSaveSubmissionMemory = async () => {
+    setLoadingAction('save');
+    setActionError('');
+    setSaveNotice('');
+    setNeedsAuth(false);
+    try {
+      await saveSubmissionMemoryRequest({
+        problemKey: selectedProblemKey || 'custom',
+        title: selectedProblemMeta?.title || selectedProblemKey || 'Custom Solution',
+        language,
+        code,
+        topics: selectedProblemMeta?.topics || [],
+        takeaway: analysis?.timeComplexity ? `Complexity ${analysis.timeComplexity}` : '',
+      });
+      setSaveNotice('Saved to your Past-Submissions RAG memory.');
+      setTimeout(() => setSaveNotice(''), 3000);
+    } catch (err) {
+      handleErr(err);
+    } finally {
+      setLoadingAction('');
+    }
+  };
+
+  const handleEditorialSlice = async () => {
+    if (!editorialText.trim()) return;
+    setLoadingAction('editorial');
+    setActionError('');
+    try {
+      const data = await sliceEditorialRequest({
+        problemKey: selectedProblemKey || 'custom',
+        code,
+        language,
+        editorialText,
+      });
+      setEditorialSlice(data.slice || null);
     } catch (err) {
       handleErr(err);
     } finally {
@@ -278,6 +374,45 @@ export default function ProblemSolverWorkspace({
             {constraintsText && (
               <div className="text-[11px] font-mono text-[var(--text-secondary)] pt-0.5">{constraintsText}</div>
             )}
+
+            {similarProblems.length > 0 && (
+              <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mr-1">
+                  <Compass className="w-3 h-3 text-[var(--primary-link)]" /> Similar:
+                </span>
+                {similarProblems.map((sp) => (
+                  <button
+                    key={sp.problem_key}
+                    type="button"
+                    onClick={() => handleSelectProblem(sp.problem_key)}
+                    className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] hover:border-[#80C9CB] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] transition-colors"
+                  >
+                    {sp.title} <span className="text-[var(--primary-link)]">({sp.progression})</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {pastSubmissions.length > 0 && (
+              <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1">
+                  <History className="w-3 h-3 text-[var(--primary-link)]" /> Past Solved Pattern Match
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {pastSubmissions.map((sub) => (
+                    <button
+                      key={sub.citationId || sub.id}
+                      type="button"
+                      onClick={() => setCode(sub.content)}
+                      title="Load past submission into editor"
+                      className="px-2.5 py-1 rounded-full bg-[#80C9CB]/15 border border-[#80C9CB]/40 text-[11px] text-[var(--primary-link)] font-medium hover:opacity-85"
+                    >
+                      Reuse: {sub.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {actionError && (
@@ -330,6 +465,28 @@ export default function ProblemSolverWorkspace({
                 </button>
                 <button
                   type="button"
+                  onClick={handleSaveSubmissionMemory}
+                  disabled={Boolean(loadingAction) || !code.trim()}
+                  title="Index this solution in private Past-Submissions RAG"
+                  className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] text-xs font-medium flex items-center gap-1 transition-colors"
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5 text-[var(--primary-link)]" />
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditorialOpen(!editorialOpen)}
+                  className={`px-3 py-1.5 rounded-full border text-xs font-medium flex items-center gap-1 transition-colors ${
+                    editorialOpen
+                      ? 'bg-[#80C9CB]/20 border-[#80C9CB] text-[var(--primary-link)]'
+                      : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border-[var(--border-subtle)]'
+                  }`}
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-[var(--primary-link)]" />
+                  Editorial
+                </button>
+                <button
+                  type="button"
                   onClick={handleSolveWithSwarm}
                   disabled={Boolean(loadingAction)}
                   className="px-3.5 py-1.5 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold flex items-center gap-1 hover:opacity-90 transition-opacity"
@@ -343,6 +500,53 @@ export default function ProblemSolverWorkspace({
                 </button>
               </div>
             </div>
+
+            {saveNotice && (
+              <div className="text-[11px] text-[var(--primary-link)] flex items-center gap-1 font-medium">
+                <Check className="w-3.5 h-3.5" /> {saveNotice}
+              </div>
+            )}
+
+            {starterTemplates.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="text-[var(--text-muted)] font-medium">Templates:</span>
+                {starterTemplates.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => setCode(tpl.code)}
+                    className="px-2.5 py-0.5 rounded-full bg-[var(--bg-elevated)] hover:border-[#80C9CB] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                  >
+                    + {tpl.title}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {editorialOpen && (
+              <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    Anti-Spoiler Editorial Slice — paste editorial to reveal only your missing step
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleEditorialSlice}
+                    disabled={Boolean(loadingAction) || editorialText.trim().length < 10}
+                    className="px-3 py-1 rounded-full bg-[#80C9CB] text-[#162122] text-[11px] font-semibold hover:opacity-90 shrink-0"
+                  >
+                    {loadingAction === 'editorial' ? 'Matching...' : 'Find Missing Step'}
+                  </button>
+                </div>
+                <textarea
+                  rows={2}
+                  value={editorialText}
+                  onChange={(e) => setEditorialText(e.target.value)}
+                  placeholder="Paste full editorial or tutorial notes here..."
+                  className="w-full p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[#80C9CB]"
+                />
+              </div>
+            )}
             <textarea
               rows={13}
               value={code}
@@ -364,6 +568,32 @@ export default function ProblemSolverWorkspace({
                   <li key={i}>{h}</li>
                 ))}
               </ol>
+              {hintCitations.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {hintCitations.slice(0, 4).map((c) => (
+                    <span
+                      key={c.citationId}
+                      className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--primary-link)]"
+                    >
+                      [{c.citationId}]
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {editorialSlice && (
+            <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs border-[#80C9CB]/60">
+              <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
+                <BookOpen className="w-4 h-4" /> Missing Step: {editorialSlice.matchedStepTitle}
+              </h3>
+              <p className="text-xs text-[var(--text-primary)] leading-relaxed">{editorialSlice.missingLemmaHint}</p>
+              {editorialSlice.nextMicroAction && (
+                <p className="text-[11px] text-[var(--text-secondary)]">
+                  Next check: {editorialSlice.nextMicroAction}
+                </p>
+              )}
             </div>
           )}
 
@@ -440,7 +670,7 @@ export default function ProblemSolverWorkspace({
             </div>
           )}
 
-          {!hints.length && !validation && !analysis && !swarmOutput && (
+          {!hints.length && !editorialSlice && !validation && !analysis && !swarmOutput && (
             <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] p-10 text-center text-xs text-[var(--text-muted)]">
               Choose Hint, Analyze, Validate, or Solve to inspect results.
             </div>

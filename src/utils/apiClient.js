@@ -187,3 +187,40 @@ export async function submitLearnerReviewRequest({ topic, quality = 4 }) {
     body: JSON.stringify({ topic, quality }),
   });
 }
+
+export async function syncGitHubRepoRequest({ repoUrl, branch = '', limit = 8 }) {
+  return apiJson('/api/v1/notes/github-sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repoUrl, branch, limit }),
+  });
+}
+
+export async function generateMicroQuizRequest(topic = '') {
+  return apiJson('/api/v1/knowledge/quiz', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ topic }),
+  });
+}
+
+export async function saveSubmissionMemoryRequest(payload) {
+  return apiJson('/api/v1/submissions/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchProblemTemplatesRequest({ problemKey, language = 'python', query = '' }) {
+  const params = new URLSearchParams({ language, q: query });
+  return apiJson(`/api/v1/problems/${encodeURIComponent(problemKey || 'custom')}/templates?${params.toString()}`);
+}
+
+export async function sliceEditorialRequest({ problemKey, code, language, editorialText }) {
+  return apiJson(`/api/v1/problems/${encodeURIComponent(problemKey || 'custom')}/editorial-slice`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, language, editorialText }),
+  });
+}

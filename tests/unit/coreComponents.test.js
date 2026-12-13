@@ -11,13 +11,15 @@ import { verifyCitations } from '../../prompts/schemas.js';
 import { buildAgentContext } from '../../prompts/contextBuilder.js';
 import { CircuitBreaker } from '../../prompts/llmHarness.js';
 import { ALLOWED_MCP_TOOLS, invokeMcpTool } from '../../backend/mcp-server.js';
-import { SwarmState } from '../../core/multiAgentGraph.js';
+import { SwarmState, detectCompareEntities } from '../../core/multiAgentGraph.js';
 import { AuthService, verifyJwtSignatureAndClaims } from '../../services/authService.js';
 import { evaluateInputGuardrail, applyOutputGuardrail } from '../../prompts/guardrails.js';
 import { processNextJob } from '../../ingestion/worker.js';
 import { classifyBugPatterns, computeNextSpacedReview, LearnerMemoryService } from '../../services/learnerMemoryService.js';
 import { cacheService, cosineSimilarity } from '../../services/cacheService.js';
 import { computeTriadCaseMetrics, runRagTriadEvaluation } from '../../eval/runEval.js';
+import { matchCuratedTemplates } from '../../services/templateLibrary.js';
+import { parseGitHubRepoUrl } from '../../ingestion/connectors/githubConnector.js';
 
 describe('Unit Tests: Core Platform Modules', () => {
   it('structureChunker preserves headings, pages, and parent-child relationships', () => {
@@ -328,5 +330,19 @@ describe('Unit Tests: Core Platform Modules', () => {
     const triadReport = await runRagTriadEvaluation({ offline: true, includeJudge: false, includeSandbox: false });
     assert.equal(triadReport.judgeMode, 'deterministic-only');
     assert.ok(triadReport.triadAverages.contextRelevance > 0);
+  });
+
+  it('detectCompareEntities, matchCuratedTemplates, and parseGitHubRepoUrl validate inputs cleanly', () => {
+    assert.deepEqual(detectCompareEntities('Dijkstra vs Bellman-Ford'), ['Dijkstra', 'Bellman-Ford']);
+    assert.deepEqual(detectCompareEntities('Compare BFS and DFS'), ['BFS', 'DFS']);
+    assert.deepEqual(detectCompareEntities('Explain QuickSort'), []);
+
+    const cppTpl = matchCuratedTemplates({ topics: ['graphs', 'dsu'], language: 'cpp', limit: 1 });
+    assert.equal(cppTpl.length, 1);
+    assert.ok(cppTpl[0].code.includes('struct DSU'));
+
+    const parsedGh = parseGitHubRepoUrl('https://github.com/kshitijx07/dsa-agent/tree/main');
+    assert.deepEqual(parsedGh, { owner: 'kshitijx07', repo: 'dsa-agent', branch: 'main' });
+    assert.throws(() => parseGitHubRepoUrl('https://localhost/owner/repo'), /github\.com/i);
   });
 });

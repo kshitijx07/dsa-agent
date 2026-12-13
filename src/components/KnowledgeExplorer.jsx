@@ -4,12 +4,19 @@ import {
   Lock,
   Trash2,
   MessageSquare,
+  GitBranch,
+  Zap,
+  CheckCircle2,
+  XCircle,
 } from 'lucide-react';
 import PinterestCard from './PinterestCard';
 import {
   listNotesRequest,
   uploadNoteRequest,
   deleteNoteRequest,
+  syncGitHubRepoRequest,
+  generateMicroQuizRequest,
+  submitLearnerReviewRequest,
 } from '../utils/apiClient';
 
 function readFileAsBase64(file) {
@@ -38,6 +45,17 @@ export default function KnowledgeExplorer({
   const [noteUploading, setNoteUploading] = useState(false);
   const [noteError, setNoteError] = useState('');
   const noteFileInputRef = useRef(null);
+
+  // GitHub Repo Connector State
+  const [ghOpen, setGhOpen] = useState(false);
+  const [ghUrl, setGhUrl] = useState('');
+  const [ghSyncing, setGhSyncing] = useState(false);
+
+  // RAG-Generated Micro-Quiz Drill State
+  const [quizTopic, setQuizTopic] = useState('');
+  const [quizData, setQuizData] = useState(null);
+  const [quizLoading, setQuizLoading] = useState(false);
+  const [quizAnswerIdx, setQuizAnswerIdx] = useState(null);
 
   const loadPersonalNotes = async () => {
     if (!user) {
@@ -92,6 +110,52 @@ export default function KnowledgeExplorer({
     }
   };
 
+  const handleSyncGitHubRepo = async (e) => {
+    e.preventDefault();
+    if (!ghUrl.trim()) return;
+    setGhSyncing(true);
+    setNoteError('');
+    try {
+      await syncGitHubRepoRequest({ repoUrl: ghUrl.trim(), limit: 8 });
+      setGhUrl('');
+      setGhOpen(false);
+      await loadPersonalNotes();
+    } catch (err) {
+      setNoteError(err.message || 'GitHub repository sync failed.');
+    } finally {
+      setGhSyncing(false);
+    }
+  };
+
+  const handleGenerateMicroQuiz = async () => {
+    setQuizLoading(true);
+    setQuizAnswerIdx(null);
+    setNoteError('');
+    try {
+      const res = await generateMicroQuizRequest(quizTopic.trim());
+      setQuizData(res.quiz || null);
+    } catch (err) {
+      setNoteError(err.message || 'Could not generate quiz drill.');
+    } finally {
+      setQuizLoading(false);
+    }
+  };
+
+  const handleSelectQuizOption = async (optIdx) => {
+    if (quizAnswerIdx !== null || !quizData) return;
+    setQuizAnswerIdx(optIdx);
+    if (user && quizData.topic) {
+      try {
+        await submitLearnerReviewRequest({
+          topic: quizData.topic,
+          quality: optIdx === quizData.correctIndex ? 5 : 2,
+        });
+      } catch {
+        // non-fatal
+      }
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-[var(--text-primary)]">
       {/* User-Scoped Bring Your Own Notes (Private RAG) */}
@@ -104,7 +168,15 @@ export default function KnowledgeExplorer({
           </div>
 
           {user ? (
-            <div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setGhOpen(!ghOpen)}
+                className="px-3.5 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[#80C9CB] text-xs font-medium inline-flex items-center gap-1.5"
+              >
+                <GitBranch className="w-3.5 h-3.5 text-[var(--primary-link)]" />
+                GitHub Repo
+              </button>
               <input
                 ref={noteFileInputRef}
                 type="file"
@@ -134,6 +206,26 @@ export default function KnowledgeExplorer({
             )
           )}
         </div>
+
+        {ghOpen && user && (
+          <form onSubmit={handleSyncGitHubRepo} className="flex flex-col sm:flex-row gap-2 pt-1">
+            <input
+              type="url"
+              required
+              value={ghUrl}
+              onChange={(e) => setGhUrl(e.target.value)}
+              placeholder="https://github.com/username/dsa-solutions"
+              className="flex-1 px-3.5 py-2 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[#80C9CB]"
+            />
+            <button
+              type="submit"
+              disabled={ghSyncing}
+              className="px-4 py-2 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold hover:opacity-90 shrink-0"
+            >
+              {ghSyncing ? 'Syncing...' : 'Sync Public Repo'}
+            </button>
+          </form>
+        )}
 
         {noteError && (
           <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-300">
@@ -182,6 +274,82 @@ export default function KnowledgeExplorer({
                 </div>
               </div>
             ))}
+          </div>
+        )}
+      </div>
+
+      {/* Spaced-Repetition RAG Micro-Quiz & Bug-Hunt Drill */}
+      <div className="surface-card rounded-2xl p-5 space-y-3 shadow-2xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Zap className="w-4 h-4 text-[var(--primary-link)]" />
+            <span className="text-sm font-semibold">Daily RAG Drill</span>
+            <span className="text-[11px] text-[var(--text-muted)]">Spaced-repetition quiz from indexed docs</span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={quizTopic}
+              onChange={(e) => setQuizTopic(e.target.value)}
+              placeholder="Auto (due topic) or enter e.g. graphs..."
+              className="px-3.5 py-1.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs w-56 focus:outline-none focus:border-[#80C9CB]"
+            />
+            <button
+              type="button"
+              onClick={handleGenerateMicroQuiz}
+              disabled={quizLoading}
+              className="px-4 py-1.5 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold hover:opacity-90 shrink-0"
+            >
+              {quizLoading ? 'Generating...' : 'Generate Drill'}
+            </button>
+          </div>
+        </div>
+
+        {quizData && (
+          <div className="p-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-3">
+            <div className="flex items-center justify-between text-[11px] font-mono text-[var(--primary-link)]">
+              <span>Topic: {quizData.topic}</span>
+              <span>{quizData.questionType === 'bug_hunt' ? 'Bug Hunt' : 'Concept Check'}</span>
+            </div>
+            <div className="text-xs font-medium text-[var(--text-primary)]">{quizData.prompt}</div>
+
+            {quizData.codeSnippet && (
+              <pre className="p-3 rounded-xl bg-[var(--code-bg)] border border-[var(--border-subtle)] text-xs font-mono text-[#EEF2F2] overflow-x-auto">
+                {quizData.codeSnippet}
+              </pre>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {(quizData.options || []).map((opt, idx) => {
+                const answered = quizAnswerIdx !== null;
+                const isCorrect = idx === quizData.correctIndex;
+                const isPicked = idx === quizAnswerIdx;
+                let cls = 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[#80C9CB]';
+                if (answered && isCorrect) cls = 'bg-emerald-500/15 border-emerald-500 text-emerald-600 dark:text-emerald-300';
+                else if (answered && isPicked && !isCorrect) cls = 'bg-rose-500/15 border-rose-500 text-rose-600 dark:text-rose-300';
+
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={answered}
+                    onClick={() => handleSelectQuizOption(idx)}
+                    className={`p-2.5 rounded-xl border text-left text-xs transition-colors flex items-center justify-between gap-2 ${cls}`}
+                  >
+                    <span>{opt}</span>
+                    {answered && isCorrect && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                    {answered && isPicked && !isCorrect && <XCircle className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+
+            {quizAnswerIdx !== null && (
+              <div className="text-xs text-[var(--text-secondary)] pt-1 border-t border-[var(--border-subtle)]">
+                {quizData.explanation}
+              </div>
+            )}
           </div>
         )}
       </div>

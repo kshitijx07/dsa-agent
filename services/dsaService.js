@@ -6,19 +6,21 @@ import { createJobQueue } from '../ingestion/queue/jobQueue.js';
 import { runIngestionForSource } from '../ingestion/pipeline.js';
 import { chunkStructuredDocument } from '../ingestion/chunkers/structureChunker.js';
 import { chunkCodeDocument } from '../ingestion/chunkers/codeChunker.js';
+import { GitHubRepoConnector } from '../ingestion/connectors/githubConnector.js';
 import { redactPII } from '../core/utils/piiRedactor.js';
 import { createMultiAgentSwarm } from '../core/multiAgentGraph.js';
 import { defaultCheckpointer } from '../core/pgCheckpointer.js';
 import { defaultLlmHarness } from '../prompts/llmHarness.js';
 import { getPromptTemplate } from '../prompts/templates/index.js';
-import { wrapUntrustedBlock } from '../prompts/contextBuilder.js';
+import { wrapUntrustedBlock, neutralizePromptInjection } from '../prompts/contextBuilder.js';
 import { evaluateInputGuardrail, scrubSensitiveOutput } from '../prompts/guardrails.js';
-import { CodeAnalysisSchema, ProblemSolutionSchema } from '../prompts/schemas.js';
+import { CodeAnalysisSchema, ProblemSolutionSchema, MicroQuizSchema, EditorialSliceSchema } from '../prompts/schemas.js';
 import { executeInSandbox } from '../execution/sandboxRunner.js';
 import { getLanguageAdapter, ALLOWED_LANGUAGES } from '../execution/languages.js';
 import { cacheService, cosineSimilarity } from './cacheService.js';
 import { metricsService } from './metricsService.js';
 import { learnerMemoryService, classifyBugPatterns } from './learnerMemoryService.js';
+import { matchCuratedTemplates } from './templateLibrary.js';
 
 export class DsaApplicationService {
   constructor(deps = {}) {
@@ -367,6 +369,137 @@ export class DsaApplicationService {
     return payload;
   }
 
+  async _indexPrivateDocument({
+    userId,
+    sourceKey,
+    sourceName,
+    sourceType = 'markdown',
+    connectorType = 'upload',
+    uri,
+    externalId,
+    title,
+    docType = 'note',
+    language = 'agnostic',
+    topics = ['personal-notes'],
+    sourceUrl = null,
+    rawText,
+    pages = null,
+    metadata = {},
+  }) {
+    const cleanText = redactPII(String(rawText || '')).trim();
+    if (!cleanText) {
+      throw Object.assign(new Error('Document contains no readable text content.'), { statusCode: 400 });
+    }
+    const contentHash = sha256(cleanText);
+    const isCode = docType === 'code' || docType === 'submission';
+
+    const chunkResult = isCode
+      ? chunkCodeDocument({
+          documentKey: `private:${externalId}`,
+          code: cleanText,
+          language,
+          title,
+        })
+      : chunkStructuredDocument({
+          documentKey: `private:${externalId}`,
+          pages,
+          rawText: cleanText,
+          docType,
+        });
+
+    const texts = chunkResult.childChunks.map((c) => c.content);
+    let vectors = [];
+    let embMeta = this.embeddingProvider.getMetadata();
+    try {
+      vectors = texts.length > 0 ? await this.embeddingProvider.embedDocuments(texts) : [];
+    } catch {
+      vectors = await this.localEmbedFallback.embedDocuments(texts);
+      embMeta = this.localEmbedFallback.getMetadata();
+    }
+
+    const enrichedChunks = chunkResult.childChunks.map((chunk, idx) => ({
+      ...chunk,
+      embeddingModel: embMeta.modelName,
+      embeddingModelVersion: embMeta.modelVersion,
+      embedding: vectors[idx],
+    }));
+
+    let documentId = externalId;
+    let persisted = 'memory';
+    try {
+      const sourceRow = await this.vectorStore.ensureSource({
+        sourceKey,
+        name: sourceName,
+        sourceType,
+        connectorType,
+        uri,
+        license: 'private-user-note',
+        attribution: title,
+      });
+
+      const upsertRes = await this.vectorStore.upsertDocumentWithChunks({
+        sourceId: sourceRow.id,
+        externalId,
+        title,
+        docType,
+        contentHash,
+        language,
+        topics,
+        sourceUrl,
+        ownerUserId: userId,
+        visibility: 'private',
+        metadata,
+        parentSections: chunkResult.parentSections,
+        chunks: enrichedChunks,
+      });
+      documentId = upsertRes.documentId;
+      persisted = 'pgvector';
+    } catch {
+      // Offline in-memory fallback
+    }
+
+    const parentMap = new Map((chunkResult.parentSections || []).map((s) => [s.sectionKey, s.content]));
+    const memDoc = {
+      id: String(documentId),
+      externalId,
+      title,
+      docType,
+      language,
+      topics,
+      sourceUrl,
+      visibility: 'private',
+      ownerUserId: userId,
+      chunkCount: enrichedChunks.length,
+      createdAt: new Date().toISOString(),
+      chunks: enrichedChunks.map((c) => ({
+        ...c,
+        id: `${documentId}:${c.chunkKey}`,
+        parentContent: c.parentSectionKey ? parentMap.get(c.parentSectionKey) || null : null,
+      })),
+    };
+
+    const existing = (this.privateNotesByUser.get(userId) || []).filter((d) => d.externalId !== externalId);
+    existing.unshift(memDoc);
+    this.privateNotesByUser.set(userId, existing);
+    metricsService.inc('privateNotesIndexed');
+
+    return {
+      note: {
+        id: memDoc.id,
+        externalId,
+        title,
+        docType,
+        language,
+        topics,
+        sourceUrl,
+        visibility: 'private',
+        chunkCount: memDoc.chunkCount,
+        createdAt: memDoc.createdAt,
+      },
+      persisted,
+    };
+  }
+
   async uploadPersonalNote({
     userId,
     title = '',
@@ -398,121 +531,112 @@ export class DsaApplicationService {
       }
     }
 
-    const cleanText = redactPII(extractedText).trim();
-    if (!cleanText) {
-      throw Object.assign(new Error('Uploaded note contains no readable text content.'), { statusCode: 400 });
-    }
-
     const codeExtToLang = { cpp: 'cpp', cc: 'cpp', h: 'cpp', py: 'python', java: 'java', js: 'javascript', ts: 'javascript' };
     const inferredLang = codeExtToLang[ext] || language || 'agnostic';
     const isCode = Boolean(codeExtToLang[ext]);
-    const externalId = `note-${userId}-${sha256(`${safeFileName}:${cleanText.slice(0, 200)}`).slice(0, 12)}`;
-    const contentHash = sha256(cleanText);
+    const externalId = `note-${userId}-${sha256(`${safeFileName}:${extractedText.slice(0, 200)}`).slice(0, 12)}`;
     const docTitle = title.trim() || safeFileName;
 
-    const chunkResult = isCode
-      ? chunkCodeDocument({
-          documentKey: `private:${externalId}`,
-          code: cleanText,
-          language: inferredLang,
-          title: docTitle,
-        })
-      : chunkStructuredDocument({
-          documentKey: `private:${externalId}`,
-          pages,
-          rawText: cleanText,
-          docType: ext === 'pdf' ? 'textbook' : 'note',
-        });
-
-    const texts = chunkResult.childChunks.map((c) => c.content);
-    let vectors = [];
-    let embMeta = this.embeddingProvider.getMetadata();
-    try {
-      vectors = texts.length > 0 ? await this.embeddingProvider.embedDocuments(texts) : [];
-    } catch {
-      vectors = await this.localEmbedFallback.embedDocuments(texts);
-      embMeta = this.localEmbedFallback.getMetadata();
-    }
-
-    const enrichedChunks = chunkResult.childChunks.map((chunk, idx) => ({
-      ...chunk,
-      embeddingModel: embMeta.modelName,
-      embeddingModelVersion: embMeta.modelVersion,
-      embedding: vectors[idx],
-    }));
-
-    let documentId = externalId;
-    let persisted = 'memory';
-    try {
-      const sourceRow = await this.vectorStore.ensureSource({
-        sourceKey: `user-notes-${userId}`,
-        name: `Personal Notes (${userId})`,
-        sourceType: isCode ? 'markdown' : ext === 'pdf' ? 'pdf' : 'markdown',
-        connectorType: 'upload',
-        uri: `private://users/${userId}/${safeFileName}`,
-        license: 'private-user-note',
-        attribution: docTitle,
-      });
-
-      const upsertRes = await this.vectorStore.upsertDocumentWithChunks({
-        sourceId: sourceRow.id,
-        externalId,
-        title: docTitle,
-        docType: isCode ? 'code' : 'note',
-        contentHash,
-        language: inferredLang,
-        topics: topics.length > 0 ? topics : ['personal-notes'],
-        ownerUserId: userId,
-        visibility: 'private',
-        metadata: { fileName: safeFileName, uploadedBy: userId },
-        parentSections: chunkResult.parentSections,
-        chunks: enrichedChunks,
-      });
-      documentId = upsertRes.documentId;
-      persisted = 'pgvector';
-    } catch {
-      // Keep cleanly in tenant-scoped in-memory store when DB is offline
-    }
-
-    const parentMap = new Map((chunkResult.parentSections || []).map((s) => [s.sectionKey, s.content]));
-    const memDoc = {
-      id: String(documentId),
+    const res = await this._indexPrivateDocument({
+      userId,
+      sourceKey: `user-notes-${userId}`,
+      sourceName: `Personal Notes (${userId})`,
+      sourceType: isCode ? 'markdown' : ext === 'pdf' ? 'pdf' : 'markdown',
+      connectorType: 'upload',
+      uri: `private://users/${userId}/${safeFileName}`,
       externalId,
       title: docTitle,
       docType: isCode ? 'code' : 'note',
       language: inferredLang,
       topics: topics.length > 0 ? topics : ['personal-notes'],
-      visibility: 'private',
-      ownerUserId: userId,
-      chunkCount: enrichedChunks.length,
-      createdAt: new Date().toISOString(),
-      chunks: enrichedChunks.map((c) => ({
-        ...c,
-        id: `${documentId}:${c.chunkKey}`,
-        parentContent: c.parentSectionKey ? parentMap.get(c.parentSectionKey) || null : null,
-      })),
-    };
+      rawText: extractedText,
+      pages,
+      metadata: { fileName: safeFileName, uploadedBy: userId },
+    });
+    return { ...res, traceId };
+  }
 
-    const existing = (this.privateNotesByUser.get(userId) || []).filter((d) => d.externalId !== externalId);
-    existing.unshift(memDoc);
-    this.privateNotesByUser.set(userId, existing);
-    metricsService.inc('privateNotesIndexed');
+  /**
+   * 1. Past-Submissions Memory RAG: indexes solved/corrected code + key insight per user.
+   */
+  async saveSubmissionMemory({
+    userId,
+    problemKey = 'custom',
+    title = '',
+    language = 'python',
+    code = '',
+    takeaway = '',
+    topics = [],
+    executionStatus = 'manual_save',
+    traceId = `sub-${Date.now()}`,
+  }) {
+    if (!userId || userId === 'anonymous') {
+      throw Object.assign(new Error('Authentication required to save past submissions.'), { statusCode: 401 });
+    }
+    const cleanCode = String(code || '').trim();
+    if (!cleanCode) {
+      throw Object.assign(new Error('Submission code is required.'), { statusCode: 400 });
+    }
+    const adapterLang = getLanguageAdapter(language).id;
+    const labelTitle = title.trim() || problemKey || 'DSA Solution';
+    const fullText = [
+      `// Past Solved Submission: ${labelTitle} (${problemKey}) [${adapterLang}]`,
+      `// Status: ${executionStatus}${takeaway ? ` | Takeaway: ${takeaway}` : ''}`,
+      cleanCode,
+    ].join('\n');
 
-    return {
-      note: {
-        id: memDoc.id,
-        externalId,
-        title: docTitle,
-        docType: memDoc.docType,
-        language: inferredLang,
-        topics: memDoc.topics,
-        visibility: 'private',
-        chunkCount: memDoc.chunkCount,
-        createdAt: memDoc.createdAt,
-      },
-      persisted,
-      traceId,
-    };
+    const externalId = `sub-${userId}-${String(problemKey || 'custom').slice(0, 40)}-${adapterLang}`;
+    const res = await this._indexPrivateDocument({
+      userId,
+      sourceKey: `user-submissions-${userId}`,
+      sourceName: `Past Submissions (${userId})`,
+      sourceType: 'markdown',
+      connectorType: 'submission',
+      uri: `private://submissions/${userId}/${problemKey}/${adapterLang}`,
+      externalId,
+      title: `Solved: ${labelTitle} (${adapterLang})`,
+      docType: 'submission',
+      language: adapterLang,
+      topics: topics?.length ? topics : ['submission'],
+      rawText: fullText,
+      metadata: { problemKey, executionStatus, takeaway },
+    });
+    return { ...res, traceId };
+  }
+
+  /**
+   * 7. GitHub Solution Repo Connector ("Chat with My DSA Repo"): indexes public GitHub DSA files privately for user.
+   */
+  async syncGitHubRepoNotes({ userId, repoUrl, branch = '', limit = 8, fetchFn = null, traceId = `gh-${Date.now()}` }) {
+    if (!userId || userId === 'anonymous') {
+      throw Object.assign(new Error('Authentication required to sync a GitHub repository.'), { statusCode: 401 });
+    }
+    const connector = new GitHubRepoConnector(
+      { uri: repoUrl, branch, limit },
+      fetchFn ? { fetchFn } : {}
+    );
+    const docs = await connector.fetchDocuments();
+    const indexed = [];
+    for (const d of docs) {
+      const res = await this._indexPrivateDocument({
+        userId,
+        sourceKey: `user-github-${userId}`,
+        sourceName: `GitHub Repo (${userId})`,
+        sourceType: 'github',
+        connectorType: 'github',
+        uri: d.sourceUrl || repoUrl,
+        externalId: d.externalId,
+        title: d.title,
+        docType: d.docType,
+        language: d.language,
+        topics: d.topics,
+        sourceUrl: d.sourceUrl,
+        rawText: d.rawText,
+        metadata: d.metadata,
+      });
+      indexed.push(res.note);
+    }
+    return { syncedCount: indexed.length, notes: indexed, traceId };
   }
 
   async listPersonalNotes(userId) {
@@ -593,23 +717,149 @@ export class DsaApplicationService {
     return res.rows;
   }
 
-  async getProblemContext({ problemKey }) {
+  /**
+   * 2. "Problems Like This" Similarity Recommender with difficulty progression ordering.
+   */
+  async findSimilarProblems({ problemKey, targetStatement = '', topics = [], difficulty = 'medium', limit = 3 }) {
+    const rankMap = { easy: 1, medium: 2, hard: 3 };
+    const currentRank = rankMap[String(difficulty || 'medium').toLowerCase()] || 2;
+    const queryText = `${targetStatement} ${(topics || []).join(' ')}`.trim() || problemKey;
+    const queryVec = await this._embedQuerySafe(queryText);
+
+    try {
+      const res = await pgQuery(
+        `SELECT problem_key, title, source_platform, source_url, difficulty, rating, topics, statement, statement_embedding
+         FROM dsa_problems
+         WHERE problem_key <> $1
+         LIMIT 50`,
+        [problemKey]
+      );
+      const candidates = res.rows || [];
+      const scored = [];
+      for (const p of candidates) {
+        let pVec = null;
+        if (typeof p.statement_embedding === 'string' && p.statement_embedding.startsWith('[')) {
+          try {
+            pVec = p.statement_embedding.slice(1, -1).split(',').map(Number);
+          } catch {
+            pVec = null;
+          }
+        } else if (Array.isArray(p.statement_embedding)) {
+          pVec = p.statement_embedding;
+        }
+        if (!pVec || pVec.length !== queryVec.length) {
+          pVec = await this._embedQuerySafe(`${p.title} ${(p.topics || []).join(' ')} ${p.statement || ''}`);
+          pgQuery('UPDATE dsa_problems SET statement_embedding = $2::vector WHERE problem_key = $1', [
+            p.problem_key,
+            `[${pVec.join(',')}]`,
+          ]).catch(() => {});
+        }
+        const semSim = cosineSimilarity(queryVec, pVec);
+        const sharedTopics = (p.topics || []).filter((t) => (topics || []).includes(t)).length;
+        const pRank = rankMap[String(p.difficulty || 'medium').toLowerCase()] || 2;
+        const stepUpBoost = pRank >= currentRank && pRank <= currentRank + 1 ? 0.06 : 0;
+        const totalScore = semSim + sharedTopics * 0.08 + stepUpBoost;
+        scored.push({
+          problem_key: p.problem_key,
+          title: p.title,
+          difficulty: p.difficulty,
+          source_platform: p.source_platform,
+          source_url: p.source_url,
+          topics: p.topics || [],
+          similarity: Number(Math.min(0.99, totalScore).toFixed(3)),
+          progression: pRank > currentRank ? 'step-up' : pRank === currentRank ? 'peer' : 'warm-up',
+        });
+      }
+      return scored.sort((a, b) => b.similarity - a.similarity).slice(0, Number(limit));
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * 4. Contextual Starter Templates ("Starter Snippets for This Problem"): searches RAG code chunks first + curated fallback.
+   */
+  async getStarterTemplates({ problemKey = '', query = '', topics = [], language = 'python', userId = 'anonymous', limit = 2 } = {}) {
+    const adapterLang = getLanguageAdapter(language).id;
+    const searchText = `${query} ${(topics || []).join(' ')} ${problemKey}`.trim() || 'algorithm template';
+    const ragTemplates = [];
+
+    try {
+      const qVec = await this._embedQuerySafe(searchText);
+      const privCode = this._searchPrivateMemoryNotes({ userId, queryVector: qVec, topK: 4 }).filter(
+        (m) => (m.docType === 'code' || m.docType === 'submission') && (m.language === adapterLang || m.language === 'agnostic')
+      );
+      for (const hit of privCode) {
+        ragTemplates.push({
+          id: hit.citationId,
+          title: hit.title,
+          language: hit.language,
+          source: hit.docType === 'submission' ? 'past-submission' : 'private-rag-code',
+          code: hit.content,
+        });
+      }
+      const ragRes = await this.queryKnowledgeBase({
+        query: searchText,
+        topK: 4,
+        filters: { userId, docType: 'code', language: adapterLang },
+      });
+      for (const m of ragRes.matches || []) {
+        if (!ragTemplates.some((t) => t.id === m.citationId)) {
+          ragTemplates.push({
+            id: m.citationId,
+            title: m.title,
+            language: m.language || adapterLang,
+            source: 'rag-code-chunk',
+            code: m.content,
+          });
+        }
+      }
+    } catch {
+      // Non-fatal fallback to curated snippets
+    }
+
+    const curated = matchCuratedTemplates({ topics, query: searchText, language: adapterLang, limit });
+    return [...ragTemplates.slice(0, limit), ...curated].slice(0, Math.max(limit, 3));
+  }
+
+  async getProblemContext({ problemKey, userId = 'anonymous', language = 'python' }) {
     const probRes = await pgQuery('SELECT * FROM dsa_problems WHERE problem_key = $1', [problemKey]);
     const problem = probRes.rows[0] || null;
     if (!problem) {
       throw new Error(`Problem not found: ${problemKey}`);
     }
 
-    let ragMatches = [];
-    try {
-      const searchText = `${problem.title} ${(problem.topics || []).join(' ')}`;
-      const rag = await this.queryKnowledgeBase({ query: searchText, topK: 4 });
-      ragMatches = rag.matches;
-    } catch {
-      ragMatches = [];
-    }
+    const searchText = `${problem.title} ${(problem.topics || []).join(' ')} ${problem.statement || ''}`.slice(0, 400);
+    const [ragMatches, similarProblems, pastSubmissions, starterTemplates] = await Promise.all([
+      this.queryKnowledgeBase({ query: searchText, topK: 4, userId }).then((r) => r.matches).catch(() => []),
+      this.findSimilarProblems({
+        problemKey: problem.problem_key,
+        targetStatement: problem.statement || problem.title,
+        topics: problem.topics || [],
+        difficulty: problem.difficulty,
+        limit: 3,
+      }),
+      userId && userId !== 'anonymous'
+        ? this.queryKnowledgeBase({
+            query: searchText,
+            topK: 2,
+            userId,
+            filters: { userId, docType: 'submission' },
+          })
+            .then((r) => (r.matches || []).filter((m) => m.docType === 'submission' || m.citationId?.startsWith('note:sub-')))
+            .catch(() => [])
+        : Promise.resolve([]),
+      this.getStarterTemplates({
+        problemKey: problem.problem_key,
+        query: searchText,
+        topics: problem.topics || [],
+        language,
+        userId,
+        limit: 2,
+      }),
+    ]);
 
-    return { problem, relatedKnowledge: ragMatches };
+    return { problem, relatedKnowledge: ragMatches, similarProblems, pastSubmissions, starterTemplates };
   }
 
   async analyzeCode({ codeOrDescription, language = 'python', traceId = `ana-${Date.now()}` }) {
@@ -640,29 +890,60 @@ export class DsaApplicationService {
     };
   }
 
-  async generateProgressiveHints({ problemStatement = '', problemKey = null, hintLevel = 1, language = 'python', traceId = `hint-${Date.now()}` }) {
+  /**
+   * 3. RAG-Grounded Progressive Hints: retrieves relevant chunks from pgvector/notes even for new imported problems.
+   */
+  async generateProgressiveHints({ problemStatement = '', problemKey = null, hintLevel = 1, language = 'python', userId = 'anonymous', traceId = `hint-${Date.now()}` }) {
     if (problemStatement) {
       const guard = evaluateInputGuardrail({ query: problemStatement });
       if (!guard.allowed) {
         throw Object.assign(new Error(guard.safeMessage), { statusCode: 400 });
       }
     }
+
+    let problemMeta = null;
     if (problemKey) {
-      const probRes = await pgQuery('SELECT title, hints, topics, constraints_text FROM dsa_problems WHERE problem_key = $1', [problemKey]);
-      if (probRes.rows[0]?.hints?.length) {
-        const allHints = probRes.rows[0].hints;
-        const clamped = Math.max(1, Math.min(allHints.length, Number(hintLevel)));
-        return {
-          problemKey,
-          title: probRes.rows[0].title,
-          hintLevel: clamped,
-          totalHints: allHints.length,
-          hints: allHints.slice(0, clamped),
-          source: 'curated-catalog',
-          traceId,
-        };
+      try {
+        const probRes = await pgQuery('SELECT title, hints, topics, constraints_text, statement FROM dsa_problems WHERE problem_key = $1', [problemKey]);
+        problemMeta = probRes.rows[0] || null;
+      } catch {
+        problemMeta = null;
       }
     }
+
+    const searchQuery = [problemMeta?.title, ...(problemMeta?.topics || []), problemStatement].filter(Boolean).join(' ').slice(0, 350);
+    let ragMatches = [];
+    try {
+      const rag = await this.queryKnowledgeBase({ query: searchQuery || 'algorithm optimization pattern', topK: 4, userId });
+      ragMatches = rag.matches || [];
+    } catch {
+      ragMatches = [];
+    }
+
+    const citations = ragMatches.map((m) => ({
+      citationId: m.citationId,
+      title: m.title,
+      heading: m.heading,
+    }));
+
+    if (problemMeta?.hints?.length) {
+      const allHints = problemMeta.hints;
+      const clamped = Math.max(1, Math.min(allHints.length, Number(hintLevel)));
+      return {
+        problemKey,
+        title: problemMeta.title,
+        hintLevel: clamped,
+        totalHints: allHints.length,
+        hints: allHints.slice(0, clamped),
+        citations,
+        source: citations.length > 0 ? 'curated-catalog+rag' : 'curated-catalog',
+        traceId,
+      };
+    }
+
+    const ragContext = ragMatches
+      .map((m) => `[${m.citationId}] (${m.title})\n${wrapUntrustedBlock('retrieved_chunk', m.content)}`)
+      .join('\n\n');
 
     const tpl = getPromptTemplate('problem_solver');
     const res = await this.llmHarness.generateStructured({
@@ -671,7 +952,14 @@ export class DsaApplicationService {
           role: 'user',
           parts: [
             {
-              text: `Generate 3 progressive hints (do NOT only give final code) for:\n${wrapUntrustedBlock('problem', problemStatement)}\nLanguage: ${language}`,
+              text: [
+                `Generate 3 progressive RAG-grounded hints (do NOT give full code) for:`,
+                wrapUntrustedBlock('problem', problemStatement || problemMeta?.statement || ''),
+                `Language: ${language}`,
+                ragContext ? `Retrieved Knowledge (cite inline as [ID]):\n${ragContext}` : '',
+              ]
+                .filter(Boolean)
+                .join('\n\n'),
             },
           ],
         },
@@ -680,6 +968,13 @@ export class DsaApplicationService {
       schema: ProblemSolutionSchema,
       maxOutputTokens: 800,
       traceId,
+      fallbackValue: {
+        recognizedPatterns: problemMeta?.topics || [],
+        progressiveHints:
+          ragMatches.length > 0
+            ? ragMatches.slice(0, 3).map((m) => `Apply ${m.heading || m.title} [${m.citationId}]: ${String(m.content || '').slice(0, 140)}...`)
+            : ['Identify the brute-force bottleneck first, then look for a sorted/hash/window invariant.'],
+      },
     });
 
     const hints = res.data.progressiveHints || [];
@@ -690,12 +985,136 @@ export class DsaApplicationService {
       totalHints: hints.length,
       hints: hints.slice(0, clamped),
       recognizedPatterns: res.data.recognizedPatterns,
-      source: 'llm-generated',
+      citations,
+      source: ragMatches.length > 0 ? 'rag-grounded' : 'llm-generated',
       traceId,
     };
   }
 
-  async validateSolution({ code, language = 'python', problemKey = null, testCases = null, execute = true, traceId = `val-${Date.now()}` }) {
+  /**
+   * 6. RAG-Generated Micro-Quizzes & Bug-Hunt Drills driven by spaced repetition.
+   */
+  async generateMicroQuiz({ userId = 'anonymous', topic = '', traceId = `quiz-${Date.now()}` } = {}) {
+    let targetTopic = String(topic || '').trim();
+    if (!targetTopic && userId && userId !== 'anonymous') {
+      const profile = await this.learnerMemory.getLearnerProfile(userId);
+      targetTopic = profile.dueReviews?.[0]?.topic || profile.weakTopics?.[0]?.topic || '';
+    }
+    if (!targetTopic) targetTopic = 'Binary Search Tree complexity';
+
+    const rag = await this.queryKnowledgeBase({ query: targetTopic, topK: 4, userId }).catch(() => ({ matches: [] }));
+    const matches = rag.matches || [];
+    const topMatch = matches[0];
+    const citeIds = matches.slice(0, 3).map((m) => m.citationId);
+
+    const deterministicFallback = {
+      topic: targetTopic,
+      questionType: 'conceptual_mcq',
+      prompt: topMatch
+        ? `Based on ${topMatch.heading || topMatch.title}, which statement best describes the key invariant or complexity for ${targetTopic}?`
+        : `Which complexity / invariant practice prevents silent failures in ${targetTopic}?`,
+      codeSnippet: '',
+      options: [
+        topMatch ? String(topMatch.content || '').slice(0, 110) : 'Validate empty input, integer overflow bounds, and loop termination.',
+        'Always sort the input twice in O(N^2 log N) before scanning.',
+        'Ignore base cases since dynamic memory scales automatically.',
+        'Use unbounded recursion without a visited set on cyclic graphs.',
+      ],
+      correctIndex: 0,
+      explanation: topMatch
+        ? `Grounded in [${topMatch.citationId}]: ${String(topMatch.content || '').slice(0, 220)}`
+        : 'Checking boundary constraints, visited sets, and complexity prevents TLE and edge-case WA.',
+      citationIds: citeIds,
+    };
+
+    const tpl = getPromptTemplate('micro_quiz_generator');
+    const contextText = matches
+      .map((m) => `[${m.citationId}] (${m.title})\n${wrapUntrustedBlock('retrieved_chunk', m.content)}`)
+      .join('\n\n');
+
+    const res = await this.llmHarness.generateStructured({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `Topic: ${targetTopic}\n\nRetrieved Context:\n${contextText || 'General DSA principles'}`,
+            },
+          ],
+        },
+      ],
+      systemInstruction: tpl.system,
+      schema: MicroQuizSchema,
+      maxOutputTokens: 650,
+      traceId,
+      fallbackValue: deterministicFallback,
+    });
+
+    return { quiz: res.data, citations: matches.slice(0, 3), traceId };
+  }
+
+  /**
+   * 8. Anti-Spoiler Editorial-Slice RAG: retrieves only the missing lemma matching user's code.
+   */
+  async sliceEditorialHint({ problemKey = null, code = '', language = 'python', editorialText = '', traceId = `ed-${Date.now()}` }) {
+    const cleanEditorial = redactPII(String(editorialText || '')).trim();
+    if (!cleanEditorial) {
+      throw Object.assign(new Error('Editorial text is required.'), { statusCode: 400 });
+    }
+    const guard = evaluateInputGuardrail({ query: 'editorial hint slice', submittedCode: code });
+    if (!guard.allowed) {
+      throw Object.assign(new Error(guard.safeMessage), { statusCode: 400 });
+    }
+
+    const { childChunks } = chunkStructuredDocument({
+      documentKey: `editorial:${problemKey || 'custom'}`,
+      rawText: cleanEditorial,
+      maxChildTokens: 160,
+    });
+    const chunkVecs = await this.localEmbedFallback.embedDocuments(childChunks.map((c) => c.content));
+    const probeText = `${problemKey || ''} ${language} ${String(code || '').slice(0, 800)}`;
+    const probeVec = await this.localEmbedFallback.embedQuery(probeText);
+
+    const ranked = childChunks
+      .map((chunk, i) => ({
+        ...chunk,
+        similarity: cosineSimilarity(probeVec, chunkVecs[i]),
+      }))
+      .sort((a, b) => b.similarity - a.similarity)
+      .slice(0, 2);
+
+    const topExcerpt = ranked.map((r) => r.content).join('\n---\n').slice(0, 500);
+    const tpl = getPromptTemplate('editorial_slicer');
+    const res = await this.llmHarness.generateStructured({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: [
+                `User's current ${language} code:\n${wrapUntrustedBlock('code', code || '// No code yet')}`,
+                `Top matched editorial slices (do NOT reveal full code):\n${wrapUntrustedBlock('retrieved_chunk', topExcerpt)}`,
+              ].join('\n\n'),
+            },
+          ],
+        },
+      ],
+      systemInstruction: tpl.system,
+      schema: EditorialSliceSchema,
+      maxOutputTokens: 450,
+      traceId,
+      fallbackValue: {
+        matchedStepTitle: ranked[0]?.metadata?.heading || 'Relevant Editorial Step',
+        missingLemmaHint: neutralizePromptInjection(String(ranked[0]?.content || topExcerpt).slice(0, 240)),
+        relevantExcerpt: String(ranked[0]?.content || '').slice(0, 220),
+        nextMicroAction: 'Check how your current loop/state update compares against this invariant without rewriting everything.',
+      },
+    });
+
+    return { slice: res.data, matchedChunks: ranked.length, traceId };
+  }
+
+  async validateSolution({ code, language = 'python', problemKey = null, testCases = null, execute = true, userId = 'anonymous', traceId = `val-${Date.now()}` }) {
     const guard = evaluateInputGuardrail({ query: 'validate solution', submittedCode: code });
     if (!guard.allowed || guard.unsafeCodeForSandbox) {
       return {
@@ -709,11 +1128,13 @@ export class DsaApplicationService {
     }
     const adapter = getLanguageAdapter(language);
     let resolvedCases = testCases;
+    let probMeta = null;
     if (!resolvedCases && problemKey) {
       try {
-        const res = await pgQuery('SELECT test_cases FROM dsa_problems WHERE problem_key = $1', [problemKey]);
-        if (res.rows[0]?.test_cases?.length) {
-          resolvedCases = res.rows[0].test_cases;
+        const res = await pgQuery('SELECT title, topics, test_cases FROM dsa_problems WHERE problem_key = $1', [problemKey]);
+        probMeta = res.rows[0] || null;
+        if (probMeta?.test_cases?.length) {
+          resolvedCases = probMeta.test_cases;
         }
       } catch {
         // Fallback to deterministic suites inside sandboxRunner
@@ -739,7 +1160,27 @@ export class DsaApplicationService {
       testCases: resolvedCases,
       traceId,
     });
-    return { ...execRes, traceId };
+
+    // Automatically index passed solutions into Past-Submissions Memory RAG
+    let savedToMemory = false;
+    if (execRes.executionStatus === 'passed' && userId && userId !== 'anonymous') {
+      try {
+        await this.saveSubmissionMemory({
+          userId,
+          problemKey: problemKey || 'custom',
+          title: probMeta?.title || problemKey || 'Validated Solution',
+          language: adapter.id,
+          code,
+          topics: probMeta?.topics || ['submission'],
+          executionStatus: 'passed',
+          traceId,
+        });
+        savedToMemory = true;
+      } catch {
+        // non-fatal
+      }
+    }
+    return { ...execRes, savedToMemory, traceId };
   }
 
   async triggerSourceSync({ sourceConfig, mode = 'incremental', asyncQueue = false, triggeredBy = 'system' }) {

@@ -114,11 +114,72 @@ export default function MarkdownRenderer({ content = '' }) {
           return <CodeBlock key={idx} language={part.language} code={part.value} />;
         }
 
-        const lines = part.value.split('\n');
+        const rawLines = part.value.split('\n');
+        const blocks = [];
+        for (let i = 0; i < rawLines.length; i++) {
+          const line = rawLines[i];
+          const trimmed = line.trim();
+          const isTableRow = trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.length > 2;
+          if (isTableRow) {
+            const tableRows = [];
+            while (i < rawLines.length) {
+              const tLine = rawLines[i].trim();
+              if (!(tLine.startsWith('|') && tLine.endsWith('|') && tLine.length > 2)) break;
+              tableRows.push(tLine);
+              i += 1;
+            }
+            i -= 1;
+            blocks.push({ type: 'table', rows: tableRows });
+          } else {
+            blocks.push({ type: 'line', line, trimmed });
+          }
+        }
+
         return (
           <div key={idx} className="space-y-1.5">
-            {lines.map((line, lineIdx) => {
-              const trimmed = line.trim();
+            {blocks.map((blk, lineIdx) => {
+              if (blk.type === 'table') {
+                const parsed = blk.rows.map((r) =>
+                  r
+                    .slice(1, -1)
+                    .split('|')
+                    .map((cell) => cell.trim())
+                );
+                const header = parsed[0] || [];
+                const hasSep = parsed[1]?.every((c) => /^:?-{2,}:?$/.test(c));
+                const body = hasSep ? parsed.slice(2) : parsed.slice(1);
+                return (
+                  <div
+                    key={lineIdx}
+                    className="my-2 overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                  >
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)]">
+                          {header.map((h, hIdx) => (
+                            <th key={hIdx} className="px-3 py-2 font-semibold text-[var(--text-primary)]">
+                              {renderInlineSegments(h)}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {body.map((row, rIdx) => (
+                          <tr key={rIdx} className="border-b last:border-b-0 border-[var(--border-subtle)]">
+                            {row.map((cell, cIdx) => (
+                              <td key={cIdx} className="px-3 py-2 text-[var(--text-secondary)]">
+                                {renderInlineSegments(cell)}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              }
+
+              const { line, trimmed } = blk;
               if (!trimmed) return <div key={lineIdx} className="h-1" />;
 
               if (trimmed.startsWith('### ')) {

@@ -47,6 +47,7 @@ export const SwarmState = Annotation.Root({
   history: Annotation({ reducer: (_x, y) => y ?? _x, default: () => [] }),
   imageAttachment: Annotation({ reducer: (_x, y) => y ?? _x, default: () => null }),
   visionExtraction: Annotation({ reducer: (_x, y) => y ?? _x, default: () => null }),
+  compareEntities: Annotation({ reducer: (_x, y) => y ?? _x, default: () => [] }),
   learnerProfileText: Annotation({ reducer: (_x, y) => y ?? _x, default: () => '' }),
   privateNoteCandidates: Annotation({ reducer: (_x, y) => y ?? _x, default: () => [] }),
 
@@ -105,6 +106,25 @@ export function heuristicIntentFallback(state) {
     confidence: 0.75,
     reason: 'Conceptual DSA knowledge retrieval',
   };
+}
+
+export function detectCompareEntities(queryText = '') {
+  const clean = String(queryText || '').trim().replace(/[?.!]+$/, '');
+  if (!clean || clean.length > 160) return [];
+
+  const diffMatch = clean.match(/difference(?:s)?\s+between\s+(.+?)\s+and\s+(.+)/i);
+  if (diffMatch) {
+    return [diffMatch[1].trim(), diffMatch[2].trim()].filter(Boolean);
+  }
+  const cmpMatch = clean.match(/\bcompare\s+(.+?)\s+(?:vs\.?|versus|and|with)\s+(.+)/i);
+  if (cmpMatch) {
+    return [cmpMatch[1].trim(), cmpMatch[2].trim()].filter(Boolean);
+  }
+  const vsMatch = clean.match(/^(.+?)\s+(?:vs\.?|versus)\s+(.+)$/i);
+  if (vsMatch) {
+    return [vsMatch[1].trim(), vsMatch[2].trim()].filter(Boolean);
+  }
+  return [];
 }
 
 function checkBudgetExceeded(state) {
@@ -365,20 +385,25 @@ export function createMultiAgentSwarm(deps = {}) {
   async function queryPlannerNode(state) {
     const start = Date.now();
     emitStart(state.traceId, 'queryPlanner', 'Planning retrieval & constraints');
+    const compareEntities = detectCompareEntities(state.userQuery);
     const fallbackPlan = {
       problemSummary: neutralizePromptInjection(state.userQuery),
       constraints: [],
       inputCharacteristics: '',
       targetLanguage: state.language || 'python',
       topics: [],
-      retrievalQueries: [neutralizePromptInjection(state.userQuery).slice(0, 200) || 'data structures algorithms'],
+      retrievalQueries:
+        compareEntities.length === 2
+          ? compareEntities
+          : [neutralizePromptInjection(state.userQuery).slice(0, 200) || 'data structures algorithms'],
       outputFormat: state.hintMode ? 'hints' : state.submittedCode ? 'code_review' : 'explanation',
     };
 
     if (checkBudgetExceeded(state) || config.geminiApiKeys.length === 0) {
-      emitStep(state.traceId, 'queryPlanner', { topics: fallbackPlan.topics });
+      emitStep(state.traceId, 'queryPlanner', { topics: fallbackPlan.topics, compareEntities });
       return {
         queryPlan: fallbackPlan,
+        compareEntities,
         agentTrace: [{ node: 'queryPlanner', durationMs: Date.now() - start, status: 'FALLBACK' }],
       };
     }
@@ -388,8 +413,11 @@ export function createMultiAgentSwarm(deps = {}) {
       `Intent: ${state.intentClassification?.intent || 'CONCEPTUAL_DSA'}`,
       `Preferred Language: ${state.language || 'python'}`,
       `Hint Mode: ${Boolean(state.hintMode)}`,
+      compareEntities.length === 2 ? `Compare Entities Detected: ${compareEntities.join(' VS ')}` : '',
       `Query: ${wrapUntrustedBlock('query', state.userQuery)}`,
-    ].join('\n');
+    ]
+      .filter(Boolean)
+      .join('\n');
 
     const res = await llm.generateStructured({
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
@@ -408,33 +436,37 @@ export function createMultiAgentSwarm(deps = {}) {
       output: JSON.stringify(res.data.retrievalQueries),
       durationMs: Date.now() - start,
     });
-    emitStep(state.traceId, 'queryPlanner', { plan: res.data });
+    emitStep(state.traceId, 'queryPlanner', { plan: res.data, compareEntities });
 
     return {
       queryPlan: res.data,
+      compareEntities,
       cumulativeTokens: res.tokens,
       modelCalls: res.tokens > 0 ? 1 : 0,
-      agentTrace: [{ node: 'queryPlanner', durationMs: Date.now() - start, status: 'SUCCESS' }],
+      agentTrace: [{ node: 'queryPlanner', durationMs: Date.now() - start, status: 'SUCCESS', compareEntities }],
     };
   }
 
-  // 3. Hybrid Retrieval Agent Node (pgvector + PostgreSQL FTS + RRF + Parent Expansion)
+  // 3. Hybrid Retrieval Agent Node (pgvector + PostgreSQL FTS + RRF + Parent Expansion + Dual Compare Mode)
   async function retrievalAgentNode(state) {
     const start = Date.now();
-    emitStart(state.traceId, 'retrievalAgent', 'Searching hybrid pgvector + FTS index');
-    const queries = state.queryPlan?.retrievalQueries?.length
-      ? state.queryPlan.retrievalQueries
-      : state.visionExtraction?.retrievalQueries?.length
-        ? state.visionExtraction.retrievalQueries
-        : [state.userQuery];
+    const compareEntities = Array.isArray(state.compareEntities) && state.compareEntities.length === 2 ? state.compareEntities : [];
+    const isCompare = compareEntities.length === 2;
+    emitStart(
+      state.traceId,
+      'retrievalAgent',
+      isCompare ? `Dual parallel RAG: ${compareEntities[0]} vs ${compareEntities[1]}` : 'Searching hybrid pgvector + FTS index'
+    );
+    const queries = isCompare
+      ? compareEntities
+      : state.queryPlan?.retrievalQueries?.length
+        ? state.queryPlan.retrievalQueries
+        : state.visionExtraction?.retrievalQueries?.length
+          ? state.visionExtraction.retrievalQueries
+          : [state.userQuery];
     const primaryQuery = queries.join(' ');
 
     try {
-      let queryVector = null;
-      if (state.retrievalMode !== 'lexical') {
-        queryVector = await embeddingProvider.embedQuery(primaryQuery);
-      }
-
       const mergedFilters = {
         userId: state.userId || 'anonymous',
         ...(state.filters || {}),
@@ -443,13 +475,43 @@ export function createMultiAgentSwarm(deps = {}) {
         mergedFilters.language = state.language;
       }
 
+      const mode = state.retrievalMode || 'hybrid';
       let chunks = [];
       try {
-        chunks = await vectorStore.hybridSearch(primaryQuery, queryVector, {
-          mode: state.retrievalMode || 'hybrid',
-          filters: mergedFilters,
-          finalTopK: config.retrievalFinalTopK,
-        });
+        if (isCompare) {
+          const [qA, qB] = compareEntities;
+          const [vecA, vecB] =
+            mode !== 'lexical'
+              ? await Promise.all([embeddingProvider.embedQuery(qA), embeddingProvider.embedQuery(qB)])
+              : [null, null];
+          const [hitsA, hitsB] = await Promise.all([
+            vectorStore.hybridSearch(qA, vecA, { mode, filters: mergedFilters, finalTopK: 3 }),
+            vectorStore.hybridSearch(qB, vecB, { mode, filters: mergedFilters, finalTopK: 3 }),
+          ]);
+          const seenCompare = new Set();
+          for (const h of hitsA) {
+            if (!seenCompare.has(h.citationId)) {
+              seenCompare.add(h.citationId);
+              chunks.push({ ...h, compareEntity: qA });
+            }
+          }
+          for (const h of hitsB) {
+            if (!seenCompare.has(h.citationId)) {
+              seenCompare.add(h.citationId);
+              chunks.push({ ...h, compareEntity: qB });
+            }
+          }
+        } else {
+          let queryVector = null;
+          if (mode !== 'lexical') {
+            queryVector = await embeddingProvider.embedQuery(primaryQuery);
+          }
+          chunks = await vectorStore.hybridSearch(primaryQuery, queryVector, {
+            mode,
+            filters: mergedFilters,
+            finalTopK: config.retrievalFinalTopK,
+          });
+        }
       } catch (dbErr) {
         if (!Array.isArray(state.privateNoteCandidates) || state.privateNoteCandidates.length === 0) {
           throw dbErr;
@@ -730,6 +792,8 @@ export function createMultiAgentSwarm(deps = {}) {
         intent: state.intentClassification?.intent,
         hintMode: Boolean(state.hintMode),
         revealSolution: Boolean(state.revealSolution),
+        compareMode: Array.isArray(state.compareEntities) && state.compareEntities.length === 2,
+        compareEntities: state.compareEntities || [],
         visionExtraction: state.visionExtraction,
         problemSolution: state.problemSolution,
         codeAnalysis: state.codeAnalysis,
