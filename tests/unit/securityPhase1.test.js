@@ -144,3 +144,86 @@ describe('Fix 1.1: retrieval is always scoped to the logged-in user', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Fix 1.2 — public sign-up must never grant admin
+// ---------------------------------------------------------------------------
+function memoryUserRepo() {
+  const users = [];
+  const revoked = new Set();
+  return {
+    users,
+    async findByEmail(email) {
+      return users.find((u) => u.email === String(email).toLowerCase()) || null;
+    },
+    async findById(id) {
+      return users.find((u) => u.id === id) || null;
+    },
+    async createUser({ email, name, passwordHash, role }) {
+      const u = { id: `u-${users.length + 1}`, email: email.toLowerCase(), name, password_hash: passwordHash, role, is_active: true };
+      users.push(u);
+      return u;
+    },
+    async countUsers() {
+      return users.length;
+    },
+    async touchLastLogin() {},
+    async isTokenRevoked(jti) {
+      return revoked.has(jti);
+    },
+    async revokeToken({ jti }) {
+      revoked.add(jti);
+    },
+  };
+}
+
+const TEST_SECRET = 'phase1-unit-test-jwt-secret-0123456789abcdef';
+
+describe('Fix 1.2: public sign-up never grants admin', async () => {
+  const { AuthService } = await import('../../services/authService.js');
+
+  it('the first user to sign up into an empty system is a normal user', async () => {
+    const svc = new AuthService({ repo: memoryUserRepo(), secret: TEST_SECRET });
+    const session = await svc.register({ email: 'first@dsa.dev', name: 'First', password: 'StrongPass123!' });
+    assert.equal(session.user.role, 'user');
+  });
+
+  it('signing up with the configured admin email does not grant admin', async () => {
+    const svc = new AuthService({
+      repo: memoryUserRepo(),
+      secret: TEST_SECRET,
+      defaultAdminEmail: 'boss@dsa.dev',
+      defaultAdminPassword: '',
+    });
+    const session = await svc.register({ email: 'Boss@DSA.dev', name: 'Attacker', password: 'StrongPass123!' });
+    assert.equal(session.user.role, 'user');
+  });
+
+  it('the protected setup step (ensureSeedAdmin) creates the admin from server settings', async () => {
+    const repo = memoryUserRepo();
+    const svc = new AuthService({
+      repo,
+      secret: TEST_SECRET,
+      defaultAdminEmail: 'Boss@DSA.dev',
+      defaultAdminPassword: 'SetupPass123!',
+    });
+    const admin = await svc.ensureSeedAdmin();
+    assert.equal(admin.role, 'admin');
+    const session = await svc.login({ email: 'boss@dsa.dev', password: 'SetupPass123!' });
+    assert.equal(session.user.role, 'admin');
+  });
+
+  it('ensureSeedAdmin refuses to promote an account someone already registered with the admin email', async () => {
+    const repo = memoryUserRepo();
+    const svc = new AuthService({
+      repo,
+      secret: TEST_SECRET,
+      defaultAdminEmail: 'boss@dsa.dev',
+      defaultAdminPassword: 'SetupPass123!',
+    });
+    await svc.register({ email: 'boss@dsa.dev', name: 'Squatter', password: 'StrongPass123!' });
+    const result = await svc.ensureSeedAdmin();
+    assert.equal(result, null, 'must not return/adopt the squatted account');
+    assert.equal(repo.users.find((u) => u.email === 'boss@dsa.dev').role, 'user');
+  });
+});

@@ -176,8 +176,15 @@ describe('Unit Tests: Core Platform Modules', () => {
       },
     };
 
-    const svc = new AuthService({ repo: memoryRepo, secret: 'unit-test-jwt-secret-32-chars-minimum!' });
-    const adminSession = await svc.register({ email: 'admin@dsa.dev', name: 'Admin User', password: 'StrongPass123!' });
+    const svc = new AuthService({
+      repo: memoryRepo,
+      secret: 'unit-test-jwt-secret-32-chars-minimum!',
+      defaultAdminEmail: 'admin@dsa.dev',
+      defaultAdminPassword: 'StrongPass123!',
+    });
+    // Admins come only from the protected setup step, never from public sign-up.
+    await svc.ensureSeedAdmin();
+    const adminSession = await svc.login({ email: 'admin@dsa.dev', password: 'StrongPass123!' });
     assert.equal(adminSession.user.role, 'admin');
 
     const userSession = await svc.register({ email: 'dev@dsa.dev', name: 'Dev User', password: 'StrongPass123!' });

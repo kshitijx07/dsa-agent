@@ -101,7 +101,11 @@ describe('Adversarial, Security & Failure-Mode Tests', () => {
       async isTokenRevoked(jti) { return revoked.has(jti); },
       async revokeToken({ jti }) { revoked.add(jti); },
     };
-    const authSvc = new AuthService({ repo: memoryRepo });
+    const authSvc = new AuthService({
+      repo: memoryRepo,
+      defaultAdminEmail: 'root@dsa.dev',
+      defaultAdminPassword: 'Password123!',
+    });
     const fakeService = {
       async triggerSourceSync() { return { queued: true, job: { id: 'j-1' } }; },
       async listConversations({ userId }) { return [{ id: 't1', user_id: userId }]; },
@@ -143,14 +147,16 @@ describe('Adversarial, Security & Failure-Mode Tests', () => {
       });
       assert.equal(unauthSync.status, 401);
 
-      // Register first user (admin) and second user (standard user)
-      const regAdmin = await fetch(`${base}/auth/register`, {
+      // Admin is created only by the protected setup step; then logs in normally.
+      // A standard user registers through public sign-up.
+      await authSvc.ensureSeedAdmin();
+      const loginAdmin = await fetch(`${base}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'root@dsa.dev', name: 'Root', password: 'Password123!' }),
+        body: JSON.stringify({ email: 'root@dsa.dev', password: 'Password123!' }),
       });
-      assert.equal(regAdmin.status, 201);
-      const { token: adminToken } = await regAdmin.json();
+      assert.equal(loginAdmin.status, 200);
+      const { token: adminToken } = await loginAdmin.json();
 
       const regUser = await fetch(`${base}/auth/register`, {
         method: 'POST',

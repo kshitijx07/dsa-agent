@@ -178,6 +178,8 @@ export class AuthService {
     this.repo = deps.repo || new PostgresUserRepository();
     this.secret = deps.secret || config.jwtSecret;
     this.expiresInSeconds = deps.expiresInSeconds || config.jwtExpiresInSeconds;
+    this.defaultAdminEmail = 'defaultAdminEmail' in deps ? deps.defaultAdminEmail : config.defaultAdminEmail;
+    this.defaultAdminPassword = 'defaultAdminPassword' in deps ? deps.defaultAdminPassword : config.defaultAdminPassword;
   }
 
   sanitizeUser(row) {
@@ -209,21 +211,13 @@ export class AuthService {
     }
 
     const passwordHash = await hashPassword(password);
-    // First registered user becomes admin ONLY when explicitly configured or bootstrapping zero-user env;
-    // otherwise always grant least-privilege 'user' role.
-    const totalUsers = await this.repo.countUsers();
-    const role =
-      config.defaultAdminEmail && cleanEmail === config.defaultAdminEmail.toLowerCase()
-        ? 'admin'
-        : totalUsers === 0
-          ? 'admin'
-          : 'user';
-
+    // Public sign-up ALWAYS creates a least-privilege 'user'. Admins are created only by the
+    // server-side setup step (ensureSeedAdmin), which requires DEFAULT_ADMIN_EMAIL + PASSWORD.
     const created = await this.repo.createUser({
       email: cleanEmail,
       name: cleanName,
       passwordHash,
-      role,
+      role: 'user',
     });
     const user = this.sanitizeUser(created);
     const token = signJwt(user, { secret: this.secret, expiresInSeconds: this.expiresInSeconds });
@@ -284,13 +278,24 @@ export class AuthService {
   }
 
   async ensureSeedAdmin() {
-    if (!config.defaultAdminEmail || !config.defaultAdminPassword) return null;
+    if (!this.defaultAdminEmail || !this.defaultAdminPassword) return null;
+    const adminEmail = String(this.defaultAdminEmail).trim().toLowerCase();
     try {
-      const existing = await this.repo.findByEmail(config.defaultAdminEmail);
-      if (existing) return this.sanitizeUser(existing);
-      const passwordHash = await hashPassword(config.defaultAdminPassword);
+      const existing = await this.repo.findByEmail(adminEmail);
+      if (existing) {
+        if (existing.role === 'admin') return this.sanitizeUser(existing);
+        // Someone registered the admin email through public sign-up. Never promote that
+        // account: its password belongs to whoever registered it.
+        logger.error({
+          event: 'seed_admin_email_taken_by_non_admin',
+          userId: existing.id,
+          action: 'Admin NOT created. Remove or rename that account, or choose another DEFAULT_ADMIN_EMAIL.',
+        });
+        return null;
+      }
+      const passwordHash = await hashPassword(this.defaultAdminPassword);
       const created = await this.repo.createUser({
-        email: config.defaultAdminEmail,
+        email: adminEmail,
         name: 'Platform Admin',
         passwordHash,
         role: 'admin',
