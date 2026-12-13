@@ -28,6 +28,10 @@ export function classifyBugPatterns(logicalBugs = [], code = '', extraNotes = []
   return Array.from(detected);
 }
 
+// Without a cap the interval grows ~2.5x per perfect review and soon overflows the date range
+// (the database rejects it). A yearly review is the practical maximum.
+export const MAX_REVIEW_INTERVAL_DAYS = 365;
+
 /**
  * SuperMemo SM-2 spaced repetition calculation.
  * quality: 0..5 (0-2 = lapsed/weak review, 3 = hard pass, 4 = good, 5 = effortless mastery)
@@ -44,7 +48,7 @@ export function computeNextSpacedReview({ easeFactor = 2.5, intervalDays = 1, re
   } else {
     if (nextRep === 0) nextInterval = 1;
     else if (nextRep === 1) nextInterval = 6;
-    else nextInterval = Math.max(1, Math.round(nextInterval * ef));
+    else nextInterval = Math.min(MAX_REVIEW_INTERVAL_DAYS, Math.max(1, Math.round(nextInterval * ef)));
     nextRep += 1;
   }
 

@@ -71,3 +71,15 @@ describe('Fix 4.4: a review that could not be saved is reported, not silently lo
     await assert.rejects(svc.submitSpacedReview({ userId: 'u-offline', topic: 'trees', quality: 4 }), (err) => err.statusCode === 503);
   });
 });
+
+describe('Fix 4.4b: the review interval is capped', () => {
+  it('many perfect reviews never push the next review past a year (or out of date range)', async () => {
+    const { computeNextSpacedReview, MAX_REVIEW_INTERVAL_DAYS } = await import('../../services/learnerMemoryService.js');
+    let state = { easeFactor: 2.5, intervalDays: 1, repetitions: 0 };
+    for (let i = 0; i < 60; i++) state = computeNextSpacedReview({ ...state, quality: 5 });
+    assert.equal(MAX_REVIEW_INTERVAL_DAYS, 365);
+    assert.equal(state.intervalDays, 365);
+    const next = new Date(state.nextReviewAt);
+    assert.ok(next.getFullYear() <= new Date().getFullYear() + 1, `next review in ${next.getFullYear()}`);
+  });
+});
