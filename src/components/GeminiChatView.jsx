@@ -18,7 +18,7 @@ import {
 import BrandLogo from './BrandLogo';
 import Holiday3DScene, { PageHolidayTrack } from './Holiday3DScene';
 import {
-  buildAuthHeaders,
+  authFetch,
   listConversationsRequest,
   createConversationRequest,
   getConversationRequest,
@@ -28,6 +28,7 @@ import {
   submitLearnerReviewRequest,
 } from '../utils/apiClient';
 import MarkdownRenderer from './MarkdownRenderer';
+import { readChatStream } from '../utils/sseStream';
 
 const NODE_LABELS = {
   semanticCache: 'Semantic Cache',
@@ -389,30 +390,26 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
         let toolRes;
         const cleanKey = userText.toLowerCase().replace(/\s+/g, '-').slice(0, 80);
         if (selectedTool === 'query_dsa_knowledge_base') {
-          toolRes = await fetch('/api/v1/mcp/query', {
+          toolRes = await authFetch('/api/v1/mcp/query', {
             method: 'POST',
-            headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ query: userText, topK: 5, mode: 'hybrid' }),
           });
         } else if (selectedTool === 'search_dsa_problems') {
-          toolRes = await fetch(`/api/v1/problems?q=${encodeURIComponent(userText)}`, {
-            headers: buildAuthHeaders(),
-          });
+          toolRes = await authFetch(`/api/v1/problems?q=${encodeURIComponent(userText)}`);
         } else if (selectedTool === 'get_problem_context') {
-          toolRes = await fetch(`/api/v1/problems/${encodeURIComponent(cleanKey)}`, {
-            headers: buildAuthHeaders(),
-          });
+          toolRes = await authFetch(`/api/v1/problems/${encodeURIComponent(cleanKey)}`);
         } else if (selectedTool === 'analyze_algorithm_complexity' || selectedTool === 'analyze_code') {
-          toolRes = await fetch('/api/v1/mcp/analyze', {
+          toolRes = await authFetch('/api/v1/mcp/analyze', {
             method: 'POST',
-            headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ codeOrDescription: attachedCode || userText, language }),
           });
         } else if (selectedTool === 'generate_progressive_hints') {
           const looksLikeKey = /^[a-z0-9-]+$/i.test(userText);
-          toolRes = await fetch('/api/v1/hints', {
+          toolRes = await authFetch('/api/v1/hints', {
             method: 'POST',
-            headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               problemKey: looksLikeKey ? userText : null,
               problemStatement: userText,
@@ -422,9 +419,9 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
           });
         } else {
           const looksLikeKey = /^[a-z0-9-]+$/i.test(userText);
-          toolRes = await fetch('/api/v1/validate', {
+          toolRes = await authFetch('/api/v1/validate', {
             method: 'POST',
-            headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               code: attachedCode || userText,
               language,
@@ -459,9 +456,9 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
         return;
       }
 
-      const res = await fetch('/api/v1/chat/stream', {
+      const res = await authFetch('/api/v1/chat/stream', {
         method: 'POST',
-        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           question: userText,
           submittedCode: attachedCode,
@@ -483,43 +480,19 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
         throw new Error(errData.error || `Request failed (${res.status})`);
       }
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let finalPayload = null;
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const events = buffer.split('\n\n');
-        buffer = events.pop() || '';
-
-        for (const chunk of events) {
-          const eventLine = chunk.split('\n').find((l) => l.startsWith('event: '));
-          const dataLine = chunk.split('\n').find((l) => l.startsWith('data: '));
-          if (!eventLine || !dataLine) continue;
-          const eventName = eventLine.replace('event: ', '').trim();
-          const data = JSON.parse(dataLine.replace('data: ', ''));
-
-          if (eventName === 'agent_progress') {
-            const label = NODE_LABELS[data.node] || data.node || 'Working';
-            if (data.node === 'retrievalAgent' && typeof data.chunkCount === 'number') {
-              setStreamStage(`${label} (${data.chunkCount} chunks)`);
-            } else if (data.node === 'semanticCache' && data.hit) {
-              setStreamStage(`Semantic Cache (${Math.round((data.similarity || 1) * 100)}%)`);
-            } else {
-              setStreamStage(data.label || label);
-            }
-          } else if (eventName === 'token') {
-            setStreamingText((prev) => prev + (data.delta || ''));
-          } else if (eventName === 'complete') {
-            finalPayload = data;
-          } else if (eventName === 'error') {
-            throw new Error(data.error || 'Stream error');
+      const finalPayload = await readChatStream(res.body, {
+        onToken: (delta) => setStreamingText((prev) => prev + delta),
+        onProgress: (data) => {
+          const label = NODE_LABELS[data.node] || data.node || 'Working';
+          if (data.node === 'retrievalAgent' && typeof data.chunkCount === 'number') {
+            setStreamStage(`${label} (${data.chunkCount} chunks)`);
+          } else if (data.node === 'semanticCache' && data.hit) {
+            setStreamStage(`Semantic Cache (${Math.round((data.similarity || 1) * 100)}%)`);
+          } else {
+            setStreamStage(data.label || label);
           }
-        }
-      }
+        },
+      });
 
       if (finalPayload) {
         setMessages((prev) => [
@@ -538,11 +511,12 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
         loadLearnerMemory();
       }
     } catch (err) {
+      const partial = String(err.partialText || '').trim();
       setMessages((prev) => [
         ...prev,
         {
           role: 'assistant',
-          content: err.message,
+          content: partial ? `${partial}\n\n> **${err.message}**` : err.message,
           blocked: true,
           citations: [],
         },
