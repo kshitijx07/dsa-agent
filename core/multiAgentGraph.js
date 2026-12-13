@@ -15,7 +15,7 @@ import {
 } from '../prompts/schemas.js';
 import { executeInSandbox } from '../execution/sandboxRunner.js';
 import { generateConstraintEdgeCases } from '../execution/testSuites.js';
-import { evaluateInputGuardrail, applyOutputGuardrail, createStreamScrubber } from '../prompts/guardrails.js';
+import { evaluateInputGuardrail, applyOutputGuardrail, createStreamScrubber, hasRestrictedSandboxApi } from '../prompts/guardrails.js';
 import { defaultCheckpointer } from './pgCheckpointer.js';
 import { logger, logAgentAction } from './utils/logger.js';
 
@@ -741,7 +741,8 @@ export function createMultiAgentSwarm(deps = {}) {
     let executionStatus = 'not_run';
 
     if (state.executeCode && codeToValidate.trim()) {
-      if (state.guardrailReport?.unsafeCodeForSandbox) {
+      // Check the code that will actually run: the user's code or, if none, the AI-written solution.
+      if (state.guardrailReport?.unsafeCodeForSandbox || hasRestrictedSandboxApi(codeToValidate)) {
         executionStatus = 'blocked_by_guardrail';
         notes.push('Runtime sandbox execution blocked by guardrail: restricted OS/env/network API detected in code.');
       } else {

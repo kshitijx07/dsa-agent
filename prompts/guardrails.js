@@ -99,6 +99,13 @@ export function createStreamScrubber({ retrievedChunks = [], emit, maxHoldChars 
 /**
  * Evaluates incoming user queries and optional code before dispatching to LangGraph/LLMs or MCP tools.
  */
+const RESTRICTED_SANDBOX_API = /\/etc\/passwd|process\.env\b|os\.environ\b|child_process|subprocess\.|socket\.|fetch\(|http\.|XMLHttpRequest/i;
+
+/** True when code uses OS/env/network APIs that must never reach the sandbox, whoever wrote the code. */
+export function hasRestrictedSandboxApi(code) {
+  return RESTRICTED_SANDBOX_API.test(sanitizeText(String(code || '')));
+}
+
 export function evaluateInputGuardrail({ query = '', submittedCode = '' } = {}) {
   const rawQuery = sanitizeText(String(query || ''));
   const rawCode = sanitizeText(String(submittedCode || ''));
@@ -142,9 +149,7 @@ export function evaluateInputGuardrail({ query = '', submittedCode = '' } = {}) 
     flags.push('pii_or_secret_redacted');
   }
 
-  const unsafeCodeForSandbox = /\/etc\/passwd|process\.env\b|os\.environ\b|child_process|subprocess\.|socket\.|fetch\(|http\.|XMLHttpRequest/i.test(
-    rawCode
-  );
+  const unsafeCodeForSandbox = hasRestrictedSandboxApi(rawCode);
   if (unsafeCodeForSandbox) {
     flags.push('sandbox_restricted_api_detected');
   }
