@@ -21,7 +21,8 @@
     "test:unit": "node --test tests/unit/*.test.js",
     "test:adversarial": "node --test tests/adversarial/*.test.js",
     "test:integration": "node --test tests/integration/*.test.js",
-    "test:e2e": "node --test tests/e2e/*.test.js"
+    "test:e2e": "node --test tests/e2e/*.test.js",
+    "test:sandbox": "node --test --test-concurrency=1 tests/sandbox/*.test.js"
   },
   "dependencies": {
     "@aws-sdk/client-sqs": "^3.750.0",

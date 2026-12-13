@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,13 @@ import { DETERMINISTIC_TEST_SUITES } from './testSuites.js';
 import { logger } from '../core/utils/logger.js';
 
 const MAX_CODE_CHARS = 32000;
+
+// Every sandbox container carries this label, so operators can find strays:
+//   docker ps -a --filter label=dsa-sandbox=1
+export const SANDBOX_CONTAINER_LABEL = 'dsa-sandbox=1';
+// Extra wall-clock time on top of the run limit: container start-up, and compiling for C++/Java.
+const STARTUP_MARGIN_MS = 5000;
+const COMPILE_BUDGET_MS = 20000;
 
 function runProcess(bin, args, { timeoutMs, maxOutputBytes, stdin = '' } = {}) {
   return new Promise((resolve) => {
@@ -74,10 +82,14 @@ function runProcess(bin, args, { timeoutMs, maxOutputBytes, stdin = '' } = {}) {
   });
 }
 
-export function buildDockerSandboxArgs({ hostDir, image, cmd, memoryMb, cpuLimit, pidsLimit }) {
+export function buildDockerSandboxArgs({ hostDir, image, cmd, memoryMb, cpuLimit, pidsLimit, containerName = null }) {
   return [
     'run',
     '--rm',
+    '-i', // forward stdin to the program
+    ...(containerName ? ['--name', containerName] : []),
+    '--label',
+    SANDBOX_CONTAINER_LABEL,
     '--network=none',
     '--read-only',
     '--tmpfs',
@@ -95,6 +107,29 @@ export function buildDockerSandboxArgs({ hostDir, image, cmd, memoryMb, cpuLimit
     image,
     ...cmd,
   ];
+}
+
+/**
+ * Command run inside the container. The run step is always wrapped in `timeout -s KILL`,
+ * so the program is killed inside the container even if the host side fails to stop it.
+ */
+export function buildSandboxCommand(adapter, fileName, runTimeoutMs) {
+  const seconds = Math.max(1, Math.ceil(runTimeoutMs / 1000));
+  const guardedRun = ['timeout', '-s', 'KILL', String(seconds), ...adapter.runCmd(fileName)];
+  if (adapter.compileCmd) {
+    return ['sh', '-c', `${adapter.compileCmd(fileName).join(' ')} && exec ${guardedRun.join(' ')}`];
+  }
+  return guardedRun;
+}
+
+/** Total wall-clock budget for one `docker run`, measured on the host. */
+export function hostDeadlineMs(adapter, runTimeoutMs) {
+  return runTimeoutMs + STARTUP_MARGIN_MS + (adapter.compileCmd ? COMPILE_BUDGET_MS : 0);
+}
+
+/** Stop and delete a sandbox container. Safe to call when it is already gone. */
+export async function forceRemoveContainer(containerName) {
+  return runProcess('docker', ['rm', '-f', containerName], { timeoutMs: 15000, maxOutputBytes: 4096 });
 }
 
 function buildTestHarnessCode(language, userCode, testCases) {
@@ -165,27 +200,37 @@ export async function executeInSandbox({
   try {
     await fs.writeFile(path.join(tempDir, fileName), runnableSource, 'utf8');
 
-    const shellCmd = adapter.compileCmd
-      ? ['sh', '-c', `${adapter.compileCmd(fileName).join(' ')} && ${adapter.runCmd(fileName).join(' ')}`]
-      : adapter.runCmd(fileName);
-
+    const containerName = `dsa-sbx-${crypto.randomUUID()}`;
     const dockerArgs = buildDockerSandboxArgs({
       hostDir: tempDir,
       image: adapter.dockerImage,
-      cmd: shellCmd,
+      cmd: buildSandboxCommand(adapter, fileName, config.sandboxTimeoutMs),
       memoryMb: config.sandboxMemoryMb,
       cpuLimit: config.sandboxCpuLimit,
       pidsLimit: config.sandboxPidsLimit,
+      containerName,
     });
 
     const proc = await runProcess('docker', dockerArgs, {
-      timeoutMs: config.sandboxTimeoutMs,
+      timeoutMs: hostDeadlineMs(adapter, config.sandboxTimeoutMs),
       maxOutputBytes: config.sandboxMaxOutputBytes,
       stdin,
     });
 
+    // Killing the `docker` client does NOT stop the container. Remove it explicitly.
+    if (proc.timedOut) {
+      const removal = await forceRemoveContainer(containerName);
+      if (removal.exitCode !== 0) {
+        logger.error({ event: 'sandbox_container_remove_failed', traceId, containerName, error: removal.stderr });
+      }
+    }
+    // Exit 137 = SIGKILL from the in-container `timeout` (or the memory limit). Treat a kill
+    // that happened at/after the run limit as a timeout.
+    const killedByInnerTimeout = proc.exitCode === 137 && proc.durationMs >= config.sandboxTimeoutMs;
+    const timedOut = proc.timedOut || killedByInnerTimeout;
+
     let parsedResults = [];
-    let allPassed = proc.exitCode === 0 && !proc.timedOut;
+    let allPassed = proc.exitCode === 0 && !timedOut;
     try {
       const lastLine = proc.stdout.trim().split(/\r?\n/).pop();
       if (lastLine && lastLine.startsWith('{')) {
@@ -199,7 +244,7 @@ export async function executeInSandbox({
       // Plain stdout program output; keep raw stdout
     }
 
-    const executionStatus = proc.timedOut ? 'error' : allPassed ? 'passed' : 'failed';
+    const executionStatus = timedOut ? 'timeout' : allPassed ? 'passed' : 'failed';
     logger.info({
       event: 'sandbox_execution',
       traceId,
@@ -213,7 +258,8 @@ export async function executeInSandbox({
       executionStatus,
       language: adapter.id,
       exitCode: proc.exitCode,
-      timedOut: proc.timedOut,
+      timedOut,
+      containerName,
       truncated: proc.truncated,
       stdout: proc.stdout,
       stderr: proc.stderr,

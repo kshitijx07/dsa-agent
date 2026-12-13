@@ -1,0 +1,50 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as sandbox from '../../execution/sandboxRunner.js';
+import { getLanguageAdapter } from '../../execution/languages.js';
+
+const baseArgs = {
+  hostDir: '/tmp/test',
+  image: 'python:3.12-alpine',
+  cmd: ['python3', '/work/solution.py'],
+  memoryMb: 128,
+  cpuLimit: '0.5',
+  pidsLimit: 32,
+};
+
+// ---------------------------------------------------------------------------
+// Fix 2.1 — every run is named/labelled and has a timeout inside the container
+// ---------------------------------------------------------------------------
+describe('Fix 2.1: sandbox containers can always be found and stopped', () => {
+  it('docker args carry a unique name, the dsa-sandbox label and -i (stdin)', () => {
+    const args = sandbox.buildDockerSandboxArgs({ ...baseArgs, containerName: 'dsa-sbx-test-1' });
+    const nameAt = args.indexOf('--name');
+    assert.ok(nameAt > 0, 'missing --name');
+    assert.equal(args[nameAt + 1], 'dsa-sbx-test-1');
+    const labelAt = args.indexOf('--label');
+    assert.ok(labelAt > 0, 'missing --label');
+    assert.equal(args[labelAt + 1], sandbox.SANDBOX_CONTAINER_LABEL);
+    assert.ok(args.includes('-i'), 'missing -i: stdin would never reach the program');
+    // Existing protections unchanged
+    for (const flag of ['--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges']) {
+      assert.ok(args.includes(flag), `missing ${flag}`);
+    }
+    assert.ok(args.includes('65534:65534'));
+  });
+
+  it('the run step is wrapped in an in-container `timeout -s KILL` for every language', () => {
+    for (const lang of ['python', 'javascript', 'cpp', 'java']) {
+      const adapter = getLanguageAdapter(lang);
+      const fileName = lang === 'java' ? 'Main.java' : `solution.${adapter.extension}`;
+      const cmd = sandbox.buildSandboxCommand(adapter, fileName, 5000).join(' ');
+      assert.match(cmd, /timeout -s KILL 5 /, `${lang}: run step not wrapped in timeout: ${cmd}`);
+    }
+  });
+
+  it('the host deadline gives compiled languages a separate compile budget', () => {
+    const py = sandbox.hostDeadlineMs(getLanguageAdapter('python'), 5000);
+    const cpp = sandbox.hostDeadlineMs(getLanguageAdapter('cpp'), 5000);
+    assert.ok(py > 5000, 'host deadline must leave room for container start-up');
+    assert.ok(cpp > py, 'compiled languages need extra time to compile');
+  });
+});
