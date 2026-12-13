@@ -1016,9 +1016,8 @@ export function createMultiAgentSwarm(deps = {}) {
     .addEdge('validator', 'synthesizer')
     .addEdge('synthesizer', END);
 
-  return workflow.compile({
-    recursionLimit: config.recursionLimit,
-  });
+  // compile() ignores recursionLimit: it is a run-time setting, so bind it to every run of the graph.
+  return workflow.compile().withConfig({ recursionLimit: config.recursionLimit });
 }
 
 export const multiAgentSwarmApp = createMultiAgentSwarm();

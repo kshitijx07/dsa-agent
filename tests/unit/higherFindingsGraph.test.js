@@ -42,3 +42,11 @@ describe('H3: AI-written code is checked before the sandbox runs it', () => {
     assert.equal(result.validationResult?.executionStatus, 'blocked_by_guardrail');
   });
 });
+
+describe('M10: the graph step limit from config is really applied', () => {
+  it('every run of the compiled graph carries LANGGRAPH_RECURSION_LIMIT', async () => {
+    const { config } = await import('../../config/index.js');
+    const swarm = createMultiAgentSwarm({ llmHarness: {}, vectorStore: {}, embeddingProvider: {}, checkpointer: {} });
+    assert.equal(swarm.config?.recursionLimit, config.recursionLimit);
+  });
+});
