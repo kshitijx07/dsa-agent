@@ -4,7 +4,6 @@ import {
   Pause,
   RotateCcw,
   ArrowRight,
-  Sparkles,
   GitBranch,
   Database,
   Code2,
@@ -185,12 +184,7 @@ export default function LandingPage({ onSignIn, onSignUp }) {
       <PageHolidayTrack page="landing" />
       <div className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 pt-6 sm:pt-10 pb-16 space-y-10 sm:space-y-14 text-[var(--text-primary)] relative z-10">
         {/* Hero Header (Antigravity / Gemini Editorial Style) */}
-        <section className="text-center max-w-3xl mx-auto space-y-4 sm:space-y-5">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--accent-red-soft)] dark:bg-[#80C9CB]/15 border border-[var(--accent-red)]/30 dark:border-[#80C9CB]/35 text-[11px] sm:text-xs font-medium text-[var(--accent-red-ink)] dark:text-[#80C9CB]">
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>9-Node LangGraph Swarm • PostgreSQL pgvector RAG • MCP Studio</span>
-          </div>
-
+        <section className="text-center max-w-3xl mx-auto space-y-4 sm:space-y-5 pt-2 sm:pt-4">
           <h1 className="text-3xl sm:text-5xl lg:text-6xl font-semibold tracking-tight leading-[1.08] text-[var(--text-primary)]">
             Algorithmic clarity,{' '}
             <span className="text-[var(--primary-link)]">engineered end to end.</span>
