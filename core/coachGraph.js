@@ -44,7 +44,8 @@ export const CoachReportSchema = z.object({
   headline: z.string(),
   missingIdea: z.string(),
   hint: z.string(),
-  complexity: z.object({ time: z.string(), space: z.string() }),
+  // estimated = a rough guess from a static rule (no AI analysis ran), not a checked result.
+  complexity: z.object({ time: z.string(), space: z.string(), estimated: z.boolean() }),
   bugTypes: z.array(z.string()),
   repeatedMistakes: z.array(z.object({ bug: z.string(), timesBefore: z.number() })),
   sources: z.array(SourceSchema),
@@ -77,6 +78,7 @@ const CoachState = Annotation.Root({
   sandboxAllowed: last(true),
   testRun: last(null),
   analysis: last(null),
+  analysisIsGuess: last(false),
   bugTypes: last([]),
   profile: last(null),
   pastSolutions: last([]),
@@ -108,6 +110,35 @@ const stripCode = (text) =>
     .replace(/```[\s\S]*?(```|$)/g, ' ')
     .replace(/\s{3,}/g, ' ')
     .trim();
+
+/** Clues taken only from what the sandbox reported (never from words in the learner's code). */
+function failureClues(verdict) {
+  const clues = [];
+  const f = verdict.firstFailure;
+  if (f?.error) clues.push(f.error);
+  if (verdict.status === 'timeout') clues.push('time limit exceeded');
+  if (verdict.status === 'failed' && f) {
+    const name = String(f.name).toLowerCase();
+    if (/(single|boundary|edge|first|last|one_element|off_by)/.test(name)) clues.push('boundary case');
+    else if (/(empty|null|none|zero_length)/.test(name)) clues.push('empty input');
+  }
+  return clues;
+}
+
+/** The first sentence or two of a passage, without headings, for quoting in the advice. */
+function quoteOf(snippet) {
+  const text = String(snippet || '')
+    .split('\n')
+    .filter((line) => !/^\s*(#|\/\/)/.test(line))
+    .join(' ')
+    .replace(/\[Section:[^\]]*\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (text.length <= 240) return text;
+  const cut = text.slice(0, 240);
+  const end = cut.lastIndexOf('. ');
+  return end > 80 ? cut.slice(0, end + 1) : `${cut}...`;
+}
 
 function buildVerdict(state) {
   if (state.blocked) {
@@ -163,7 +194,7 @@ function toSource(match, origin) {
     title: clip(match.title || '', 120),
     heading: clip(match.heading || '', 120),
     page: Number.isFinite(Number(match.pageStart)) && match.pageStart !== null ? Number(match.pageStart) : null,
-    snippet: clip(match.content || '', 400),
+    snippet: clip(String(match.content || '').replace(/\[Section:[^\]]*\]\s*/g, ''), 400),
   };
 }
 
@@ -195,7 +226,7 @@ function pickSimilarPast(state) {
   return (state.pastSolutions || []).find((m) => !isSameProblem(m)) || null;
 }
 
-function ruleNarrative({ verdict, state, sources, repeated }) {
+function ruleNarrative({ verdict, state, sources }) {
   const a = state.analysis || {};
   const topic = (state.problem?.topics || [])[0] || 'this topic';
   const bug = state.bugTypes[0];
@@ -217,18 +248,26 @@ function ruleNarrative({ verdict, state, sources, repeated }) {
         : verdict.status === 'timeout'
           ? 'Your code is too slow or never stops.'
           : 'I could not run your code, so this comes from reading it.';
+  // No analyzer finding: build the idea from what the sandbox reported and quote the best source.
+  const f = verdict.firstFailure;
+  const fact =
+    verdict.status === 'failed' && f
+      ? `Test "${f.name}" expected ${f.expected || '?'} but your code returned ${f.actual || 'nothing'}${f.error ? ` (${f.error})` : ''}.`
+      : f?.error
+        ? `The run reported: ${f.error}.`
+        : '';
+  const likely = bug ? `This points to ${BUG_LABELS[bug] || bug}.` : '';
+  const quoted = src && quoteOf(src.snippet) ? `${src.origin === 'my_notes' ? 'Your notes say' : 'The textbook says'}: "${quoteOf(src.snippet)}"` : '';
   const idea =
     stripCode(a.logicalBugs?.[0]) ||
-    (bug ? `The likely problem is ${BUG_LABELS[bug] || bug}.` : '') ||
-    (verdict.firstFailure?.error ? `The failing test reports: ${verdict.firstFailure.error}` : '') ||
+    [fact, likely, quoted].filter(Boolean).join(' ') ||
     `Re-check the core idea of ${topic} against your code.`;
-  const again = repeated.length ? ` You have run into ${BUG_LABELS[repeated[0].bug] || repeated[0].bug} ${repeated[0].timesBefore} time(s) before.` : '';
   const hint = srcName
     ? `Re-read ${srcName} and compare it with your code line by line.`
     : a.edgeCases?.[0]
       ? `Trace this case by hand: ${stripCode(a.edgeCases[0])}`
       : `Trace the smallest failing input by hand and watch your loop bounds.`;
-  return { headline, missingIdea: `${idea}${again}`, hint };
+  return { headline, missingIdea: idea, hint };
 }
 
 export function createCoachGraph(deps = {}) {
@@ -284,16 +323,21 @@ export function createCoachGraph(deps = {}) {
   async function diagnoseNode(state) {
     emit(state, 'diagnose', 'Looking for the bug and the complexity', 'start');
     const { result, entry } = await runTool(state, 'analyze_code', { code: state.code, language: state.language }, (r) =>
-      `${r.analysis?.timeComplexity || '?'} time, ${(r.analysis?.logicalBugs || []).length} possible bug(s)`
+      r.model === 'fallback-heuristic'
+        ? `rough estimate only, no AI analysis: ${r.analysis?.timeComplexity || '?'}`
+        : `${r.analysis?.timeComplexity || '?'} time, ${(r.analysis?.logicalBugs || []).length} possible bug(s)`
     );
+    // Without a model the analyzer returns a static guess with generic tips. Keep the guess (labelled), drop the tips.
+    const analysisIsGuess = result?.model === 'fallback-heuristic';
+    if (analysisIsGuess && result.analysis) result.analysis = { ...result.analysis, edgeCases: [], optimizationTips: [] };
     // The analyzer may return corrected code. Drop it here unless the learner asked for the solution,
     // so it cannot leak through the state, the prompt or the report.
     const analysis = result?.analysis ? { ...result.analysis, correctedCode: state.revealSolution ? result.analysis.correctedCode || '' : '' } : null;
     const verdict = buildVerdict(state);
     // Code that passed every test has no bug to report, whatever a text pattern might suggest.
     const bugTypes =
-      verdict.status === 'passed' ? [] : classifyBugPatterns(analysis?.logicalBugs || [], state.code, [verdict.firstFailure?.error || '']);
-    return { analysis, bugTypes, trail: [entry] };
+      verdict.status === 'passed' ? [] : classifyBugPatterns(analysis?.logicalBugs || [], '', failureClues(verdict));
+    return { analysis, analysisIsGuess, bugTypes, trail: [entry] };
   }
 
   async function recallNode(state) {
@@ -334,7 +378,16 @@ export function createCoachGraph(deps = {}) {
     let started = Date.now();
     try {
       const rows = await withTimeout(
-        Promise.resolve(deps.learnerMemory.recordInteraction({ userId: state.userId, topics: state.problem?.topics || [], solved, bugClasses: state.bugTypes })),
+        Promise.resolve(
+          deps.learnerMemory.recordInteraction({
+            userId: state.userId,
+            topics: state.problem?.topics || [],
+            solved,
+            bugClasses: state.bugTypes,
+            // The sandbox result is the truth: a verified failure is a failed review, even with no named bug.
+            ...(verdict.verified ? { quality: verdict.status === 'passed' ? 4 : 2 } : {}),
+          })
+        ),
         toolTimeoutMs,
         'update_learning_memory timed out'
       );
@@ -373,7 +426,7 @@ export function createCoachGraph(deps = {}) {
           headline: 'This request was blocked by the safety check.',
           missingIdea: state.blocked,
           hint: 'Remove instructions to the AI or unsafe content from your code, then try again.',
-          complexity: { time: '', space: '' },
+          complexity: { time: '', space: '', estimated: false },
           bugTypes: [],
           repeatedMistakes: [],
           sources: [],
@@ -386,12 +439,12 @@ export function createCoachGraph(deps = {}) {
     }
 
     const a = state.analysis || {};
-    const known = new Map((state.profile?.recurringBugs || []).map((b) => [b.bug, Number(b.count) || 0]));
+    const known = new Map((state.profile?.recurringBugs || []).map((b) => [b.bug, Number(b.maxInOneTopic ?? b.count) || 0]));
     const repeatedMistakes = state.bugTypes.filter((b) => known.has(b)).map((b) => ({ bug: b, timesBefore: known.get(b) }));
     const similarPast = pickSimilarPast(state);
     const sources = buildSources(state, similarPast);
 
-    let narrative = ruleNarrative({ verdict, state, sources, repeated: repeatedMistakes });
+    let narrative = ruleNarrative({ verdict, state, sources });
     let narrativeBy = 'rules';
     if (llmAvailable && llm?.generateStructured) {
       try {
@@ -445,7 +498,7 @@ export function createCoachGraph(deps = {}) {
       headline: clip(narrative.headline, 200),
       missingIdea: clip(narrative.missingIdea, 900),
       hint: clip(narrative.hint, 600),
-      complexity: { time: clip(a.timeComplexity || '', 80), space: clip(a.spaceComplexity || '', 80) },
+      complexity: { time: clip(a.timeComplexity || '', 80), space: clip(a.spaceComplexity || '', 80), estimated: Boolean(state.analysisIsGuess) },
       bugTypes: state.bugTypes,
       repeatedMistakes,
       sources,

@@ -3,6 +3,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCoachGraph, CoachReportSchema } from '../../core/coachGraph.js';
+import { LearnerMemoryService } from '../../services/learnerMemoryService.js';
 
 const PROBLEM = {
   key: 'binary-search',
@@ -90,7 +91,7 @@ describe('Coach: a failing attempt', () => {
     assert.equal(r.verdict.firstFailure.name, 'case_2');
     assert.match(r.verdict.firstFailure.error, /IndexError/);
     assert.ok(r.bugTypes.includes('off_by_one'));
-    assert.deepEqual(r.complexity, { time: 'O(log N)', space: 'O(1)' });
+    assert.deepEqual(r.complexity, { time: 'O(log N)', space: 'O(1)', estimated: false });
 
     const origins = r.sources.map((s) => `${s.origin}:${s.citationId}`);
     assert.ok(origins.includes('textbook:dsa-book:chk-12'));
@@ -106,7 +107,7 @@ describe('Coach: a failing attempt', () => {
     assert.ok(out.trail.every((t) => t.status === 'ok' && typeof t.durationMs === 'number' && t.summary));
     assert.ok(calls.every((c) => c.userId === 'u1'), 'every tool runs as the signed-in user');
 
-    assert.deepEqual(recorded[0], { userId: 'u1', topics: PROBLEM.topics, solved: false, bugClasses: r.bugTypes });
+    assert.deepEqual(recorded[0], { userId: 'u1', topics: PROBLEM.topics, solved: false, bugClasses: r.bugTypes, quality: 2 });
     assert.deepEqual(r.nextReview, { topic: 'binary-search', nextReviewAt: '2026-12-16T00:00:00.000Z' });
     assert.equal(r.nextProblem.problem_key, 'two-sum', 'after a failure: an easier or same-level problem');
     assert.equal(r.narrativeBy, 'rules');
@@ -119,6 +120,24 @@ describe('Coach: a failing attempt', () => {
     assert.deepEqual(r.repeatedMistakes, [{ bug: 'off_by_one', timesBefore: 3 }]);
     const fresh = (await coach(makeDeps().deps)).report;
     assert.deepEqual(fresh.repeatedMistakes, []);
+  });
+
+  it('counts a repeated mistake per attempt, not once per topic of the problem', async () => {
+    // One earlier attempt on a 3-topic problem writes the bug to 3 topic rows. That is 1 time, not 3.
+    const row = (topic) => ({ topic, attempts: 1, successes: 0, accuracy: 0, lastQuality: 2, bugCounts: { off_by_one: 1 }, recurringBugs: ['off_by_one'], nextReviewAt: new Date().toISOString() });
+    const memory = new LearnerMemoryService(async () => ({ rows: [row('arrays'), row('searching'), row('binary-search')] }));
+    const profile = await memory.getLearnerProfile('u1');
+    assert.deepEqual(profile.recurringBugs, [{ bug: 'off_by_one', count: 3, maxInOneTopic: 1 }]);
+    const r = (await coach(makeDeps({ profile }).deps)).report;
+    assert.deepEqual(r.repeatedMistakes, [{ bug: 'off_by_one', timesBefore: 1 }]);
+  });
+
+  it('quotes a source without its "[Section: ...]" label', async () => {
+    const labelled = { ...MY_NOTE, content: '[Section: Binary search template] Use hi = n - 1 for a closed range.' };
+    const empty = { language: 'python', analysis: { logicalBugs: [], timeComplexity: '', spaceComplexity: '', edgeCases: [], optimizationTips: [], correctedCode: '' } };
+    const { deps } = makeDeps({ toolOverrides: { analyze_code: async () => empty, search_my_notes: async () => ({ matches: [labelled] }) } });
+    const r = (await coach(deps)).report;
+    assert.match(r.missingIdea, /Your notes say: "Use hi = n - 1 for a closed range\."/);
   });
 
   it('never gives the full solution unless asked', async () => {
@@ -142,6 +161,49 @@ describe('Coach: a passing attempt', () => {
     assert.equal(r.complexity.time, 'O(log N)');
     assert.equal(r.nextProblem.problem_key, 'search-rotated');
     assert.equal(recorded[0].solved, true);
+    assert.equal(recorded[0].quality, 4, 'a verified pass is a good review');
+  });
+});
+
+describe('Coach without an AI model (rules only)', () => {
+  const EMPTY_ANALYSIS = { language: 'python', analysis: { logicalBugs: [], timeComplexity: '', spaceComplexity: '', edgeCases: [], optimizationTips: [], correctedCode: '' } };
+  const EDGE_FAIL = {
+    executed: true, executionStatus: 'failed', language: 'python',
+    results: [{ name: 'found', passed: true, expected: 4, actual: 4 }, { name: 'single_element', passed: false, expected: 0, actual: -1 }],
+  };
+
+  it('builds the advice from the failing test and quotes the learner\'s own notes', async () => {
+    const { deps, recorded } = makeDeps({ run: EDGE_FAIL, toolOverrides: { analyze_code: async () => EMPTY_ANALYSIS } });
+    const r = (await coach(deps)).report;
+    assert.match(r.missingIdea, /single_element/, 'names the failing test');
+    assert.match(r.missingIdea, /expected 0/);
+    assert.match(r.missingIdea, /hi = len\(a\) - 1/, 'quotes the passage from the notes');
+    assert.ok(r.bugTypes.includes('off_by_one'), 'a wrong answer on an edge-case test is a boundary error');
+    assert.equal(recorded[0].quality, 2, 'a verified failure is never recorded as a pass');
+  });
+
+  it('does not guess bug types from words that only appear in the learner\'s code', async () => {
+    const plainFail = { executed: true, executionStatus: 'failed', language: 'python', results: [{ name: 'case_2', passed: false, expected: 3, actual: 5 }] };
+    const { deps } = makeDeps({ run: plainFail, toolOverrides: { analyze_code: async () => EMPTY_ANALYSIS } });
+    const r = (await coach(deps, { code: 'def solve(root, visited=None):\n    # avoid overflow and cycle\n    return None' })).report;
+    assert.deepEqual(r.bugTypes, []);
+  });
+
+  it('marks complexity as a rough estimate when it came from the static rule, and ignores its generic tips', async () => {
+    const guess = { language: 'python', model: 'fallback-heuristic', analysis: { logicalBugs: [], timeComplexity: 'O(N) estimated linear scan', spaceComplexity: 'O(1) auxiliary space', edgeCases: ['Empty input or single-element boundary'], optimizationTips: ['Consider hash-based lookup or two pointers if nested loops appear.'], correctedCode: '' } };
+    const { deps } = makeDeps({ run: PASSED_RUN, toolOverrides: { analyze_code: async () => guess } });
+    const out = await coach(deps);
+    assert.equal(out.report.complexity.estimated, true);
+    assert.doesNotMatch(JSON.stringify(out.report), /Consider hash-based lookup/);
+    assert.match(out.trail.find((t) => t.tool === 'analyze_code').summary, /rough estimate/);
+  });
+
+  it('a timeout is reported as too slow', async () => {
+    const slow = { executed: true, executionStatus: 'timeout', language: 'python', results: [], message: 'Execution timed out' };
+    const { deps } = makeDeps({ run: slow, toolOverrides: { analyze_code: async () => EMPTY_ANALYSIS } });
+    const r = (await coach(deps)).report;
+    assert.deepEqual(r.bugTypes, ['tle_bruteforce']);
+    assert.equal(r.verdict.status, 'timeout');
   });
 });
 

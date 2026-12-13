@@ -292,16 +292,20 @@ export class LearnerMemoryService {
 
     const nowMs = Date.now();
     const bugTotals = {};
+    // One attempt writes its bug to every topic of the problem, so the sum over topics over-counts attempts.
+    // The highest count within a single topic never does.
+    const bugMaxInOneTopic = {};
     for (const r of rows) {
       for (const [bug, cnt] of Object.entries(r.bugCounts || {})) {
         bugTotals[bug] = (bugTotals[bug] || 0) + Number(cnt || 0);
+        bugMaxInOneTopic[bug] = Math.max(bugMaxInOneTopic[bug] || 0, Number(cnt || 0));
       }
     }
 
     const recurringBugs = Object.entries(bugTotals)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5)
-      .map(([bug, count]) => ({ bug, count }));
+      .map(([bug, count]) => ({ bug, count, maxInOneTopic: bugMaxInOneTopic[bug] }));
 
     const weakTopics = rows
       .filter((r) => Number(r.accuracy) < 0.75 || Number(r.lastQuality) < 3)
