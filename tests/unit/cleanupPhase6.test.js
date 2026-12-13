@@ -109,3 +109,45 @@ describe('Fix 6.4: each page is downloaded only when it is opened', () => {
     assert.match(app, /<Suspense fallback=/);
   });
 });
+
+describe('Fix 6.6: layouts and keyboard / screen-reader use', () => {
+  it('every form field has an accessible name (aria-label or a <label htmlFor>)', async () => {
+    const { readdirSync } = await import('node:fs');
+    const dir = new URL('../../src/components/', import.meta.url);
+    const missing = [];
+    for (const f of readdirSync(dir).filter((n) => n.endsWith('.jsx'))) {
+      const src = readFileSync(new URL(f, dir), 'utf8');
+      for (const m of src.matchAll(/<(input|textarea|select)\b/g)) {
+        // Read the whole JSX tag: skip '>' inside {...} expressions (e.g. onChange={(e) => ...}) and strings.
+        let i = m.index + m[0].length;
+        for (let depth = 0, quote = null; i < src.length; i++) {
+          const c = src[i];
+          if (quote) { if (c === quote) quote = null; continue; }
+          if (c === '"' || c === "'" || c === '`') quote = c;
+          else if (c === '{') depth++;
+          else if (c === '}') depth--;
+          else if (c === '>' && depth === 0) break;
+        }
+        const attrs = src.slice(m.index, i);
+        const where = `${f}:${src.slice(0, m.index).split('\n').length} <${m[1]}>`;
+        const id = (attrs.match(/\bid="([^"]+)"/) || [])[1];
+        const labels = (attrs.match(/aria-label=/g) || []).length;
+        if (labels > 1) missing.push(`${where} has ${labels} aria-labels`);
+        const named = labels === 1 || /aria-labelledby=/.test(attrs) || (id && src.includes(`htmlFor="${id}"`));
+        if (!named) missing.push(where);
+      }
+    }
+    assert.deepEqual(missing, [], 'fields without a name');
+  });
+
+  it('form fields show a visible focus ring for keyboard users', () => {
+    const css = readFileSync(new URL('../../src/index.css', import.meta.url), 'utf8');
+    assert.match(css, /input:focus-visible,\s*textarea:focus-visible,\s*select:focus-visible\s*\{[^}]*outline:\s*2px solid/);
+  });
+
+  it('the AI fallback text tells the user what happened in plain words', async () => {
+    const src = readFileSync(new URL('../../core/multiAgentGraph.js', import.meta.url), 'utf8')
+      + readFileSync(new URL('../../prompts/schemas.js', import.meta.url), 'utf8');
+    assert.doesNotMatch(src, /structured parse failure/);
+  });
+});

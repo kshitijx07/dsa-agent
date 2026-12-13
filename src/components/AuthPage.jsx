@@ -100,7 +100,7 @@ export default function AuthPage({
           {mode === 'signup' && (
             <div className="space-y-1.5">
               <label className="block text-xs font-medium text-[var(--text-primary)]">Name</label>
-              <input
+              <input aria-label="Your name"
                 type="text"
                 required
                 minLength={2}
@@ -115,7 +115,7 @@ export default function AuthPage({
 
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-[var(--text-primary)]">Email</label>
-            <input
+            <input aria-label="Email"
               type="email"
               required
               value={email}
@@ -129,7 +129,7 @@ export default function AuthPage({
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-[var(--text-primary)]">Password</label>
             <div className="relative">
-              <input
+              <input aria-label="Password"
                 type={showPassword ? 'text' : 'password'}
                 required
                 minLength={mode === 'signup' ? 8 : 1}
@@ -153,7 +153,7 @@ export default function AuthPage({
           {mode === 'signup' && (
             <div className="space-y-1.5">
               <label className="block text-xs font-medium text-[var(--text-primary)]">Confirm password</label>
-              <input
+              <input aria-label="Confirm password"
                 type={showPassword ? 'text' : 'password'}
                 required
                 minLength={8}

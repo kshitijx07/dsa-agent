@@ -180,7 +180,7 @@ export default function KnowledgeExplorer({
                 <GitBranch className="w-3.5 h-3.5 text-[var(--primary-link)]" />
                 GitHub Repo
               </button>
-              <input
+              <input aria-label="Upload a note file"
                 ref={noteFileInputRef}
                 type="file"
                 accept=".pdf,.md,.txt,.cpp,.cc,.h,.py,.java,.js,.ts"
@@ -212,7 +212,7 @@ export default function KnowledgeExplorer({
 
         {ghOpen && user && (
           <form onSubmit={handleSyncGitHubRepo} className="flex flex-col sm:flex-row gap-2 pt-1">
-            <input
+            <input aria-label="GitHub repository URL"
               type="url"
               required
               value={ghUrl}
@@ -291,7 +291,7 @@ export default function KnowledgeExplorer({
           </div>
 
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto">
-            <input
+            <input aria-label="Quiz topic"
               type="text"
               value={quizTopic}
               onChange={(e) => setQuizTopic(e.target.value)}

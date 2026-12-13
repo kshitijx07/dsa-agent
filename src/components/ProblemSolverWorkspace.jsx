@@ -417,7 +417,7 @@ export default function ProblemSolverWorkspace({
         <div className={`lg:col-span-7 ${hasResults ? '2xl:col-span-5' : '2xl:col-span-8'} space-y-4 min-w-0`}>
           <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
             <label className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">Problem</label>
-            <textarea
+            <textarea aria-label="Problem statement"
               rows={3}
               value={customStatement}
               onChange={(e) => setCustomStatement(e.target.value)}
@@ -590,7 +590,7 @@ export default function ProblemSolverWorkspace({
                     {loadingAction === 'editorial' ? 'Matching...' : 'Find Missing Step'}
                   </button>
                 </div>
-                <textarea
+                <textarea aria-label="Editorial text"
                   rows={2}
                   value={editorialText}
                   onChange={(e) => setEditorialText(e.target.value)}
@@ -599,7 +599,7 @@ export default function ProblemSolverWorkspace({
                 />
               </div>
             )}
-            <textarea
+            <textarea aria-label="Code editor"
               rows={11}
               value={code}
               onChange={(e) => setCode(e.target.value)}

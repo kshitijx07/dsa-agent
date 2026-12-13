@@ -284,6 +284,14 @@ body {
   animation: pendulumSwing3d 4.8s ease-in-out infinite;
 }
 
+/* Keyboard users must see which field is active. Unlayered, so it wins over utility classes like outline-none. */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--primary-link);
+  outline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .clay-track-ltr,
   .clay-track-rtl,

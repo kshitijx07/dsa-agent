@@ -826,7 +826,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
               className="rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[var(--primary)] px-4 py-3 transition-all shadow-sm"
             >
             {showCodeBox && (
-              <textarea
+              <textarea aria-label="Code to analyze"
                 value={submittedCode}
                 onChange={(e) => setSubmittedCode(e.target.value)}
                 rows={4}
@@ -854,7 +854,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
               </div>
             )}
 
-            <input
+            <input aria-label="Message"
               type="text"
               value={inputQuery}
               onChange={(e) => setInputQuery(e.target.value)}
@@ -868,7 +868,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
 
             <div className="mt-2.5 flex items-end sm:items-center justify-between gap-2">
               <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1 sm:gap-1.5 relative" ref={toolsPopoverRef}>
-                <input
+                <input aria-label="Attach an image"
                   ref={imageInputRef}
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
@@ -880,7 +880,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
                   className="hidden"
                 />
 
-                <select
+                <select aria-label="Answer language"
                   value={language}
                   onChange={(e) => handleLanguageChange(e.target.value)}
                   className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] focus:outline-none cursor-pointer"

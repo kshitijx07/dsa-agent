@@ -626,7 +626,8 @@ export function createMultiAgentSwarm(deps = {}) {
       traceId: state.traceId,
       fallbackValue: {
         recognizedPatterns: state.queryPlan?.topics || [],
-        approachSummary: 'Fallback summary due to model rate limit or structured parse failure.',
+        approachSummary:
+          'The AI model could not give a full answer right now (it may be busy, not configured, or its reply was unusable). Here is a short starting point; please try again in a moment.',
         alternativeApproaches: [],
         pseudocode: '',
         implementation: '',

@@ -212,7 +212,7 @@ export function LivePlatformsPanel({
           {platformTab === 'codeforces' ? (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2">
-                <select
+                <select aria-label="Codeforces tag"
                   value={cfTag}
                   onChange={(e) => setCfTag(e.target.value)}
                   className="px-2.5 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs focus:outline-none min-w-0 max-w-full"
@@ -224,7 +224,7 @@ export function LivePlatformsPanel({
                   ))}
                 </select>
 
-                <select
+                <select aria-label="Rating range"
                   value={cfRatingBand}
                   onChange={(e) => setCfRatingBand(e.target.value)}
                   className="px-2.5 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs focus:outline-none min-w-0"
@@ -235,7 +235,7 @@ export function LivePlatformsPanel({
                   <option value="hard">1800+ (Hard)</option>
                 </select>
 
-                <input
+                <input aria-label="Filter problems by title or ID"
                   type="text"
                   value={cfQuery}
                   onChange={(e) => setCfQuery(e.target.value)}
@@ -344,7 +344,7 @@ export function LivePlatformsPanel({
                 Uses canonical LeetCode URLs and user-supplied problem notes cleanly without scraping gated endpoints.
               </p>
               <div className={`grid gap-2.5 ${compact ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-3'}`}>
-                <input
+                <input aria-label="LeetCode problem URL"
                   type="url"
                   required
                   value={lcUrl}
@@ -352,7 +352,7 @@ export function LivePlatformsPanel({
                   placeholder="https://leetcode.com/problems/trapping-rain-water/"
                   className={`${compact ? '' : 'md:col-span-2'} px-3.5 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[var(--primary)] min-w-0`}
                 />
-                <select
+                <select aria-label="Difficulty"
                   value={lcDifficulty}
                   onChange={(e) => setLcDifficulty(e.target.value)}
                   className="px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs focus:outline-none"
@@ -363,14 +363,14 @@ export function LivePlatformsPanel({
                 </select>
               </div>
               <div className={`grid gap-2.5 ${compact ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'}`}>
-                <input
+                <input aria-label="Problem title"
                   type="text"
                   value={lcTitle}
                   onChange={(e) => setLcTitle(e.target.value)}
                   placeholder="Title (auto-derived from URL if blank)"
                   className="px-3.5 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs focus:outline-none focus:border-[var(--primary)] min-w-0"
                 />
-                <input
+                <input aria-label="Topics"
                   type="text"
                   value={lcTopics}
                   onChange={(e) => setLcTopics(e.target.value)}
@@ -379,7 +379,7 @@ export function LivePlatformsPanel({
                 />
               </div>
               <div className="flex flex-col sm:flex-row gap-2.5">
-                <textarea
+                <textarea aria-label="Problem statement"
                   rows={2}
                   value={lcStatement}
                   onChange={(e) => setLcStatement(e.target.value)}

@@ -66,7 +66,7 @@ export default function Header({
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`px-2.5 sm:px-3.5 py-1 rounded-full text-[11px] sm:text-xs font-medium transition-all whitespace-nowrap ${
+                className={`px-2 sm:px-3.5 py-1 rounded-full text-[11px] sm:text-xs font-medium transition-all whitespace-nowrap ${
                   activeTab === item.id
                     ? 'bg-[var(--primary)] text-[var(--primary-ink)] font-semibold shadow-2xs'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -81,7 +81,7 @@ export default function Header({
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           {user ? (
             <div className="flex items-center gap-1.5 sm:gap-2 pl-2.5 sm:pl-3 pr-1 sm:pr-1.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] sm:text-xs">
-              <span className="text-[var(--text-primary)] max-w-[64px] sm:max-w-[110px] truncate font-medium">
+              <span className="hidden min-[400px]:inline text-[var(--text-primary)] max-w-[64px] sm:max-w-[110px] truncate font-medium">
                 {user.name || user.email}
               </span>
               {user.role === 'admin' && (
