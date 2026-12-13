@@ -49,7 +49,7 @@ flowchart TD
         Queue["Job Queue (PostgreSQL Local / AWS SQS FIFO)"]
         Gemini["Google Gemini API\n(gemini-2.5-flash + gemini-embedding-001)"]
         CFAPI["Codeforces Public API\n(Authorized Problem Metadata)"]
-        Pinecone[("Pinecone (Optional VectorStore Adapter)")]
+        Pinecone[("Old Pinecone index (one-time copy source)")]
     end
 
     Web --> WAF
@@ -70,7 +70,7 @@ flowchart TD
     Worker --> CFAPI
     Worker --> Gemini
     Worker --> PG
-    Worker -. optional .-> Pinecone
+    Pinecone -. npm run migrate:pinecone .-> Worker
 ```
 
 ---
@@ -221,7 +221,7 @@ Executed via `npm run eval -- --offline` against [`eval/goldenDataset.json`](../
 ---
 
 ## 7. Honest Implementation & Credential Boundaries
-- **Implemented & Verified Locally (Mocked/Offline)**: Syntax check across 45 JS modules, 18/18 unit & adversarial tests, 2/2 mocked LangGraph + Express SSE integration tests, 1/1 mocked E2E HTTP journey, Vite React 19 production build, and offline retrieval evaluation.
+- **Implemented & Verified Locally**: see the current test and build results in README section 16.2.
 - **Requires Running Services / Credentials**:
   - Live PostgreSQL (`pgvector/pgvector:pg16` via `docker compose up` or AWS RDS PostgreSQL 16) for `npm run migrate`, `PgCheckpointer` persistence, and `PostgresPgvectorStore`.
   - `GEMINI_API_KEY` for live Gemini 2.5 Flash reasoning and `gemini-embedding-001` 768-dim embeddings.

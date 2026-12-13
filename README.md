@@ -75,7 +75,7 @@ Instead of a single-prompt LLM wrapper, it wires together:
 
 | Limitation in Basic RAG Chatbots | Platform Solution |
 | :--- | :--- |
-| **Static vendor lock-in & split databases** | **PostgreSQL-first architecture** (`pgvector` + `tsvector` + relational state in one Docker service), keeping `PineconeVectorStore` strictly optional via adapter pattern. |
+| **Static vendor lock-in & split databases** | **PostgreSQL-first architecture** (`pgvector` + `tsvector` + relational state in one Docker service), with no second vector database to run (an old Pinecone index can be copied in once with `npm run migrate:pinecone`). |
 | **Fixed character windows break code & proofs** | **Structure-aware & AST-friendly code chunkers** (`structureChunker.js`, `codeChunker.js`) maintain headings, pages, functions, and parent-child hierarchies. |
 | **Dense-only retrieval misses exact Big-O/algo names** | **Hybrid Search + Reciprocal Rank Fusion (`k=60`)** combines cosine HNSW vectors with OR-tokenized `tsvector` lexical ranking, overlap reranking, and diversity caps. |
 | **All users share one flat index** | **Tenant & Visibility Scoping (`shared` vs. `private`):** Every query filters by `(d.visibility = 'shared' OR d.owner_user_id = $userId)`. Private notes, GitHub syncs, and past submissions stay isolated per user. |
@@ -449,7 +449,7 @@ Tracks inputs (`userQuery`, `submittedCode`, `language`, `hintMode`, `revealSolu
 
 - **Prompt Injection & Secret Protection ([`prompts/guardrails.js`](prompts/guardrails.js)):** Blocks jailbreaks (`ignore previous instructions`, system prompt/secret exfiltration, OS exploit attempts) before LLM calls; wraps all external text/code/chunks inside `<untrusted_*>` tags ([`prompts/contextBuilder.js`](prompts/contextBuilder.js)); strips fabricated `[source:chunk]` citations (`verifyCitations`), scrubs leaked keys (`AIza*`, `AQ.*`, `sk-*`, PII), and injects an explicit static-only verification notice if runtime execution was not executed.
 - **Auth, Fail-Closed Config & RBAC ([`services/authService.js`](services/authService.js), [`config/index.js`](config/index.js), [`backend/middleware/auth.js`](backend/middleware/auth.js)):** Pure Node `crypto.scrypt` password hashing, `HS256` JWTs with `jti` revocation table (`revoked_tokens`), `user` vs `admin` roles, fail-closed startup guard (`SECURITY_CONFIG_ERROR`) when `NODE_ENV=production` lacks a non-default `JWT_SECRET`, and strict `403` ownership checks (`assertThreadAccess` + `ownerUserId` checkpoint metadata) across private threads, LangGraph checkpoints, notes, and submissions.
-- **Isolated Code Sandbox ([`execution/sandboxRunner.js`](execution/sandboxRunner.js)):** Default safe `SANDBOX_MODE=disabled` (`static_only`). When `SANDBOX_MODE=docker`, spawns `--rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --user=65534:65534 --memory=128m --cpus=0.5 --pids-limit=32` ephemeral containers across `python:3.12-alpine`, `node:22-alpine`, `gcc:14-alpine`, and `eclipse-temurin:21-alpine`.
+- **Isolated Code Sandbox ([`execution/sandboxRunner.js`](execution/sandboxRunner.js)):** Default safe `SANDBOX_MODE=disabled` (`static_only`). When `SANDBOX_MODE=docker`, spawns `--rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --user=65534:65534 --memory=128m --cpus=0.5 --pids-limit=32` ephemeral containers (C++ gets at least 256 MB for the compiler) across `python:3.12-alpine`, `node:22-alpine`, `gcc:13-bookworm`, and `eclipse-temurin:21-jdk-alpine`. Compiled programs run from a small exec-only tmpfs; timed-out containers are killed and removed. Java/C++ solutions use a LeetCode-style `class Solution` with a `solve(...)` method, and pass/fail is decided outside the container from the program's output.
 
 ---
 
@@ -577,7 +577,7 @@ c:\Users\kshit\Desktop\langhgraph
 ├── db/
 │   ├── pool.js                      # pg connection pool, transactions & health check
 │   ├── migrate.js                   # Idempotent SQL migration runner
-│   ├── vectorStore.js               # PostgresPgvectorStore (tenant SQL filters, HNSW+FTS+RRF) & Pinecone adapter
+│   ├── vectorStore.js               # PostgresPgvectorStore (tenant SQL filters, HNSW+FTS+RRF)
 │   └── migrations/                  # 001..007 SQL migrations
 ├── docs/
 │   ├── ARCHITECTURE.md              # Design specification
@@ -645,19 +645,21 @@ c:\Users\kshit\Desktop\langhgraph
    ```
 
 **NPM Scripts Reference:**
-- `npm run build` — Production Vite bundle into `dist/` (`1603` modules)
-- `npm run lint` — Node `--check` syntax verification across all `54` JS modules
+- `npm run build` — Production Vite bundle into `dist/` (each page is a separate chunk loaded on first use; React in its own cacheable chunk)
+- `npm run lint` — `node --check` syntax check of every backend JS module (not a full linter; `.jsx` is checked by the build)
 - `npm run eval` — Runs retrieval metrics; run `node eval/runEval.js --offline --triad` (or `--live`) for full RAG Triad reporting
 - `npm run mcp` — Launches the standalone stdio MCP server
-- `node --test --test-force-exit tests/unit/*.test.js tests/adversarial/*.test.js tests/integration/*.test.js tests/e2e/*.test.js` — Executes all `8` test suites (`55` tests) against `.env.test.example` (`dsa_audit_test`) without touching dev/prod data
+- `npm test` — unit + adversarial tests (no database needed)
+- `npm run test:integration` / `npm run test:e2e` — need the isolated test database: copy `.env.test.example` to `.env.test` and follow the 3 setup steps at its top. Tests refuse any database whose name does not end in `_test` and use Redis DB 15. Integration files run one at a time.
+- `npm run test:sandbox` — real Docker sandbox tests (needs Docker; pulls the language images once)
 
 ---
 
 ## 15. Cloud-Native AWS Infrastructure & CI/CD
 
-- **Terraform Modules ([`terraform/`](terraform/main.tf)):** Provisions `vpc`, `ecr`, `eks`, `s3`, `waf`, `cloudfront_alb` (routes `/*` -> S3 static bundle and `/api/*` -> ALB/EKS with zero CORS drift), `elasticache` (Redis), `sqs`, `signer` + KMS, `secrets`, `iam_oidc` (keyless GitHub Actions auth), and `rds_postgres` (PostgreSQL 16 `pgvector`).
+- **Terraform Modules ([`terraform/`](terraform/main.tf)):** Provisions `vpc`, `ecr`, `eks`, `s3`, `waf`, `cloudfront_alb` (routes `/*` -> S3 static bundle and `/api/*` -> ALB/EKS with zero CORS drift), `elasticache` (Redis), `sqs`, `signer` + KMS (provisioned, but CI does not sign images yet), `secrets`, `iam_oidc` (keyless GitHub Actions auth), and `rds_postgres` (PostgreSQL 16 `pgvector`).
 - **Kubernetes ([`k8s/`](k8s/)):** Separate API & worker deployments, HPA autoscaling, service definitions, and restrictive network policies.
-- **GitHub Actions ([`.github/workflows/`](.github/workflows/)):** Runs quality gates + evaluation checks, builds container images, scans with Trivy, pushes via OIDC to ECR, deploys to EKS, and invalidates CloudFront.
+- **GitHub Actions ([`.github/workflows/`](.github/workflows/)):** Runs quality gates + evaluation checks, builds container images, scans with Trivy, pushes via OIDC to ECR, deploys to EKS, and invalidates CloudFront. One-time AWS/cluster setup (secrets, load balancer controller, deploy permissions, GitHub variables) is in [`DEPLOY.md`](DEPLOY.md).
 
 ---
 
@@ -677,18 +679,20 @@ Evaluated across [`eval/goldenDataset.json`](eval/goldenDataset.json) (`6` curat
   - **Grounded Faithfulness:** `1.0000`
   - **Sandbox Pass Rate:** `null` (honestly omitted until `SANDBOX_MODE=docker` + `--sandbox` is enabled; pass `--judge` with a live Gemini key to blend LLM-as-a-Judge scores).
 
-### 16.2 Engineering Audit, Test & Build Verification (`55/55` Passing Across `8` Suites)
+### 16.2 Test & Build Results (run on 2026-12-14)
 
-- `npm run lint`: **`54/54` JS modules passed** (`0` syntax errors, `0` circular imports)
-- `npm run build`: **Vite production bundle (`1603` modules cleanly built)**
-- [`tests/unit/coreComponents.test.js`](tests/unit/coreComponents.test.js): **`21/21` passed** (chunkers, PII redaction, embeddings, `KeyRotator`, RRF, tenant SQL filters, SM-2 learner memory, semantic cache, Triad eval, compare detector, template library, GitHub URL validator)
-- [`tests/unit/algorithmsAndRegression.test.js`](tests/unit/algorithmsAndRegression.test.js): **`11/11` passed** (deterministic property/differential algorithm oracles + P0/P1 audit regression checks)
-- [`tests/adversarial/securityAndResilience.test.js`](tests/adversarial/securityAndResilience.test.js): **`9/9` passed** (XSS/injection neutralization, SSRF & LeetCode GraphQL blocking, sandbox isolation, malformed MCP calls, circuit breaker, `/health/ready` `503`, RBAC `401/403`, pre-LLM jailbreak block)
-- [`tests/integration/apiAndGraph.test.js`](tests/integration/apiAndGraph.test.js): **`7/7` passed** (Swarm routes, parallel `retrievalAgent || codeAnalyzer`, SSE streaming tokens, Conversation CRUD, Private Notes, Semantic Cache, Vision node, Compare dual-retrieval, Micro-Quiz, Editorial-Slice, GitHub connector)
-- [`tests/integration/dbPipelineAndLlm.test.js`](tests/integration/dbPipelineAndLlm.test.js): **`4/4` passed** (live `dsa_audit_test` PG/pgvector isolation, `FOR UPDATE SKIP LOCKED` worker concurrency, pipeline & LLM circuit-breaker fallback)
-- [`tests/integration/routesMatrix.test.js`](tests/integration/routesMatrix.test.js): **`2/2` passed** (Express `/api/v1` positive/negative/RBAC matrix + spawned stdio MCP client protocol verification)
-- [`tests/e2e/userJourney.test.js`](tests/e2e/userJourney.test.js): **`1/1` passed** (Chat -> Retrieval -> Sandbox/Validation journey)
-- **Live Browser Responsive & Dual-Theme QA:** Verified across `375×812`, `768×1024`, `1280×800`, `1440×900`, and `1920×1080` in both Pastel Christmas Light Mode and Aqua Splash Dark Mode (`0` console errors, `0` horizontal overflow).
+| Check | Result |
+| :--- | :--- |
+| `npm test` (unit + adversarial) | 202/202 passed |
+| `npm run test:integration` (isolated `dsa_intelligence_test` DB, Redis DB 15) | 26/26 passed |
+| `npm run test:e2e` | 1/1 passed |
+| `npm run test:sandbox` (real Docker, Python/JS/Java/C++) | 27/27 passed, no containers left behind |
+| `npm run lint` (syntax only) / `npm run build` | passed / built, no chunk-size warning |
+| `npm audit --omit=dev --audit-level=critical` (CI gate) | passes (0 critical; 5 high remain in `@langchain/core`, `@langchain/langgraph`, `zod` and their deps, which need major upgrades) |
+| `terraform fmt` / `validate` (Terraform 1.9.8, as in CI) | passed |
+| Browser check (headless Chromium, 320–1280 px, dark and light) | no console errors, no sideways scrolling, every form field named, visible keyboard focus |
+
+The offline retrieval scores in 16.1 come from a small corpus written to match the golden questions, so treat them as a smoke test, not a quality measure.
 
 ---
 
@@ -698,7 +702,7 @@ Evaluated across [`eval/goldenDataset.json`](eval/goldenDataset.json) (`6` curat
 | :--- | :--- | :--- |
 | `PORT` / `LOG_LEVEL` | `3001` / `info` | Express HTTP port and Winston log level |
 | `DATABASE_URL` | `postgresql://postgres:postgres@localhost:5432/dsa_intelligence` | PostgreSQL 16 + `pgvector` URI |
-| `VECTOR_STORE_BACKEND` | `pgvector` | Vector backend (`pgvector` default, `pinecone` optional) |
+| `VECTOR_STORE_BACKEND` | `pgvector` | Vector backend (only `pgvector` is supported) |
 | `GEMINI_API_KEY` | `""` | Comma-separated Gemini API keys for round-robin rotation |
 | `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL` | `gemini-2.5-flash` / `gemini-2.0-flash` | Primary and fallback Gemini models |
 | `GEMINI_EMBEDDING_MODEL` / `EMBEDDING_DIMENSION` | `gemini-embedding-001` / `768` | Embedding model & enforced vector dimension |
@@ -706,7 +710,7 @@ Evaluated across [`eval/goldenDataset.json`](eval/goldenDataset.json) (`6` curat
 | `SEMANTIC_CACHE_THRESHOLD` / `SEMANTIC_CACHE_TTL_SECONDS` | `0.94` / `600` | Cosine match threshold and semantic cache TTL |
 | `SANDBOX_MODE` / `SANDBOX_TIMEOUT_MS` | `disabled` / `5000` | Set `docker` for isolated container execution |
 | `REDIS_URL` / `SQS_QUEUE_URL` | `""` | Optional Redis cache/rate-limiter and AWS SQS queue |
-| `AUTH_MODE` / `JWT_SECRET` / `REQUEST_BODY_LIMIT` | `optional` / `dev-fallback` (required in prod) / `4mb` | Auth enforcement mode, JWT signing secret (fail-closed in `NODE_ENV=production`), body size cap |
+| `AUTH_MODE` / `JWT_SECRET` / `REQUEST_BODY_LIMIT` | `required` / insecure dev value (the app refuses to start in production without a strong secret) / `4mb` | Auth enforcement mode, JWT signing secret (fail-closed in `NODE_ENV=production`), body size cap |
 
 ---
 
@@ -718,7 +722,7 @@ Evaluated across [`eval/goldenDataset.json`](eval/goldenDataset.json) (`6` curat
 | RAG queries return `0` shared chunks | Seed PDF hasn't been indexed yet. Run `npm run index`. |
 | Codeforces API fails offline | Outbound network required for `https://codeforces.com/api`; catalog problems remain available locally. |
 | Sandbox returns `executionStatus: 'disabled'` | Default safe policy. Set `SANDBOX_MODE=docker` on a Docker-enabled host to enable ephemeral container execution. |
-| Node test runner hangs after suite finishes | Always run `node --test --test-force-exit ...` so background Redis/pool keepalive sockets exit immediately. |
+| Node test runner hangs after suite finishes | It should not: every suite closes its database pool and Redis client. A hang means a test left a connection open, so fix the teardown rather than adding `--test-force-exit`. |
 
 ---
 

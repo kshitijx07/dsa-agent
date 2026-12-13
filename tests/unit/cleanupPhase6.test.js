@@ -151,3 +151,26 @@ describe('Fix 6.6: layouts and keyboard / screen-reader use', () => {
     assert.doesNotMatch(src, /structured parse failure/);
   });
 });
+
+describe('Fix 6.5: README claims match the code', () => {
+  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
+
+  it('every `npm run X` in the README is a real script', () => {
+    const scripts = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).scripts;
+    const used = [...new Set([...readme.matchAll(/npm run ([a-z0-9:-]+)/g)].map((m) => m[1]))];
+    assert.ok(used.length > 5);
+    for (const s of used) assert.ok(scripts[s], `npm run ${s} exists`);
+  });
+
+  it('the AUTH_MODE default in the README is the one the code uses', async () => {
+    const { loadConfig } = await import('../../config/index.js');
+    const row = readme.split('\n').find((l) => l.startsWith('| `AUTH_MODE`'));
+    assert.ok(row.includes(`| \`${loadConfig({}).authMode}\` /`), row);
+  });
+
+  it('removed or false claims stay gone', () => {
+    assert.doesNotMatch(readme, /`pinecone` optional|Pinecone adapter|0` circular imports|--test-force-exit \.\.\.` so|dsa_audit_test|reports\//);
+    const mcpTools = (readFileSync(new URL('../../backend/mcp-server.js', import.meta.url), 'utf8').match(/inputSchema/g) || []).length; // only tools have an inputSchema
+    assert.match(readme, new RegExp(`\\*\\*${mcpTools} Zod-validated tools\\*\\*`), `README tool count matches the ${mcpTools} tools in mcp-server.js`);
+  });
+});
