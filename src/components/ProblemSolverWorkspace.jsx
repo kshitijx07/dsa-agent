@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Code2, Play, Lightbulb, ShieldCheck, Bug, Sparkles, Clock, HardDrive, RefreshCw, ExternalLink } from 'lucide-react';
+import { Code2, Play, Lightbulb, ShieldCheck, Bug, Sparkles, Clock, HardDrive, RefreshCw, ExternalLink, Globe } from 'lucide-react';
 import { authFetch, apiJson } from '../utils/apiClient';
 import MarkdownRenderer from './MarkdownRenderer';
+import LivePlatformsModal from './LivePlatformsModal';
 
 const DEFAULT_TEMPLATES = {
   python: `def solve(nums, target):\n    seen = {}\n    for i, x in enumerate(nums):\n        if target - x in seen:\n            return [seen[target - x], i]\n        seen[x] = i\n    return []\n`,
@@ -15,8 +16,10 @@ export default function ProblemSolverWorkspace({
   initialProblemKey = '',
   user = null,
   onOpenAuth = null,
+  onRefreshStats = null,
 }) {
   const [problems, setProblems] = useState([]);
+  const [platformsModalOpen, setPlatformsModalOpen] = useState(false);
   const [selectedProblemKey, setSelectedProblemKey] = useState(initialProblemKey || 'two-sum');
   const [selectedProblemMeta, setSelectedProblemMeta] = useState(null);
   const [customStatement, setCustomStatement] = useState(
@@ -184,6 +187,22 @@ export default function ProblemSolverWorkspace({
     }
   };
 
+  const handleProblemImported = (importedProblem) => {
+    if (!importedProblem?.problem_key) return;
+    setProblems((prev) => {
+      const exists = prev.some((p) => p.problem_key === importedProblem.problem_key);
+      const next = exists
+        ? prev.map((p) => (p.problem_key === importedProblem.problem_key ? importedProblem : p))
+        : [importedProblem, ...prev];
+      handleSelectProblem(importedProblem.problem_key, next);
+      return next;
+    });
+    setSwarmOutput(null);
+    setAnalysis(null);
+    setHints([]);
+    setValidation(null);
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5 text-[var(--text-primary)]">
       <div className="surface-card rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
@@ -208,6 +227,15 @@ export default function ProblemSolverWorkspace({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPlatformsModalOpen(true)}
+            className="px-3.5 py-1.5 rounded-full bg-[#80C9CB] text-[#162122] text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 transition-opacity"
+          >
+            <Globe className="w-3.5 h-3.5" />
+            Live Platforms
+          </button>
+
           <select
             value={selectedProblemKey}
             onChange={(e) => handleSelectProblem(e.target.value)}
@@ -420,6 +448,13 @@ export default function ProblemSolverWorkspace({
           )}
         </div>
       </div>
+
+      <LivePlatformsModal
+        isOpen={platformsModalOpen}
+        onClose={() => setPlatformsModalOpen(false)}
+        onProblemImported={handleProblemImported}
+        onRefreshStats={onRefreshStats}
+      />
     </div>
   );
 }
