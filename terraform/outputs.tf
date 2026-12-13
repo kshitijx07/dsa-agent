@@ -28,6 +28,16 @@ output "api_target_group_arn" {
   value       = module.cloudfront_alb.api_target_group_arn
 }
 
+output "external_secrets_role_arn" {
+  description = "IAM role for External Secrets Operator (set as GitHub variable EXTERNAL_SECRETS_ROLE_ARN)"
+  value       = module.eks.external_secrets_role_arn
+}
+
+output "app_secret_name" {
+  description = "Secrets Manager secret holding the app settings (set as GitHub variable APP_SECRET_NAME)"
+  value       = module.secrets.secret_name
+}
+
 output "eks_cluster_name" {
   description = "Amazon EKS Cluster Name"
   value       = module.eks.cluster_name

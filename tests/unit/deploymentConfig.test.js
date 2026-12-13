@@ -90,3 +90,60 @@ describe('Fix 5.2: the load balancer can reach the API pods', () => {
     assert.match(deploy, /API_TARGET_GROUP_ARN:\s*\$\{\{\s*vars\.API_TARGET_GROUP_ARN\s*\}\}/);
   });
 });
+
+const K8S_FILES = ['deployment.yaml', 'worker-deployment.yaml', 'migrate-job.yaml', 'service.yaml', 'hpa.yaml',
+  'network-policy.yaml', 'target-group-binding.yaml', 'external-secrets.yaml'].map((f) => `k8s/${f}`);
+const tfBlock = (src, type, name) => (src.match(new RegExp(`resource\\s+"${type}"\\s+"${name}"\\s*\\{[\\s\\S]*?\\n\\}`)) || [])[0];
+
+describe('Fix 5.1: dsa-swarm-secrets is created from AWS Secrets Manager, with no values in git', () => {
+  it('every Kubernetes secret the pods use is produced by an ExternalSecret', () => {
+    const docs = K8S_FILES.flatMap(k8sDocs);
+    const targets = docs.filter((d) => /^kind:\s*ExternalSecret/m.test(d)).map((d) => field(d, /target:\s*\n\s+name:\s*(\S+)/));
+    const used = new Set(docs.flatMap((d) => [...d.matchAll(/secret(?:Ref|KeyRef):\s*\n\s+name:\s*(\S+)/g)].map((m) => m[1])));
+    assert.ok(used.has('dsa-swarm-secrets'));
+    for (const name of used) assert.ok(targets.includes(name), `${name} is synced by an ExternalSecret`);
+  });
+
+  it('no Kubernetes Secret with values is committed', () => {
+    for (const f of K8S_FILES) {
+      for (const d of k8sDocs(f)) assert.doesNotMatch(d, /^kind:\s*Secret\s*$/m, `${f} must not contain a Secret`);
+    }
+  });
+
+  it('the sync uses its own service account; that role can read only the app secret', () => {
+    const docs = k8sDocs('k8s/external-secrets.yaml');
+    const sa = docs.find((d) => /^kind:\s*ServiceAccount/m.test(d));
+    const saName = field(sa, /^\s{2}name:\s*(\S+)/m);
+    assert.match(sa, /eks\.amazonaws\.com\/role-arn:\s*REPLACE_WITH_EXTERNAL_SECRETS_ROLE_ARN/);
+    const store = docs.find((d) => /^kind:\s*SecretStore/m.test(d));
+    assert.equal(field(store, /serviceAccountRef:\s*\n\s+name:\s*(\S+)/), saName, 'SecretStore authenticates as that service account');
+    const es = docs.find((d) => /^kind:\s*ExternalSecret/m.test(d));
+    assert.match(es, /extract:\s*\n\s+key:\s*REPLACE_WITH_APP_SECRET_NAME/);
+
+    const eks = read('terraform/modules/eks/main.tf');
+    const role = tfBlock(eks, 'aws_iam_role', 'external_secrets');
+    assert.ok(role, 'eks module defines an external_secrets IAM role');
+    assert.ok(role.includes(`system:serviceaccount:\${var.app_namespace}:${saName}`), 'trust is limited to that service account');
+    const pol = tfBlock(eks, 'aws_iam_role_policy', 'external_secrets_read_app_secret');
+    assert.match(pol, /Resource\s*=\s*var\.app_secret_arn/);
+    assert.doesNotMatch(pol, /Resource\s*=\s*"\*"/);
+  });
+
+  it('the node role (shared by every pod) no longer reads Secrets Manager', () => {
+    const node = tfBlock(read('terraform/modules/eks/main.tf'), 'aws_iam_role_policy', 'worker_runtime_sqs_secrets');
+    assert.doesNotMatch(node, /secretsmanager:/);
+  });
+
+  it('the deploy syncs the secret before running migrations', () => {
+    const deploy = read('.github/workflows/deploy.yml');
+    const sync = deploy.indexOf('k8s/external-secrets.yaml | kubectl apply -f -');
+    const wait = deploy.indexOf('kubectl wait --for=condition=Ready externalsecret/dsa-swarm-secrets');
+    const migrate = deploy.indexOf('k8s/migrate-job.yaml');
+    assert.ok(sync > 0 && wait > sync && migrate > wait, 'apply ExternalSecret, wait until Ready, then migrate');
+    for (const v of ['EXTERNAL_SECRETS_ROLE_ARN', 'APP_SECRET_NAME']) {
+      assert.match(deploy, new RegExp(`${v}:\\s*\\$\\{\\{\\s*vars\\.${v}\\s*\\}\\}`), `${v} comes from a GitHub variable`);
+    }
+    assert.match(read('terraform/outputs.tf'), /output\s+"external_secrets_role_arn"/);
+    assert.match(read('terraform/outputs.tf'), /output\s+"app_secret_name"/);
+  });
+});

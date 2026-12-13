@@ -78,8 +78,10 @@ jobs:
           S3_STATIC_BUCKET: ${{ vars.S3_STATIC_BUCKET }}
           CLOUDFRONT_DISTRIBUTION_ID: ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}
           API_TARGET_GROUP_ARN: ${{ vars.API_TARGET_GROUP_ARN }}
+          EXTERNAL_SECRETS_ROLE_ARN: ${{ vars.EXTERNAL_SECRETS_ROLE_ARN }}
+          APP_SECRET_NAME: ${{ vars.APP_SECRET_NAME }}
         run: |
-          for v in AWS_ROLE_TO_ASSUME S3_STATIC_BUCKET CLOUDFRONT_DISTRIBUTION_ID API_TARGET_GROUP_ARN; do
+          for v in AWS_ROLE_TO_ASSUME S3_STATIC_BUCKET CLOUDFRONT_DISTRIBUTION_ID API_TARGET_GROUP_ARN EXTERNAL_SECRETS_ROLE_ARN APP_SECRET_NAME; do
             if [ -z "${!v}" ]; then
               echo "Missing required secret/var: $v" >&2
               exit 1
@@ -128,8 +130,15 @@ jobs:
           AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
           IMAGE_URI: ${{ steps.login-ecr.outputs.registry }}/dsa-swarm-app:${{ github.sha }}
           API_TARGET_GROUP_ARN: ${{ vars.API_TARGET_GROUP_ARN }}
+          EXTERNAL_SECRETS_ROLE_ARN: ${{ vars.EXTERNAL_SECRETS_ROLE_ARN }}
+          APP_SECRET_NAME: ${{ vars.APP_SECRET_NAME }}
         run: |
           aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"
+          # Create/refresh dsa-swarm-secrets from AWS Secrets Manager before anything that needs it.
+          sed -e "s|REPLACE_WITH_EXTERNAL_SECRETS_ROLE_ARN|$EXTERNAL_SECRETS_ROLE_ARN|g" \
+              -e "s|REPLACE_WITH_AWS_REGION|$AWS_REGION|g" \
+              -e "s|REPLACE_WITH_APP_SECRET_NAME|$APP_SECRET_NAME|g" k8s/external-secrets.yaml | kubectl apply -f -
+          kubectl wait --for=condition=Ready externalsecret/dsa-swarm-secrets --timeout=120s
           kubectl delete job dsa-db-migrate --ignore-not-found
           sed "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" k8s/migrate-job.yaml | kubectl apply -f -
           kubectl wait --for=condition=complete job/dsa-db-migrate --timeout=180s

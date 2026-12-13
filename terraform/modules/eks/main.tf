@@ -76,6 +76,8 @@ resource "aws_iam_role_policy_attachment" "registry_policy" {
   role       = aws_iam_role.node_role.name
 }
 
+# Pods use the node role for SQS. App secrets are NOT readable here (every pod shares this role):
+# only External Secrets Operator's own role below can read them.
 resource "aws_iam_role_policy" "worker_runtime_sqs_secrets" {
   name = "dsa-eks-runtime-sqs-secrets-${var.environment}"
   role = aws_iam_role.node_role.id
@@ -94,18 +96,62 @@ resource "aws_iam_role_policy" "worker_runtime_sqs_secrets" {
           "sqs:GetQueueUrl"
         ]
         Resource = var.sqs_queue_arn
-      },
+      }
+    ]
+  })
+}
+
+# IAM roles for service accounts (IRSA): lets one Kubernetes service account assume one IAM role.
+resource "aws_iam_openid_connect_provider" "cluster" {
+  url            = aws_eks_cluster.main.identity[0].oidc[0].issuer
+  client_id_list = ["sts.amazonaws.com"]
+}
+
+locals {
+  oidc_issuer_host = replace(aws_eks_cluster.main.identity[0].oidc[0].issuer, "https://", "")
+}
+
+# Assumed only by the service account dsa-external-secrets (k8s/external-secrets.yaml).
+resource "aws_iam_role" "external_secrets" {
+  name = "dsa-external-secrets-${var.environment}"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
       {
-        Sid    = "SecretsManagerAppRead"
-        Effect = "Allow"
-        Action = [
-          "secretsmanager:GetSecretValue",
-          "secretsmanager:DescribeSecret"
-        ]
+        Effect    = "Allow"
+        Action    = "sts:AssumeRoleWithWebIdentity"
+        Principal = { Federated = aws_iam_openid_connect_provider.cluster.arn }
+        Condition = {
+          StringEquals = {
+            "${local.oidc_issuer_host}:aud" = "sts.amazonaws.com"
+            "${local.oidc_issuer_host}:sub" = "system:serviceaccount:${var.app_namespace}:dsa-external-secrets"
+          }
+        }
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy" "external_secrets_read_app_secret" {
+  name = "dsa-external-secrets-read-${var.environment}"
+  role = aws_iam_role.external_secrets.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "ReadAppSecretOnly"
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
         Resource = var.app_secret_arn
       }
     ]
   })
+}
+
+output "external_secrets_role_arn" {
+  value = aws_iam_role.external_secrets.arn
 }
 
 resource "aws_eks_node_group" "nodes" {
@@ -149,6 +195,11 @@ variable "vpc_id" { type = string }
 variable "private_subnet_ids" { type = list(string) }
 variable "sqs_queue_arn" { type = string }
 variable "app_secret_arn" { type = string }
+variable "app_namespace" {
+  description = "Kubernetes namespace of the app (the k8s/ manifests use the default namespace)"
+  type        = string
+  default     = "default"
+}
 variable "node_instance_types" {
   type    = list(string)
   default = ["t3.medium"]

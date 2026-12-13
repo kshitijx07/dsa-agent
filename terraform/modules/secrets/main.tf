@@ -20,6 +20,10 @@ resource "aws_secretsmanager_secret_version" "api_keys_val" {
   }
 }
 
+output "secret_name" {
+  value = aws_secretsmanager_secret.api_keys.name
+}
+
 output "secret_arn" {
   value = aws_secretsmanager_secret.api_keys.arn
 }
