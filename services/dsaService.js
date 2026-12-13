@@ -60,6 +60,11 @@ function inferStaticComplexityFallback(codeText = '') {
   };
 }
 
+/** Requests without a thread id get a personal default thread instead of one id shared by everyone. */
+export function resolveThreadId(threadId, userId = 'anonymous') {
+  return threadId && threadId !== 'default-thread' ? threadId : `default-${userId || 'anonymous'}`;
+}
+
 export class DsaApplicationService {
   constructor(deps = {}) {
     this.vectorStore = deps.vectorStore || createVectorStore();
@@ -169,6 +174,9 @@ export class DsaApplicationService {
   }) {
     const start = Date.now();
     metricsService.inc('requestsTotal');
+    threadId = resolveThreadId(threadId, userId);
+    // Check thread ownership before any cache lookup or paid model call.
+    await this.checkpointer.assertThreadAccess?.({ conversationId: threadId, userId });
     const adapterLang = getLanguageAdapter(language).id;
     const hasImage = Boolean(imageAttachment?.dataBase64);
     if (hasImage) metricsService.inc('visionRequests');

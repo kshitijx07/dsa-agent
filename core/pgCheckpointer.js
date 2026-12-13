@@ -7,6 +7,16 @@ import { BoundedMap } from './utils/boundedMap.js';
 const memoryFallbackStore = new BoundedMap({ maxEntries: 2000, ttlMs: 24 * 60 * 60 * 1000 });
 export const memoryFallbackStoreForTests = memoryFallbackStore;
 
+/**
+ * A thread belongs to exactly one owner. Anonymous threads belong to anonymous callers only: a logged-in
+ * user can neither read nor claim them (claiming used to hand over the thread's history). Admins see all.
+ */
+export function canAccessThread(ownerId, userId, role = 'user') {
+  return role === 'admin' || (ownerId || 'anonymous') === (userId || 'anonymous');
+}
+
+const forbiddenThread = () => Object.assign(new Error('Forbidden: thread belongs to another user.'), { statusCode: 403 });
+
 export class PgCheckpointer {
   async ensureConversation({
     conversationId,
@@ -19,10 +29,8 @@ export class PgCheckpointer {
       const existing = await pgQuery('SELECT user_id FROM conversations WHERE id = $1 LIMIT 1', [conversationId]);
       if (existing.rows[0]) {
         const owner = existing.rows[0].user_id;
-        if (owner !== 'anonymous' && userId !== owner) {
-          throw Object.assign(new Error('Forbidden: thread belongs to another user.'), { statusCode: 403 });
-        }
-        const effectiveOwner = owner === 'anonymous' && userId !== 'anonymous' ? userId : owner;
+        if (!canAccessThread(owner, userId)) throw forbiddenThread();
+        const effectiveOwner = owner;
         await pgQuery(
           `UPDATE conversations
            SET user_id = $2,
@@ -51,9 +59,7 @@ export class PgCheckpointer {
     try {
       const existing = await pgQuery('SELECT user_id FROM conversations WHERE id = $1 LIMIT 1', [conversationId]);
       const conv = existing.rows[0];
-      if (conv && conv.user_id !== 'anonymous' && conv.user_id !== userId && role !== 'admin') {
-        throw Object.assign(new Error('Forbidden: thread belongs to another user.'), { statusCode: 403 });
-      }
+      if (conv && !canAccessThread(conv.user_id, userId, role)) throw forbiddenThread();
       return true;
     } catch (err) {
       if (err.statusCode === 403) throw err;
@@ -75,8 +81,7 @@ export class PgCheckpointer {
            AND (
              $3::text IS NULL
              OR $4::text = 'admin'
-             OR COALESCE(c.user_id, lc.metadata->>'ownerUserId', 'anonymous') = 'anonymous'
-             OR COALESCE(c.user_id, lc.metadata->>'ownerUserId') = $3
+             OR COALESCE(c.user_id, lc.metadata->>'ownerUserId', 'anonymous') = $3
            )
          ORDER BY lc.created_at DESC
          LIMIT 1`,
@@ -90,7 +95,7 @@ export class PgCheckpointer {
       logger.warn({ event: 'pg_checkpointer_load_fallback', error: err.message });
     }
     const mem = memoryFallbackStore.get(`${threadId}:${checkpointNs}`) || null;
-    if (mem && userId && role !== 'admin' && mem.ownerUserId && mem.ownerUserId !== 'anonymous' && mem.ownerUserId !== userId) {
+    if (mem && userId && !canAccessThread(mem.ownerUserId, userId, role)) {
       return null;
     }
     return mem;
@@ -188,15 +193,8 @@ export class PgCheckpointer {
     );
     if (existing.rows[0]) {
       const owner = existing.rows[0].user_id;
-      if (owner !== 'anonymous' && owner !== userId && role !== 'admin') {
+      if (!canAccessThread(owner, userId, role)) {
         throw Object.assign(new Error('Forbidden: thread ID already belongs to another user.'), { statusCode: 403 });
-      }
-      if (owner === 'anonymous' && userId !== 'anonymous') {
-        const claimed = await pgQuery(
-          'UPDATE conversations SET user_id = $2, updated_at = NOW() WHERE id = $1 RETURNING id, user_id, title, mode, preferred_language, summary, created_at, updated_at',
-          [id, userId]
-        );
-        return claimed.rows[0];
       }
       return existing.rows[0];
     }
@@ -215,7 +213,7 @@ export class PgCheckpointer {
     if (!conv) {
       throw Object.assign(new Error('Conversation not found.'), { statusCode: 404 });
     }
-    if (conv.user_id !== 'anonymous' && conv.user_id !== userId && role !== 'admin') {
+    if (!canAccessThread(conv.user_id, userId, role)) {
       throw Object.assign(new Error('Forbidden: you do not own this conversation.'), { statusCode: 403 });
     }
     const res = await pgQuery(
@@ -242,7 +240,7 @@ export class PgCheckpointer {
     if (!conv) {
       throw Object.assign(new Error('Conversation not found.'), { statusCode: 404 });
     }
-    if (conv.user_id !== 'anonymous' && conv.user_id !== userId && role !== 'admin') {
+    if (!canAccessThread(conv.user_id, userId, role)) {
       throw Object.assign(new Error('Forbidden: you do not own this conversation.'), { statusCode: 403 });
     }
     await pgQuery('DELETE FROM langgraph_checkpoints WHERE thread_id = $1', [conversationId]);
@@ -259,7 +257,7 @@ export class PgCheckpointer {
     if (!conv) {
       throw Object.assign(new Error('Conversation not found.'), { statusCode: 404 });
     }
-    if (conv.user_id !== 'anonymous' && conv.user_id !== userId && role !== 'admin') {
+    if (!canAccessThread(conv.user_id, userId, role)) {
       throw Object.assign(new Error('Forbidden: you do not own this conversation.'), { statusCode: 403 });
     }
     const turns = await this.getConversationHistory(conversationId, limit);
