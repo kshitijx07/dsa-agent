@@ -213,12 +213,21 @@ export class AuthService {
     const passwordHash = await hashPassword(password);
     // Public sign-up ALWAYS creates a least-privilege 'user'. Admins are created only by the
     // server-side setup step (ensureSeedAdmin), which requires DEFAULT_ADMIN_EMAIL + PASSWORD.
-    const created = await this.repo.createUser({
-      email: cleanEmail,
-      name: cleanName,
-      passwordHash,
-      role: 'user',
-    });
+    let created;
+    try {
+      created = await this.repo.createUser({
+        email: cleanEmail,
+        name: cleanName,
+        passwordHash,
+        role: 'user',
+      });
+    } catch (err) {
+      // Two sign-ups with the same email at once: the check above passed for both; the DB unique index wins.
+      if (err?.code === '23505') {
+        throw Object.assign(new Error('An account with this email already exists.'), { statusCode: 409 });
+      }
+      throw err;
+    }
     const user = this.sanitizeUser(created);
     const token = signJwt(user, { secret: this.secret, expiresInSeconds: this.expiresInSeconds });
     logger.info({ event: 'user_registered', userId: user.id, role: user.role });

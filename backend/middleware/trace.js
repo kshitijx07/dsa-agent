@@ -29,9 +29,24 @@ export function traceMiddleware(req, res, next) {
   next();
 }
 
+function errorStatus(err) {
+  return err?.statusCode || err?.status || (err?.name === 'ZodError' ? 400 : 500);
+}
+
+/**
+ * What a user may see. 4xx messages are written for users (bad input, auth, limits) and are kept;
+ * 5xx messages come from internals (database, network, bugs) and are replaced by a generic text.
+ * The full message is always in the server log with the traceId.
+ */
+export function publicErrorMessage(err) {
+  const status = errorStatus(err);
+  if (status >= 500) return 'Something went wrong on our side. Please try again; quote the reference id if it keeps happening.';
+  return err?.message || 'Request failed.';
+}
+
 export function errorHandlerMiddleware(err, req, res, _next) {
   metricsService.inc('apiErrors');
-  const status = err.statusCode || err.status || (err.name === 'ZodError' ? 400 : 500);
+  const status = errorStatus(err);
   logger.error({
     event: 'http_error',
     traceId: req.traceId || 'N/A',
@@ -40,7 +55,7 @@ export function errorHandlerMiddleware(err, req, res, _next) {
   });
 
   res.status(status).json({
-    error: err.message || 'Internal Server Error',
+    error: publicErrorMessage(err),
     traceId: req.traceId || 'N/A',
     details: err.name === 'ZodError' ? err.errors : undefined,
   });

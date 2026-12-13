@@ -12,7 +12,8 @@ import { platformService } from '../services/platformService.js';
 import { cacheService } from '../services/cacheService.js';
 import { checkDatabaseHealth, closePool } from '../db/pool.js';
 import { requestSanitizerMiddleware } from './middleware/sanitizer.js';
-import { traceMiddleware, errorHandlerMiddleware } from './middleware/trace.js';
+import { traceMiddleware, errorHandlerMiddleware, publicErrorMessage } from './middleware/trace.js';
+import { logger } from '../core/utils/logger.js';
 import { createAuthMiddleware, requireAuth, requireRole } from './middleware/auth.js';
 import { createApiRateLimiter } from './middleware/rateLimiter.js';
 import { ALLOWED_LANGUAGES } from '../execution/languages.js';
@@ -308,7 +309,8 @@ export function createApp(service = dsaService, deps = {}) {
       res.end();
     } catch (err) {
       if (res.headersSent) {
-        res.write(`event: error\ndata: ${JSON.stringify({ error: err.message, traceId: req.traceId })}\n\n`);
+        logger.error({ event: 'chat_stream_error', traceId: req.traceId, message: err.message });
+        res.write(`event: error\ndata: ${JSON.stringify({ error: publicErrorMessage(err), traceId: req.traceId })}\n\n`);
         res.end();
       } else {
         next(err);
