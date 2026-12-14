@@ -531,7 +531,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
   const firstName = user?.name ? user.name.split(' ')[0] : '';
 
   return (
-    <div className="flex h-[calc(100dvh-3.5rem)] bg-[var(--bg-canvas)] text-[var(--text-primary)] overflow-hidden transition-colors duration-200 relative">
+    <div className="flex h-[calc(100dvh-3.5rem)] text-[var(--text-primary)] overflow-hidden transition-colors duration-200 relative">
       {/* Mobile Drawer Backdrop */}
       {sidebarOpen && (
         <div
@@ -543,7 +543,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
 
       {/* Collapsible History Drawer */}
       {sidebarOpen && (
-        <aside className="fixed inset-y-0 top-14 left-0 z-30 w-72 shadow-2xl md:static md:top-auto md:inset-y-auto md:w-64 lg:w-72 md:shadow-none shrink-0 bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] flex flex-col">
+        <aside className="fixed inset-y-0 top-14 left-0 z-30 w-72 shadow-2xl md:static md:top-auto md:inset-y-auto md:w-64 lg:w-72 md:shadow-none shrink-0 glass-strong md:border-y-0 md:border-l-0 md:shadow-none flex flex-col">
           <div className="p-3 flex items-center gap-2">
             <button
               type="button"
@@ -958,7 +958,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
                 )}
 
                 {toolsMenuOpen && (
-                  <div className="absolute bottom-10 left-0 z-30 w-72 sm:w-80 max-w-[calc(100vw-2rem)] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl p-1.5 space-y-0.5">
+                  <div className="absolute bottom-10 left-0 z-30 w-72 sm:w-80 max-w-[calc(100vw-2rem)] rounded-2xl glass-strong shadow-xl p-1.5 space-y-0.5">
                     <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                       MCP Plugin Tools
                     </div>

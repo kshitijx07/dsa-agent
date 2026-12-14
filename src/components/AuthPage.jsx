@@ -65,7 +65,7 @@ export default function AuthPage({
   };
 
   return (
-    <div className="min-h-[calc(100dvh-3.5rem)] bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center px-3 sm:px-6 py-6 sm:py-10 transition-colors relative overflow-hidden">
+    <div className="min-h-[calc(100dvh-3.5rem)] text-[var(--text-primary)] flex items-center justify-center px-3 sm:px-6 py-6 sm:py-10 transition-colors relative overflow-hidden">
       <PageHolidayTrack page="auth" />
       <div className="w-full max-w-[400px] sm:max-w-md space-y-5 sm:space-y-6 relative z-10">
         <div className="text-center space-y-2">

@@ -18,7 +18,7 @@ export default function Header({
   ];
 
   return (
-    <header className="sticky top-0 z-40 h-14 bg-[var(--bg-canvas)]/90 backdrop-blur-md border-b border-[var(--border-subtle)] transition-colors duration-200 relative overflow-hidden">
+    <header className="sticky top-0 z-40 h-14 header-glass transition-colors duration-200 relative overflow-hidden">
       {/* Delicate Mini Fairy Light Garland along top border */}
       <svg
         aria-hidden="true"
@@ -60,7 +60,7 @@ export default function Header({
         </button>
 
         {user && (
-          <nav className="flex items-center gap-0.5 sm:gap-1 bg-[var(--bg-muted-surface)]/45 dark:bg-[var(--bg-surface)] p-0.5 sm:p-1 rounded-full border border-[var(--border-subtle)] shrink-0">
+          <nav className="flex items-center gap-0.5 sm:gap-1 glass-subtle p-0.5 sm:p-1 rounded-full shrink-0">
             {navItems.map((item) => (
               <button
                 key={item.id}
@@ -80,7 +80,7 @@ export default function Header({
 
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           {user ? (
-            <div className="flex items-center gap-1.5 sm:gap-2 pl-2.5 sm:pl-3 pr-1 sm:pr-1.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] sm:text-xs">
+            <div className="flex items-center gap-1.5 sm:gap-2 pl-2.5 sm:pl-3 pr-1 sm:pr-1.5 py-1 rounded-full glass-subtle text-[11px] sm:text-xs">
               <span className="hidden min-[400px]:inline text-[var(--text-primary)] max-w-[64px] sm:max-w-[110px] truncate font-medium">
                 {user.name || user.email}
               </span>
@@ -107,7 +107,7 @@ export default function Header({
                 <button
                   type="button"
                   onClick={() => onOpenAuth('login')}
-                  className="px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full hover:bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] sm:text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  className="px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full glass-subtle hover:bg-[var(--bg-hover)] text-[11px] sm:text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 transition-colors whitespace-nowrap"
                 >
                   <LogIn className="w-3.5 h-3.5 hidden sm:block" /> Sign in
                 </button>
@@ -126,7 +126,7 @@ export default function Header({
             type="button"
             onClick={() => setDarkMode(!darkMode)}
             aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="p-1.5 sm:p-2 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+            className="p-1.5 sm:p-2 rounded-full glass-subtle text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:scale-95 transition-[background-color,transform] shrink-0"
             title={darkMode ? 'Light mode' : 'Dark mode'}
           >
             {darkMode ? <Sun className="w-4 h-4 text-[#80C9CB]" /> : <Moon className="w-4 h-4 text-[var(--accent-red-ink)]" />}

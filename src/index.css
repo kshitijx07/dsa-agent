@@ -13,18 +13,19 @@
   --accent-gold: #D9B15A;
   --bg-canvas: #FAFBF9;
   --bg-surface: #FFFFFF;
-  --bg-elevated: #F1F5F2;
+  /* Wells (chips, inner boxes) and hover fills are translucent tints, so they sit naturally on glass. */
+  --bg-elevated: rgba(24, 36, 30, 0.05);
   --bg-muted-surface: #E3EBE5;
-  --bg-hover: #E1EAE4;
+  --bg-hover: rgba(24, 36, 30, 0.08);
   --border-subtle: #D5E0D8;
   --text-primary: #18241E;
   --text-secondary: #4E5E55;
-  --text-muted: #5F6F66;
+  --text-muted: #55655C;
   --code-bg: #1B2420;
   /* Glass: translucent surfaces over the ambient background (contrast checked in tests/unit/glassUi.test.js) */
   --glass-bg: rgba(255, 255, 255, 0.68);
   --glass-bg-strong: rgba(255, 255, 255, 0.88);
-  --glass-bg-subtle: rgba(255, 255, 255, 0.45);
+  --glass-bg-subtle: rgba(255, 255, 255, 0.50);
   --glass-border: rgba(24, 36, 30, 0.10);
   --glass-highlight: rgba(255, 255, 255, 0.85);
   --glass-shadow: 0 12px 32px -16px rgba(24, 36, 30, 0.22);
@@ -47,13 +48,13 @@
   --accent-gold: #E6C77A;
   --bg-canvas: #1C2223;
   --bg-surface: #303A3B;
-  --bg-elevated: #252D2E;
+  --bg-elevated: rgba(16, 22, 23, 0.36);
   --bg-muted-surface: #303A3B;
-  --bg-hover: #3B4748;
+  --bg-hover: rgba(238, 242, 242, 0.06);
   --border-subtle: rgba(238, 242, 242, 0.14);
   --text-primary: #EEF2F2;
   --text-secondary: #BCC7C8;
-  --text-muted: #9DAEB0;
+  --text-muted: #AABABC;
   --code-bg: #161B1C;
   --glass-bg: rgba(48, 58, 59, 0.58);
   --glass-bg-strong: rgba(34, 42, 43, 0.85);
@@ -62,9 +63,9 @@
   --glass-highlight: rgba(255, 255, 255, 0.07);
   --glass-shadow: 0 14px 36px -16px rgba(0, 0, 0, 0.55);
   --glass-blur: 16px;
-  --ambient-a: rgba(128, 201, 203, 0.16);
-  --ambient-b: rgba(41, 119, 122, 0.26);
-  --ambient-c: rgba(223, 126, 132, 0.10);
+  --ambient-a: rgba(128, 201, 203, 0.20);
+  --ambient-b: rgba(41, 119, 122, 0.36);
+  --ambient-c: rgba(223, 126, 132, 0.13);
   --ambient-dot: rgba(238, 242, 242, 0.07);
 }
 
@@ -156,6 +157,36 @@ body {
   .ambient {
     display: none;
   }
+  :root {
+    --bg-elevated: #F1F5F2;
+    --bg-hover: #E1EAE4;
+  }
+  .dark {
+    --bg-elevated: #252D2E;
+    --bg-hover: #3B4748;
+  }
+  .header-glass {
+    background-color: var(--bg-canvas);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Sticky header: light glass at the top of the page, firmer once content scrolls under it. */
+.header-glass {
+  background-color: color-mix(in srgb, var(--bg-canvas) 55%, transparent);
+  border-bottom: 1px solid var(--glass-border);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+}
+.header-glass::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-color: var(--glass-bg-strong);
+  opacity: clamp(0, calc(var(--scroll-y, 0) / 120), 1);
 }
 
 /* ---------- Ambient background + parallax (transform and opacity only) ---------- */

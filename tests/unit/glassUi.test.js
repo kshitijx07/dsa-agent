@@ -91,6 +91,15 @@ describe('Glass surfaces', () => {
             assert.ok(ratio >= 4.5, `${name}: ${text} on ${glass} is ${ratio.toFixed(2)}:1`);
           }
         }
+        // Wells (chips, inner boxes, hovered rows) are translucent tints drawn on top of a glass card.
+        for (const well of ['--bg-elevated', '--bg-hover']) for (const backdrop of backdrops) {
+          assert.match(token(b, well), /^rgba\(/, `${well} is a translucent tint`);
+          const surface = over(parseColor(token(b, well)), over(parseColor(token(b, '--glass-bg')), backdrop));
+          for (const text of ['--text-primary', '--text-secondary', '--text-muted', '--primary-link']) {
+            const ratio = contrast(parseColor(token(b, text)), surface);
+            assert.ok(ratio >= 4.5, `${name}: ${text} on a ${well} well is ${ratio.toFixed(2)}:1`);
+          }
+        }
       }
     });
   }
@@ -111,6 +120,15 @@ describe('Glass surfaces', () => {
     const transitions = [...rules.matchAll(/transition:\s*([^;]+);/g)].map((m) => m[1]);
     assert.ok(transitions.length > 0);
     for (const t of transitions) assert.doesNotMatch(t, /\b(all|width|height|top|left|filter|box-shadow)\b/, `transition "${t}"`);
+  });
+
+  it('overlays that cover other content stay nearly solid, and the header firms up on scroll', () => {
+    assert.match(css, /\.header-glass::after\s*\{[^}]*opacity:\s*clamp\(0, calc\(var\(--scroll-y, 0\) \/ \d+\), 1\)/s);
+    assert.match(read('src/components/Header.jsx'), /header-glass/);
+    const chat = read('src/components/GeminiChatView.jsx');
+    assert.match(chat, /<aside className="[^"]*glass-strong/, 'chat sidebar (slides over the chat on phones)');
+    assert.match(chat, /absolute bottom-10 left-0 z-30[^"]*glass-strong/, 'tools menu');
+    assert.match(css, /@media \(prefers-reduced-transparency: reduce\)\s*\{[\s\S]*?--bg-elevated:\s*#/);
   });
 
   it('the background layer is decoration only, and code keeps a solid background', () => {

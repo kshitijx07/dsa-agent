@@ -313,7 +313,7 @@ export default function App() {
           onClick={() => setSelectedCard(null)}
         >
           <div
-            className="max-w-xl w-full max-h-[90dvh] overflow-y-auto rounded-2xl sm:rounded-3xl surface-card p-4 sm:p-6 space-y-4 shadow-2xl border border-[var(--border-subtle)]"
+            className="max-w-xl w-full max-h-[90dvh] overflow-y-auto rounded-2xl sm:rounded-3xl glass-strong p-4 sm:p-6 space-y-4 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
