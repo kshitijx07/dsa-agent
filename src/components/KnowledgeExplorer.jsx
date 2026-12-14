@@ -162,7 +162,7 @@ export default function KnowledgeExplorer({
       <PageHolidayTrack page="knowledge" />
       <div className="w-full max-w-[1720px] mx-auto px-3 sm:px-5 lg:px-6 pt-5 sm:pt-8 md:pt-11 pb-12 sm:pb-14 space-y-4 sm:space-y-5 text-[var(--text-primary)] relative z-10">
       {/* User-Scoped Bring Your Own Notes (Private RAG) */}
-      <div className="surface-card rounded-2xl p-4 sm:p-5 space-y-3 shadow-2xs">
+      <div className="surface-card rounded-2xl p-4 sm:p-5 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <Lock className="w-4 h-4 text-[var(--primary-link)] shrink-0" />
@@ -282,7 +282,7 @@ export default function KnowledgeExplorer({
       </div>
 
       {/* Spaced-Repetition RAG Micro-Quiz & Bug-Hunt Drill */}
-      <div className="surface-card rounded-2xl p-4 sm:p-5 space-y-3 shadow-2xs">
+      <div className="surface-card rounded-2xl p-4 sm:p-5 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <Zap className="w-4 h-4 text-[var(--primary-link)] shrink-0" />

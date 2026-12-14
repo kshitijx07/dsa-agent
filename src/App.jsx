@@ -2,6 +2,7 @@ import React, { useState, useEffect, lazy, Suspense } from 'react';
 import Header from './components/Header';
 import ErrorBoundary from './components/ErrorBoundary';
 import SnowfallOverlay from './components/SnowfallOverlay';
+import AmbientBackground from './components/AmbientBackground';
 import { authFetch, getStoredUser, getStoredToken, clearAuthSession, logoutRequest } from './utils/apiClient';
 import { X } from 'lucide-react';
 
@@ -229,6 +230,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans antialiased transition-colors duration-200 relative">
+      <AmbientBackground />
       <SnowfallOverlay enabled={true} darkMode={darkMode} />
       <Header
         darkMode={darkMode}

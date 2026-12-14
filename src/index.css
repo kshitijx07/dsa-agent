@@ -19,8 +19,20 @@
   --border-subtle: #D5E0D8;
   --text-primary: #18241E;
   --text-secondary: #4E5E55;
-  --text-muted: #73847B;
+  --text-muted: #5F6F66;
   --code-bg: #1B2420;
+  /* Glass: translucent surfaces over the ambient background (contrast checked in tests/unit/glassUi.test.js) */
+  --glass-bg: rgba(255, 255, 255, 0.68);
+  --glass-bg-strong: rgba(255, 255, 255, 0.88);
+  --glass-bg-subtle: rgba(255, 255, 255, 0.45);
+  --glass-border: rgba(24, 36, 30, 0.10);
+  --glass-highlight: rgba(255, 255, 255, 0.85);
+  --glass-shadow: 0 12px 32px -16px rgba(24, 36, 30, 0.22);
+  --glass-blur: 16px;
+  --ambient-a: rgba(125, 196, 157, 0.30);
+  --ambient-b: rgba(223, 107, 116, 0.16);
+  --ambient-c: rgba(217, 177, 90, 0.20);
+  --ambient-dot: rgba(24, 36, 30, 0.10);
 }
 
 /* Dark Mode – Aqua Splash (Preserved): Background #1C2223 | Surface #303A3B | Primary #80C9CB */
@@ -41,8 +53,19 @@
   --border-subtle: rgba(238, 242, 242, 0.14);
   --text-primary: #EEF2F2;
   --text-secondary: #BCC7C8;
-  --text-muted: #8FA0A2;
+  --text-muted: #9DAEB0;
   --code-bg: #161B1C;
+  --glass-bg: rgba(48, 58, 59, 0.58);
+  --glass-bg-strong: rgba(34, 42, 43, 0.85);
+  --glass-bg-subtle: rgba(20, 26, 27, 0.38);
+  --glass-border: rgba(238, 242, 242, 0.14);
+  --glass-highlight: rgba(255, 255, 255, 0.07);
+  --glass-shadow: 0 14px 36px -16px rgba(0, 0, 0, 0.55);
+  --glass-blur: 16px;
+  --ambient-a: rgba(128, 201, 203, 0.16);
+  --ambient-b: rgba(41, 119, 122, 0.26);
+  --ambient-c: rgba(223, 126, 132, 0.10);
+  --ambient-dot: rgba(238, 242, 242, 0.07);
 }
 
 html,
@@ -79,9 +102,144 @@ body {
     margin-bottom: 1.25rem;
   }
 
+}
+
+/* ---------- Glass surfaces ----------
+   In the components layer, so a utility class on the same element (a bigger shadow, another fill) still wins.
+   The top highlight is a background gradient, so shadow utilities do not remove it. */
+@layer components {
+  .surface-card,
+  .glass-strong {
+    border: 1px solid var(--glass-border);
+    background-image: linear-gradient(180deg, var(--glass-highlight), transparent 42%);
+    background-repeat: no-repeat;
+    box-shadow: var(--glass-shadow);
+  }
   .surface-card {
+    background-color: var(--glass-bg);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+    backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  }
+  .glass-strong {
+    background-color: var(--glass-bg-strong);
+    -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 1.25)) saturate(150%);
+    backdrop-filter: blur(calc(var(--glass-blur) * 1.25)) saturate(150%);
+  }
+  .glass-subtle {
+    background-color: var(--glass-bg-subtle);
+    border: 1px solid var(--glass-border);
+  }
+}
+
+/* Old browsers without backdrop-filter: solid surfaces, as before. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .surface-card,
+  .glass-strong {
     background-color: var(--bg-surface);
-    border: 1px solid var(--border-subtle);
+  }
+  .glass-subtle {
+    background-color: var(--bg-elevated);
+  }
+}
+
+/* People who ask their system for less transparency get solid surfaces and no moving background. */
+@media (prefers-reduced-transparency: reduce) {
+  .surface-card,
+  .glass-strong {
+    background-color: var(--bg-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .glass-subtle {
+    background-color: var(--bg-elevated);
+  }
+  .ambient {
+    display: none;
+  }
+}
+
+/* ---------- Ambient background + parallax (transform and opacity only) ---------- */
+.ambient {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+.ambient-layer {
+  position: absolute;
+  border-radius: 9999px;
+  will-change: transform;
+  transition: transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.ambient-a {
+  width: 70vmax;
+  height: 70vmax;
+  left: -22vmax;
+  top: -26vmax;
+  background: radial-gradient(closest-side, var(--ambient-a), transparent);
+  transform: translate3d(calc(var(--tilt-x, 0) * 24px), calc(var(--tilt-y, 0) * 18px + var(--scroll-y, 0) * -0.05px), 0);
+}
+.ambient-b {
+  width: 62vmax;
+  height: 62vmax;
+  right: -24vmax;
+  top: 16vh;
+  background: radial-gradient(closest-side, var(--ambient-b), transparent);
+  transform: translate3d(calc(var(--tilt-x, 0) * -36px), calc(var(--tilt-y, 0) * -24px + var(--scroll-y, 0) * -0.12px), 0);
+}
+.ambient-c {
+  width: 58vmax;
+  height: 58vmax;
+  left: 18vw;
+  bottom: -34vmax;
+  background: radial-gradient(closest-side, var(--ambient-c), transparent);
+  transform: translate3d(calc(var(--tilt-x, 0) * 48px), calc(var(--tilt-y, 0) * 30px + var(--scroll-y, 0) * -0.2px), 0);
+}
+.ambient-grid {
+  inset: -12%;
+  border-radius: 0;
+  background-image: radial-gradient(var(--ambient-dot) 1px, transparent 1px);
+  background-size: 28px 28px;
+  -webkit-mask-image: radial-gradient(ellipse at 50% 30%, #000, transparent 70%);
+  mask-image: radial-gradient(ellipse at 50% 30%, #000, transparent 70%);
+  transform: translate3d(calc(var(--tilt-x, 0) * -8px), calc(var(--scroll-y, 0) * -0.03px), 0);
+}
+
+/* Depth helpers for page content: things further "back" move less than the page while scrolling. */
+.parallax-slow {
+  transform: translate3d(0, calc(var(--scroll-y, 0) * 0.08px), 0);
+  will-change: transform;
+}
+.parallax-fast {
+  transform: translate3d(0, calc(var(--scroll-y, 0) * -0.06px), 0);
+  will-change: transform;
+}
+.parallax-float {
+  transform: translate3d(calc(var(--tilt-x, 0) * 10px), calc(var(--tilt-y, 0) * 8px + var(--scroll-y, 0) * -0.04px), 0);
+  transition: transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  will-change: transform;
+}
+
+/* Sections fade up once when they enter the screen (class added by the useReveal hook, so no JS = visible). */
+.reveal {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0);
+  transition: opacity 520ms ease, transform 520ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.reveal.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+/* Cards that lean slightly toward the pointer on hover. */
+.tilt-card {
+  transition: transform 220ms ease;
+}
+@media (hover: hover) {
+  .tilt-card:hover {
+    transform: perspective(900px) rotateX(calc(var(--tilt-y, 0) * -3deg)) rotateY(calc(var(--tilt-x, 0) * 3deg)) translate3d(0, -3px, 0);
   }
 }
 
@@ -302,6 +460,17 @@ select:focus-visible {
   .clay-3d-gift,
   .clay-3d-roll {
     animation: none !important;
+  }
+  .ambient-layer,
+  .parallax-slow,
+  .parallax-fast,
+  .parallax-float,
+  .tilt-card,
+  .tilt-card:hover,
+  .reveal {
+    transform: none !important;
+    transition: none !important;
+    opacity: 1 !important;
   }
 }
 

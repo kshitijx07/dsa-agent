@@ -405,7 +405,7 @@ export default function ProblemSolverWorkspace({
     <>
       <PageHolidayTrack page="workspace" />
       <div className="w-full max-w-[1720px] mx-auto px-3 sm:px-5 lg:px-6 pt-5 sm:pt-8 md:pt-11 pb-12 sm:pb-14 space-y-4 sm:space-y-5 text-[var(--text-primary)] relative z-10">
-      <div className="surface-card rounded-2xl px-3.5 sm:px-5 py-3 sm:py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3 shadow-2xs">
+      <div className="surface-card rounded-2xl px-3.5 sm:px-5 py-3 sm:py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3">
         <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 text-sm font-semibold min-w-0">
           <Code2 className="w-4 h-4 text-[var(--primary-link)] shrink-0" />
           <span>Workspace</span>
@@ -471,7 +471,7 @@ export default function ProblemSolverWorkspace({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
         <div className={`lg:col-span-7 ${hasResults ? '2xl:col-span-5' : '2xl:col-span-8'} space-y-4 min-w-0`}>
-          <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
+          <div className="surface-card rounded-2xl p-4 space-y-2">
             <label className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">Problem</label>
             <textarea aria-label="Problem statement"
               rows={3}
@@ -538,7 +538,7 @@ export default function ProblemSolverWorkspace({
             </div>
           )}
 
-          <div className="surface-card rounded-2xl p-4 space-y-3 shadow-2xs">
+          <div className="surface-card rounded-2xl p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
                 Code ({language})
@@ -709,7 +709,7 @@ export default function ProblemSolverWorkspace({
           {loadingAction === 'coach' && <CoachProgress currentStep={coachStep} />}
           {coachResult && <CoachReport data={coachResult} onOpenProblem={(key) => handleSelectProblem(key)} />}
           {hints.length > 0 && (
-            <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
+            <div className="surface-card rounded-2xl p-4 space-y-2">
               <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
                 <Lightbulb className="w-4 h-4" /> Hints
               </h3>
@@ -734,7 +734,7 @@ export default function ProblemSolverWorkspace({
           )}
 
           {editorialSlice && (
-            <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs border-[var(--primary)]/60">
+            <div className="surface-card rounded-2xl p-4 space-y-2 border-[var(--primary)]/60">
               <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
                 <BookOpen className="w-4 h-4" /> Missing Step: {editorialSlice.matchedStepTitle}
               </h3>
@@ -748,7 +748,7 @@ export default function ProblemSolverWorkspace({
           )}
 
           {validation && (
-            <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
+            <div className="surface-card rounded-2xl p-4 space-y-2">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4" /> Validation
@@ -777,7 +777,7 @@ export default function ProblemSolverWorkspace({
           )}
 
           {analysis && (
-            <div className="surface-card rounded-2xl p-4 space-y-3 shadow-2xs">
+            <div className="surface-card rounded-2xl p-4 space-y-3">
               <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
                 <Bug className="w-4 h-4" /> Complexity & Analysis
               </h3>
@@ -807,7 +807,7 @@ export default function ProblemSolverWorkspace({
           )}
 
           {swarmOutput && (
-            <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs">
+            <div className="surface-card rounded-2xl p-4 space-y-2">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4" /> Solution
@@ -822,7 +822,7 @@ export default function ProblemSolverWorkspace({
             </div>
           )}
 
-          <aside className={`hidden lg:block ${hasResults ? '2xl:col-span-3' : ''} surface-card rounded-2xl p-4 shadow-2xs min-w-0`}>
+          <aside className={`hidden lg:block ${hasResults ? '2xl:col-span-3' : ''} surface-card rounded-2xl p-4 min-w-0`}>
             <LivePlatformsPanel
               compact
               active={isLargeScreen}

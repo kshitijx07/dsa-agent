@@ -552,21 +552,21 @@ export default function LandingPage({ onSignIn, onSignUp }) {
 
         {/* 3 Clean Engineering Pillars */}
         <section className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="surface-card rounded-2xl p-5 space-y-2 shadow-2xs">
+          <div className="surface-card rounded-2xl p-5 space-y-2">
             <GitBranch className="w-5 h-5 text-[var(--primary-link)]" />
             <h3 className="text-sm font-semibold">9-Node LangGraph Swarm</h3>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
               Typed StateGraph with pre-LLM jailbreak guardrails, multimodal vision parsing, parallel retrieval + bug analysis, and verified citations.
             </p>
           </div>
-          <div className="surface-card rounded-2xl p-5 space-y-2 shadow-2xs">
+          <div className="surface-card rounded-2xl p-5 space-y-2">
             <Database className="w-5 h-5 text-[var(--primary-link)]" />
             <h3 className="text-sm font-semibold">Tenant-Isolated Hybrid RAG</h3>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
               PostgreSQL 16 + pgvector HNSW cosine search fused with GIN lexical ranking across seed PDFs, private study notes, and GitHub DSA repos.
             </p>
           </div>
-          <div className="surface-card rounded-2xl p-5 space-y-2 shadow-2xs">
+          <div className="surface-card rounded-2xl p-5 space-y-2">
             <div className="flex items-center gap-2 text-[var(--primary-link)]">
               <Code2 className="w-5 h-5" />
               <ShieldCheck className="w-4 h-4" />

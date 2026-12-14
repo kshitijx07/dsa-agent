@@ -26,7 +26,7 @@ const chipBase =
 /** Live list of the coach's steps while it is working. */
 export function CoachProgress({ currentStep }) {
   return (
-    <div className="surface-card rounded-2xl p-4 space-y-2 shadow-2xs" role="status" aria-live="polite">
+    <div className="surface-card rounded-2xl p-4 space-y-2" role="status" aria-live="polite">
       <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
         <GraduationCap className="w-4 h-4" /> Coach is working
       </h3>
@@ -66,7 +66,7 @@ export default function CoachReport({ data, onOpenProblem = null }) {
   const reviewWhen = report.nextReview ? reviewDateLabel(report.nextReview.nextReviewAt) : '';
 
   return (
-    <section className="surface-card rounded-2xl p-4 space-y-3 shadow-2xs" aria-label="Coach report">
+    <section className="surface-card rounded-2xl p-4 space-y-3" aria-label="Coach report">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
           <GraduationCap className="w-4 h-4" /> Coach report

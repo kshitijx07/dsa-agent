@@ -14,7 +14,7 @@ export default function PinterestCard({ card, onSelectCard, onAnalyzeCode, onAsk
   return (
     <div
       onClick={() => onSelectCard(card)}
-      className="masonry-item group surface-card hover:border-[var(--primary)] rounded-2xl p-5 shadow-2xs hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col justify-between"
+      className="masonry-item group surface-card hover:border-[var(--primary)] rounded-2xl p-5 hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col justify-between"
     >
       <div>
         <div className="flex items-center justify-between gap-2 mb-3">
