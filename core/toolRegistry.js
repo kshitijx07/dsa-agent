@@ -192,7 +192,7 @@ const TOOLS = [
   {
     name: 'search_my_notes',
     personal: true,
-    description: 'Search YOUR uploaded notes, cheat sheets and synced GitHub files (private to you), not the shared textbook.',
+    description: 'Search YOUR uploaded notes, cheat sheets, synced GitHub files and saved lessons (private to you), not the shared textbook.',
     jsonSchema: {
       type: 'object',
       properties: {
@@ -256,6 +256,28 @@ const TOOLS = [
     }),
     output: z.object({ report: z.any(), trail: z.array(z.any()) }),
     run: (a, ctx) => ctx.service.coachAttempt({ ...a, userId: ctx.userId, traceId: ctx.traceId }),
+  },
+  {
+    name: 'brief_me_on_problem',
+    description:
+      'Brief me BEFORE I code: finds the pattern in the textbook, what YOUR notes, saved lessons and past solutions say about it, the mistakes you repeat, and a short solve path with sources. Works without a login from the textbook alone.',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        problemKey: { type: 'string', description: 'Catalog problem key (see search_dsa_problems), if any' },
+        problemStatement: { type: 'string', description: 'The problem text, when there is no problemKey' },
+        language: { type: 'string', enum: LANGS },
+        revealSolution: { type: 'boolean', description: 'Allow code in the steps (default false)' },
+      },
+    },
+    input: z.object({
+      problemKey: z.string().max(120).optional().nullable().default(null),
+      problemStatement: z.string().max(8000).optional().default(''),
+      language: z.enum(LANGS).optional().default('python'),
+      revealSolution: z.boolean().optional().default(false),
+    }),
+    output: z.object({ brief: z.any(), trail: z.array(z.any()) }),
+    run: (a, ctx) => ctx.service.briefProblem({ ...a, userId: ctx.userId, traceId: ctx.traceId }),
   },
 ];
 

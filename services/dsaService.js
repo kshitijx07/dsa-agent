@@ -18,6 +18,7 @@ import { CodeAnalysisSchema, ProblemSolutionSchema, MicroQuizSchema, EditorialSl
 import { executeInSandbox } from '../execution/sandboxRunner.js';
 import { logger } from '../core/utils/logger.js';
 import { createCoachGraph } from '../core/coachGraph.js';
+import { createBriefingGraph } from '../core/briefingGraph.js';
 import { getLanguageAdapter, ALLOWED_LANGUAGES } from '../execution/languages.js';
 import { cacheService, cosineSimilarity } from './cacheService.js';
 import { metricsService } from './metricsService.js';
@@ -78,6 +79,8 @@ export class DsaApplicationService {
     // Tenant-scoped offline fallback index: at most 500 users x 100 notes held in memory.
     this.privateNotesByUser = new BoundedMap({ maxEntries: 500 });
     this.localEmbedFallback = new LocalHashEmbeddingProvider();
+    // Bumped whenever a learner's private library or memory changes; part of the brief cache key.
+    this.libraryVersionByUser = new BoundedMap({ maxEntries: 2000 });
   }
 
   async recordAudit({
@@ -376,7 +379,9 @@ export class DsaApplicationService {
 
     // The authenticated userId is applied last so client filters can never override it.
     const effectiveFilters = { ...filters, userId };
-    const cacheKey = `rag:${mode}:${topK}:${sha256(query + JSON.stringify(effectiveFilters))}`;
+    // The library version makes a learner's new note, lesson or solution searchable at once, not after the cache expires.
+    const libraryVersion = this.libraryVersionByUser.get(userId) || 0;
+    const cacheKey = `rag:${mode}:${topK}:${sha256(query + JSON.stringify(effectiveFilters) + `|v${libraryVersion}`)}`;
     const cached = await cacheService.get(cacheKey);
     if (cached) {
       metricsService.inc('exactCacheHits');
@@ -532,6 +537,7 @@ export class DsaApplicationService {
     const existing = (this.privateNotesByUser.get(userId) || []).filter((d) => d.externalId !== externalId);
     existing.unshift(memDoc);
     this.privateNotesByUser.set(userId, existing.slice(0, 100));
+    this._touchLibrary(userId);
     metricsService.inc('privateNotesIndexed');
 
     return {
@@ -736,6 +742,7 @@ export class DsaApplicationService {
     const filtered = prev.filter((n) => n.id !== documentId && n.externalId !== documentId);
     const removedMem = filtered.length !== prev.length;
     this.privateNotesByUser.set(userId, filtered);
+    this._touchLibrary(userId);
 
     try {
       const dbRes = await this.vectorStore.deleteUserNote({ documentId, userId });
@@ -884,7 +891,8 @@ export class DsaApplicationService {
       const ragRes = await this.queryKnowledgeBase({
         query: searchText,
         topK: 4,
-        filters: { userId, docType: 'code', language: adapterLang },
+        userId, // without this the search ran as anonymous and never saw the learner's own code
+        filters: { docType: 'code', language: adapterLang },
       });
       for (const m of ragRes.matches || []) {
         if (!ragTemplates.some((t) => t.id === m.citationId)) {
@@ -1327,8 +1335,147 @@ export class DsaApplicationService {
       outputPreview: String(out.report?.verdict?.label || '').slice(0, 200),
       metadata: { tools: (out.trail || []).map((t) => `${t.tool}:${t.status}`) },
     });
+    this._touchLibrary(userId); // the attempt changed the learner's memory, so cached briefs are stale
     // Only the report and the trail leave the service: never the raw analysis or other graph state.
     return { traceId, problemKey: problem.key, problemTitle: problem.title, report: out.report, trail: out.trail || [] };
+  }
+
+  /** Marks a learner's private library or memory as changed, so their cached briefs are rebuilt. */
+  _touchLibrary(userId) {
+    if (!userId || userId === 'anonymous') return;
+    this.libraryVersionByUser.set(userId, (this.libraryVersionByUser.get(userId) || 0) + 1);
+  }
+
+  /**
+   * Problem Brief: retrieval before the learner writes code (see core/briefingGraph.js). Finds the pattern
+   * in the textbook, the learner's own notes, saved lessons and past solutions, their repeated mistakes,
+   * and a short solve path whose steps name their sources. Anonymous callers get the textbook only.
+   */
+  async briefProblem({
+    userId = 'anonymous',
+    problemKey = null,
+    problemStatement = '',
+    language = 'python',
+    revealSolution = false,
+    traceId = `brief-${Date.now()}`,
+    onEvent = null,
+  }) {
+    const start = Date.now();
+    const adapter = getLanguageAdapter(language);
+    const who = userId || 'anonymous';
+
+    let problem = { key: null, title: 'Custom problem', statement: String(problemStatement || '').trim(), topics: [], difficulty: 'medium', hints: [] };
+    if (problemKey) {
+      const res = await pgQuery('SELECT problem_key, title, statement, topics, difficulty, hints FROM dsa_problems WHERE problem_key = $1', [problemKey]);
+      const row = res.rows[0];
+      if (!row) throw Object.assign(new Error(`Problem not found: ${problemKey}`), { statusCode: 404 });
+      problem = { key: row.problem_key, title: row.title, statement: row.statement || '', topics: row.topics || [], difficulty: row.difficulty || 'medium', hints: Array.isArray(row.hints) ? row.hints : [] };
+    } else if (problem.statement.length < 10) {
+      throw Object.assign(new Error('Pick a problem or write the problem statement first.'), { statusCode: 400 });
+    }
+
+    const cacheKey = `brief:${sha256(
+      [who, this.libraryVersionByUser.get(who) || 0, problem.key || problem.statement, adapter.id, Boolean(revealSolution)].join('|')
+    )}`;
+    const cached = await cacheService.get(cacheKey).catch(() => null);
+    if (cached?.brief) return { ...cached, traceId, cached: true };
+
+    const graph = createBriefingGraph({
+      service: this,
+      llm: this.llmHarness,
+      llmAvailable: this.llmHarness !== defaultLlmHarness || config.geminiApiKeys.length > 0,
+      findSimilarProblems: (args) => this.findSimilarProblems(args),
+      getTemplates: ({ problem: p, language: lang, userId: uid }) =>
+        this.getStarterTemplates({ problemKey: p.key || 'custom', query: `${p.title} ${String(p.statement).slice(0, 200)}`, topics: p.topics, language: lang, userId: uid, limit: 2 }),
+      onEvent,
+    });
+    const out = await graph.invoke({ userId: who, problem, language: adapter.id, revealSolution: Boolean(revealSolution), traceId });
+
+    metricsService.inc('briefRuns');
+    await this.recordAudit({
+      traceId,
+      actor: 'API',
+      agentOrTool: 'Brief',
+      status: out.report?.blocked ? 'BLOCKED' : 'SUCCESS',
+      durationMs: Date.now() - start,
+      userId: who,
+      inputPreview: `${problem.key || 'custom'} [${adapter.id}]`,
+      outputPreview: String(out.report?.pattern?.name || '').slice(0, 200),
+      metadata: { tools: (out.trail || []).map((t) => `${t.tool}:${t.status}`), sources: (out.report?.sources || []).length },
+    });
+
+    const payload = { traceId, problemKey: problem.key, problemTitle: problem.title, brief: out.report, trail: out.trail || [], cached: false };
+    if (!out.report?.blocked) await cacheService.set(cacheKey, payload, 600).catch(() => {});
+    return payload;
+  }
+
+  /**
+   * Lesson write-back: stores what one attempt taught the learner as a short card in their private library,
+   * where later briefs and coach runs retrieve it. One card per learner and problem; saving again replaces it.
+   */
+  async saveLessonCard({
+    userId,
+    problemKey = null,
+    problemTitle = '',
+    language = 'python',
+    verdict = '',
+    headline = '',
+    missingIdea = '',
+    hint = '',
+    bugTypes = [],
+    sources = [],
+    traceId = `lesson-${Date.now()}`,
+  }) {
+    if (!userId || userId === 'anonymous') {
+      throw Object.assign(new Error('Sign in to save lessons to your library.'), { statusCode: 401 });
+    }
+    const idea = String(missingIdea || '').trim();
+    if (idea.length < 10) throw Object.assign(new Error('There is no lesson to save yet: run Coach me first.'), { statusCode: 400 });
+
+    let title = String(problemTitle || '').trim() || 'Custom problem';
+    let topics = [];
+    if (problemKey) {
+      const res = await pgQuery('SELECT title, topics FROM dsa_problems WHERE problem_key = $1', [problemKey]);
+      const row = res.rows[0];
+      if (!row) throw Object.assign(new Error(`Problem not found: ${problemKey}`), { statusCode: 404 });
+      title = row.title;
+      topics = row.topics || [];
+    }
+    const adapterLang = getLanguageAdapter(language).id;
+    const line = (label, value) => (String(value || '').trim() ? `${label}: ${neutralizePromptInjection(String(value)).trim()}` : '');
+    const bugs = (bugTypes || []).map((b) => String(b).replace(/_/g, ' ')).filter(Boolean);
+    // The idea comes first: it is what a later brief or coach run quotes.
+    const rawText = [
+      `# Lesson: ${title}${problemKey ? ` (${problemKey})` : ''}`,
+      line('The idea I was missing', idea),
+      line('Next time', hint),
+      line('Mistake type', bugs.join(', ')),
+      line('What happened', headline),
+      line('Result', verdict),
+      line('Topics', topics.join(', ')),
+      line('Where it comes from', (sources || []).join('; ')),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const slug = String(problemKey || sha256(title).slice(0, 12)).slice(0, 60);
+    const res = await this._indexPrivateDocument({
+      userId,
+      sourceKey: `user-lessons-${userId}`,
+      sourceName: `Lessons (${userId})`,
+      sourceType: 'markdown',
+      connectorType: 'lesson',
+      uri: `private://lessons/${userId}/${slug}`,
+      externalId: `lesson-${userId}-${slug}`,
+      title: `Lesson: ${title}`,
+      docType: 'lesson',
+      language: adapterLang,
+      topics: [...new Set([...topics, 'lesson'])],
+      rawText,
+      metadata: { problemKey, verdict, bugTypes },
+    });
+    metricsService.inc('lessonsSaved');
+    return { ...res, traceId };
   }
 
   async triggerSourceSync({ sourceConfig, mode = 'incremental', asyncQueue = false, triggeredBy = 'system' }) {

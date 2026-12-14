@@ -12,6 +12,7 @@ import {
   Wrench,
   RefreshCw,
   Check,
+  BookmarkPlus,
 } from 'lucide-react';
 import { stepStates, sourceLabel, verdictTone, bugName, reviewDateLabel, toolLabel } from '../utils/coachView';
 
@@ -53,7 +54,14 @@ export function CoachProgress({ currentStep }) {
   );
 }
 
-export default function CoachReport({ data, onOpenProblem = null }) {
+const LESSON_LABEL = {
+  idle: 'Save this lesson',
+  saving: 'Saving...',
+  saved: 'Saved to your library',
+  error: 'Could not save. Try again',
+};
+
+export default function CoachReport({ data, onOpenProblem = null, onSaveLesson = null, lessonState = 'idle' }) {
   const [openSource, setOpenSource] = useState(null);
   const [showPast, setShowPast] = useState(false);
   const report = data?.report;
@@ -102,6 +110,31 @@ export default function CoachReport({ data, onOpenProblem = null }) {
           <span className="font-semibold text-[var(--primary-link)]">Next step: </span>
           {report.hint}
         </p>
+        {onSaveLesson && verdict.status !== 'blocked' && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onSaveLesson}
+              disabled={lessonState === 'saving' || lessonState === 'saved'}
+              title="Stores this lesson in your private library. Your next brief and coach run will find it."
+              className={`${chipBase} flex items-center gap-1 ${
+                lessonState === 'saved'
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-300'
+                  : lessonState === 'error'
+                    ? 'bg-rose-500/15 border-rose-500/40 text-rose-600 dark:text-rose-300'
+                    : 'bg-[var(--primary-soft)] border-[var(--primary)] text-[var(--primary-link)] hover:opacity-85'
+              }`}
+            >
+              {lessonState === 'saved' ? <Check className="w-3 h-3" /> : <BookmarkPlus className="w-3 h-3" />}
+              {LESSON_LABEL[lessonState] || LESSON_LABEL.idle}
+            </button>
+            <span className="text-[10px] text-[var(--text-muted)]">
+              {lessonState === 'saved'
+                ? 'It will show up as "My lesson" the next time a problem needs this idea.'
+                : 'Saved lessons are searched in every later brief and coach run.'}
+            </span>
+          </div>
+        )}
       </div>
 
       {report.sources.length > 0 && (

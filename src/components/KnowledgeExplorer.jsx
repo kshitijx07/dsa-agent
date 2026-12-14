@@ -252,7 +252,8 @@ export default function KnowledgeExplorer({
                 <div className="min-w-0">
                   <div className="text-xs font-semibold truncate">{note.title}</div>
                   <div className="text-[10px] font-mono text-[var(--text-muted)]">
-                    {note.language || 'note'} • {note.chunkCount || 0} chunks
+                    {note.docType === 'lesson' ? 'saved lesson' : note.docType === 'submission' ? 'past solution' : note.language || 'note'} •{' '}
+                    {note.chunkCount || 0} chunks
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">

@@ -212,6 +212,15 @@ export async function saveSubmissionMemoryRequest(payload) {
   });
 }
 
+/** Lesson write-back: saves what an attempt taught you into your private library. */
+export async function saveLessonRequest(payload) {
+  return apiJson('/api/v1/lessons', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function fetchProblemTemplatesRequest({ problemKey, language = 'python', query = '' }) {
   const params = new URLSearchParams({ language, q: query });
   return apiJson(`/api/v1/problems/${encodeURIComponent(problemKey || 'custom')}/templates?${params.toString()}`);

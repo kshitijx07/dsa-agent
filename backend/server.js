@@ -132,6 +132,25 @@ const CoachRequestSchema = z.object({
   revealSolution: z.boolean().optional().default(false),
 });
 
+const BriefRequestSchema = z.object({
+  problemKey: z.string().max(120).nullable().optional().default(null),
+  problemStatement: z.string().max(8000).optional().default(''),
+  language: z.enum(['cpp', 'java', 'python', 'javascript']).optional().default('python'),
+  revealSolution: z.boolean().optional().default(false),
+});
+
+const LessonSchema = z.object({
+  problemKey: z.string().max(120).nullable().optional().default(null),
+  problemTitle: z.string().max(200).optional().default(''),
+  language: z.enum(['cpp', 'java', 'python', 'javascript']).optional().default('python'),
+  verdict: z.string().max(200).optional().default(''),
+  headline: z.string().max(300).optional().default(''),
+  missingIdea: z.string().min(10).max(1200),
+  hint: z.string().max(800).optional().default(''),
+  bugTypes: z.array(z.string().max(60)).max(10).optional().default([]),
+  sources: z.array(z.string().max(200)).max(8).optional().default([]),
+});
+
 const IngestionSyncSchema = z.object({
   sourceKey: z.string().min(1).max(120),
   name: z.string().min(1).max(200).optional(),
@@ -437,6 +456,57 @@ export function createApp(service = dsaService, deps = {}) {
       } else {
         next(err);
       }
+    }
+  });
+
+  // Problem Brief: retrieval before coding. Works without a login (textbook only); a login adds the
+  // learner's own notes, lessons, past solutions and repeated mistakes.
+  apiRouter.post('/brief', async (req, res, next) => {
+    try {
+      const payload = BriefRequestSchema.parse(req.body || {});
+      res.json(await service.briefProblem({ ...payload, userId: req.user?.id || 'anonymous', traceId: req.traceId }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/brief/stream', async (req, res, next) => {
+    try {
+      const payload = BriefRequestSchema.parse(req.body || {});
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+      const writeEvent = (eventName, data) => res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+
+      writeEvent('start', { traceId: req.traceId });
+      const result = await service.briefProblem({
+        ...payload,
+        userId: req.user?.id || 'anonymous',
+        traceId: req.traceId,
+        onEvent: (evt) => writeEvent('agent_progress', evt),
+      });
+      writeEvent('complete', result);
+      res.end();
+    } catch (err) {
+      if (res.headersSent) {
+        logger.error({ event: 'brief_stream_error', traceId: req.traceId, message: err.message });
+        res.write(`event: error\ndata: ${JSON.stringify({ error: publicErrorMessage(err), traceId: req.traceId })}\n\n`);
+        res.end();
+      } else {
+        next(err);
+      }
+    }
+  });
+
+  // Lesson write-back: what an attempt taught the learner goes into their private library.
+  apiRouter.post('/lessons', requireAuth, async (req, res, next) => {
+    try {
+      const payload = LessonSchema.parse(req.body || {});
+      res.status(201).json(await service.saveLessonCard({ ...payload, userId: req.user.id, traceId: req.traceId }));
+    } catch (err) {
+      next(err);
     }
   });
 

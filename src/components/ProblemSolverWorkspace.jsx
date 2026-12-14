@@ -1,8 +1,7 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Code2,
   Play,
-  Lightbulb,
   ShieldCheck,
   Bug,
   Sparkles,
@@ -11,9 +10,7 @@ import {
   RefreshCw,
   ExternalLink,
   Globe,
-  History,
   BookmarkPlus,
-  Compass,
   BookOpen,
   Check,
   GraduationCap,
@@ -22,13 +19,15 @@ import {
   authFetch,
   apiJson,
   saveSubmissionMemoryRequest,
-  fetchProblemTemplatesRequest,
+  saveLessonRequest,
   sliceEditorialRequest,
 } from '../utils/apiClient';
 import { createDraftStore } from '../utils/workspaceDrafts';
 import { readChatStream } from '../utils/sseStream';
+import { STAGES, currentStage, lessonPayload } from '../utils/briefView';
 import MarkdownRenderer from './MarkdownRenderer';
 import CoachReport, { CoachProgress } from './CoachReport';
+import SolveBrief from './SolveBrief';
 import LivePlatformsModal, { LivePlatformsPanel } from './LivePlatformsModal';
 import { PageHolidayTrack } from './Holiday3DScene';
 
@@ -86,12 +85,13 @@ export default function ProblemSolverWorkspace({
     }
     return drafts.load(language) ?? DEFAULT_TEMPLATES[language] ?? '';
   });
-  const [hintLevel, setHintLevel] = useState(1);
-  const [hints, setHints] = useState([]);
-  const [hintCitations, setHintCitations] = useState([]);
-  const [similarProblems, setSimilarProblems] = useState([]);
-  const [pastSubmissions, setPastSubmissions] = useState([]);
-  const [starterTemplates, setStarterTemplates] = useState([]);
+  // Problem brief: retrieved for every problem before any code is written (stages 1 and 2).
+  const [brief, setBrief] = useState(null);
+  const [briefLoading, setBriefLoading] = useState(false);
+  const [briefStep, setBriefStep] = useState(null);
+  const [briefError, setBriefError] = useState('');
+  const briefRequest = useRef(0);
+  const [lessonState, setLessonState] = useState('idle');
   const [saveNotice, setSaveNotice] = useState('');
   const [editorialOpen, setEditorialOpen] = useState(false);
   const [editorialText, setEditorialText] = useState('');
@@ -112,6 +112,59 @@ export default function ProblemSolverWorkspace({
   }, [selectedProblemKey]);
 
   useEffect(() => {
+    // A lesson belongs to one coach report.
+    setLessonState('idle');
+  }, [coachResult]);
+
+  const loadBrief = useCallback(async ({ problemKey, problemStatement = '', lang, reveal }) => {
+    const request = ++briefRequest.current; // a newer request makes this one's answer irrelevant
+    const isCurrent = () => request === briefRequest.current;
+    setBriefLoading(true);
+    setBriefError('');
+    setBriefStep('guard');
+    try {
+      const res = await authFetch('/api/v1/brief/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ problemKey: problemKey || null, problemStatement, language: lang, revealSolution: reveal }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(res.status === 401 ? 'Sign in to get a brief for this problem.' : errData.error || `Request failed (${res.status})`);
+      }
+      const result = await readChatStream(res.body, {
+        onProgress: (evt) => {
+          if (isCurrent() && evt?.type === 'brief_step' && evt.step) setBriefStep(evt.step);
+        },
+      });
+      if (!isCurrent()) return;
+      if (!result?.brief) throw new Error('The brief could not be built. Please try again.');
+      setBrief(result);
+    } catch (err) {
+      if (!isCurrent()) return;
+      setBrief(null);
+      setBriefError(err.message);
+    } finally {
+      if (isCurrent()) {
+        setBriefLoading(false);
+        setBriefStep(null);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    // Catalog problems are briefed as soon as they open; a custom problem is briefed when the learner asks.
+    if (!selectedProblemKey) {
+      briefRequest.current += 1;
+      setBrief(null);
+      setBriefError('');
+      setBriefLoading(false);
+      return;
+    }
+    loadBrief({ problemKey: selectedProblemKey, lang: language, reveal: revealSolution });
+  }, [selectedProblemKey, language, revealSolution, user?.id, loadBrief]);
+
+  useEffect(() => {
     // Code sent from the chat is applied once; reopening the tab restores the draft instead.
     if (initialCode && drafts.shouldApplySeed(initialCode)) {
       drafts.markSeedApplied(initialCode);
@@ -127,9 +180,6 @@ export default function ProblemSolverWorkspace({
     async (key, listOverride = null, langOverride = null) => {
       const targetLang = langOverride || language;
       setSelectedProblemKey(key);
-      setHintLevel(1);
-      setHints([]);
-      setHintCitations([]);
       setValidation(null);
       setEditorialSlice(null);
       setSaveNotice('');
@@ -137,9 +187,6 @@ export default function ProblemSolverWorkspace({
       if (!key) {
         setConstraintsText('');
         setSelectedProblemMeta(null);
-        setSimilarProblems([]);
-        setPastSubmissions([]);
-        setStarterTemplates([]);
         return;
       }
       const sourceList = listOverride || problems;
@@ -158,9 +205,6 @@ export default function ProblemSolverWorkspace({
           if (detail.problem.statement) setCustomStatement(detail.problem.statement);
           setConstraintsText(detail.problem.constraints_text || '');
         }
-        setSimilarProblems(detail?.similarProblems || []);
-        setPastSubmissions(detail?.pastSubmissions || []);
-        setStarterTemplates(detail?.starterTemplates || []);
       } catch {
         // keep local catalog data if offline
       }
@@ -183,21 +227,11 @@ export default function ProblemSolverWorkspace({
       .catch(() => {});
   }, [initialProblemKey]);
 
-  const handleLanguageChange = async (lang) => {
+  const handleLanguageChange = (lang) => {
     drafts.save(language, code); // keep the current language's work
     drafts.setLanguage(lang);
     setLanguage(lang);
-    setCode(drafts.load(lang) ?? DEFAULT_TEMPLATES[lang] ?? '');
-    try {
-      const tplData = await fetchProblemTemplatesRequest({
-        problemKey: selectedProblemKey || 'custom',
-        language: lang,
-        query: customStatement.slice(0, 120),
-      });
-      setStarterTemplates(tplData.templates || []);
-    } catch {
-      // non-fatal
-    }
+    setCode(drafts.load(lang) ?? DEFAULT_TEMPLATES[lang] ?? ''); // the brief (with its templates) reloads for the new language
   };
 
   const handleErr = (err) => {
@@ -205,28 +239,22 @@ export default function ProblemSolverWorkspace({
     setNeedsAuth(err.status === 401);
   };
 
-  const handleGetHints = async () => {
-    setLoadingAction('hints');
-    setActionError('');
-    setNeedsAuth(false);
+  // Stage 4: write what this attempt taught back into the learner's private library.
+  const handleSaveLesson = async () => {
+    const payload = lessonPayload({
+      problemKey: selectedProblemKey || null,
+      problemTitle: selectedProblemMeta?.title || coachResult?.problemTitle || '',
+      language,
+      report: coachResult?.report,
+    });
+    if (!payload) return;
+    setLessonState('saving');
     try {
-      const data = await apiJson('/api/v1/hints', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          problemKey: selectedProblemKey || null,
-          problemStatement: customStatement,
-          hintLevel,
-          language,
-        }),
-      });
-      setHints(data.hints || []);
-      setHintCitations(data.citations || []);
-      setHintLevel((prev) => Math.min(3, prev + 1));
+      await saveLessonRequest(payload);
+      setLessonState('saved');
     } catch (err) {
+      setLessonState('error');
       handleErr(err);
-    } finally {
-      setLoadingAction('');
     }
   };
 
@@ -393,13 +421,17 @@ export default function ProblemSolverWorkspace({
     });
     setSwarmOutput(null);
     setAnalysis(null);
-    setHints([]);
     setValidation(null);
   };
 
   const hasResults = Boolean(
-    hints.length || editorialSlice || validation || analysis || swarmOutput || coachResult || loadingAction === 'coach'
+    editorialSlice || validation || analysis || swarmOutput || coachResult || loadingAction === 'coach'
   );
+  const stage = currentStage({
+    briefReady: Boolean(brief?.brief && !brief.brief.blocked),
+    coachDone: Boolean(coachResult?.report),
+    lessonSaved: lessonState === 'saved',
+  });
 
   return (
     <>
@@ -469,6 +501,27 @@ export default function ProblemSolverWorkspace({
         </div>
       </div>
 
+      <ol className="flex flex-wrap items-center gap-1.5 text-[11px]" aria-label="Solving stages">
+        {STAGES.map((s) => (
+          <li
+            key={s.id}
+            title={s.hint}
+            aria-current={s.id === stage ? 'step' : undefined}
+            className={`px-2.5 py-1 rounded-full border flex items-center gap-1.5 ${
+              s.id === stage
+                ? 'bg-[var(--primary-soft)] border-[var(--primary)] text-[var(--primary-link)] font-semibold'
+                : s.id < stage
+                  ? 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+                  : 'bg-transparent border-[var(--border-subtle)] text-[var(--text-muted)]'
+            }`}
+          >
+            {s.id < stage ? <Check className="w-3 h-3 text-[var(--primary-link)]" /> : <span className="font-mono">{s.id}</span>}
+            {s.name}
+          </li>
+        ))}
+        <li className="text-[var(--text-muted)] hidden md:block">{STAGES[stage - 1].hint}</li>
+      </ol>
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
         <div className={`lg:col-span-7 ${hasResults ? '2xl:col-span-5' : '2xl:col-span-8'} space-y-4 min-w-0`}>
           <div className="surface-card rounded-2xl p-4 space-y-2">
@@ -483,45 +536,27 @@ export default function ProblemSolverWorkspace({
               <div className="text-[11px] font-mono text-[var(--text-secondary)] pt-0.5">{constraintsText}</div>
             )}
 
-            {similarProblems.length > 0 && (
-              <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mr-1">
-                  <Compass className="w-3 h-3 text-[var(--primary-link)]" /> Similar:
-                </span>
-                {similarProblems.map((sp) => (
-                  <button
-                    key={sp.problem_key}
-                    type="button"
-                    onClick={() => handleSelectProblem(sp.problem_key)}
-                    className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] hover:border-[var(--primary)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] transition-colors"
-                  >
-                    {sp.title} <span className="text-[var(--primary-link)]">({sp.progression})</span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {pastSubmissions.length > 0 && (
-              <div className="pt-2 border-t border-[var(--border-subtle)] space-y-1.5">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1">
-                  <History className="w-3 h-3 text-[var(--primary-link)]" /> Past Solved Pattern Match
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {pastSubmissions.map((sub) => (
-                    <button
-                      key={sub.citationId || sub.id}
-                      type="button"
-                      onClick={() => setCode(sub.content)}
-                      title="Load past submission into editor"
-                      className="px-2.5 py-1 rounded-full bg-[var(--primary-soft)] border border-[var(--primary)]/40 text-[11px] text-[var(--primary-link)] font-medium hover:opacity-85"
-                    >
-                      Reuse: {sub.title}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
+
+          <SolveBrief
+            data={brief}
+            loading={briefLoading}
+            step={briefStep}
+            error={briefError}
+            user={user}
+            isCustom={!selectedProblemKey}
+            onBuild={() =>
+              loadBrief({
+                problemKey: selectedProblemKey || null,
+                problemStatement: selectedProblemKey ? '' : customStatement,
+                lang: language,
+                reveal: revealSolution,
+              })
+            }
+            onOpenAuth={onOpenAuth}
+            onOpenProblem={(key) => handleSelectProblem(key)}
+            onUseCode={(snippet) => setCode(snippet)}
+          />
 
           {actionError && (
             <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-300 flex items-center justify-between gap-2">
@@ -544,15 +579,6 @@ export default function ProblemSolverWorkspace({
                 Code ({language})
               </span>
               <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleGetHints}
-                  disabled={Boolean(loadingAction)}
-                  className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] text-xs font-medium flex items-center gap-1 transition-colors"
-                >
-                  <Lightbulb className="w-3.5 h-3.5 text-[var(--primary-link)]" />
-                  Hint ({Math.min(3, hintLevel)}/3)
-                </button>
                 <button
                   type="button"
                   onClick={handleAnalyzeCode}
@@ -647,22 +673,6 @@ export default function ProblemSolverWorkspace({
               </div>
             )}
 
-            {starterTemplates.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="text-[var(--text-muted)] font-medium">Templates:</span>
-                {starterTemplates.map((tpl) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    onClick={() => setCode(tpl.code)}
-                    className="px-2.5 py-0.5 rounded-full bg-[var(--bg-elevated)] hover:border-[var(--primary)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
-                  >
-                    + {tpl.title}
-                  </button>
-                ))}
-              </div>
-            )}
-
             {editorialOpen && (
               <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -707,30 +717,13 @@ export default function ProblemSolverWorkspace({
           {hasResults && (
             <div className="2xl:col-span-4 space-y-4 min-w-0">
           {loadingAction === 'coach' && <CoachProgress currentStep={coachStep} />}
-          {coachResult && <CoachReport data={coachResult} onOpenProblem={(key) => handleSelectProblem(key)} />}
-          {hints.length > 0 && (
-            <div className="surface-card rounded-2xl p-4 space-y-2">
-              <h3 className="text-xs font-semibold text-[var(--primary-link)] flex items-center gap-1.5">
-                <Lightbulb className="w-4 h-4" /> Hints
-              </h3>
-              <ol className="list-decimal list-inside space-y-1.5 text-xs text-[var(--text-primary)]">
-                {hints.map((h, i) => (
-                  <li key={i}>{h}</li>
-                ))}
-              </ol>
-              {hintCitations.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {hintCitations.slice(0, 4).map((c) => (
-                    <span
-                      key={c.citationId}
-                      className="px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--primary-link)]"
-                    >
-                      [{c.citationId}]
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
+          {coachResult && (
+            <CoachReport
+              data={coachResult}
+              onOpenProblem={(key) => handleSelectProblem(key)}
+              onSaveLesson={handleSaveLesson}
+              lessonState={lessonState}
+            />
           )}
 
           {editorialSlice && (

@@ -21,9 +21,9 @@ import { logger } from './utils/logger.js';
  *   4. Facts (verdict, tests, sources, repeated mistakes) come from tools. The model only words the advice.
  */
 
-const SourceSchema = z.object({
+export const SourceSchema = z.object({
   citationId: z.string(),
-  origin: z.enum(['textbook', 'my_notes', 'my_past_solution']),
+  origin: z.enum(['textbook', 'my_notes', 'my_lesson', 'my_past_solution']),
   title: z.string(),
   heading: z.string(),
   page: z.number().nullable(),
@@ -91,7 +91,7 @@ const CoachState = Annotation.Root({
 });
 
 const RAN_STATUSES = ['passed', 'failed', 'compile_error', 'timeout'];
-const BUG_LABELS = {
+export const BUG_LABELS = {
   integer_overflow: 'integer overflow',
   off_by_one: 'an off-by-one or boundary error',
   one_based_indexing: 'mixing 0-based and 1-based indexes',
@@ -100,12 +100,12 @@ const BUG_LABELS = {
   tle_bruteforce: 'a brute-force approach that is too slow',
   state_mutation: 'changing shared state by accident',
 };
-const clip = (v, n) => {
+export const clip = (v, n) => {
   const s = typeof v === 'string' ? v : v === undefined ? '' : JSON.stringify(v);
   return scrubSensitiveOutput(String(s ?? '')).slice(0, n);
 };
 /** Coaching text must not carry code: remove fenced blocks, keep the words. */
-const stripCode = (text) =>
+export const stripCode = (text) =>
   String(text || '')
     .replace(/```[\s\S]*?(```|$)/g, ' ')
     .replace(/\s{3,}/g, ' ')
@@ -126,7 +126,7 @@ function failureClues(verdict) {
 }
 
 /** The first sentence or two of a passage, without headings, for quoting in the advice. */
-function quoteOf(snippet) {
+export function quoteOf(snippet) {
   const text = String(snippet || '')
     .split('\n')
     .filter((line) => !/^\s*(#|\/\/)/.test(line))
@@ -187,7 +187,7 @@ function buildVerdict(state) {
   };
 }
 
-function toSource(match, origin) {
+export function toSource(match, origin) {
   return {
     citationId: String(match.citationId || match.chunkKey || 'source'),
     origin,
@@ -198,7 +198,10 @@ function toSource(match, origin) {
   };
 }
 
-const originOf = (m) => (m.visibility === 'private' ? (m.docType === 'submission' ? 'my_past_solution' : 'my_notes') : 'textbook');
+/** Whose material a retrieved passage is: the shared textbook, or the learner's own notes, saved lessons or past solutions. */
+export const originOf = (m) =>
+  m.visibility === 'private' ? (m.docType === 'submission' ? 'my_past_solution' : m.docType === 'lesson' ? 'my_lesson' : 'my_notes') : 'textbook';
+const OWN_WRITING = ['my_notes', 'my_lesson'];
 
 function buildSources(state, similarPast) {
   const picked = [];
@@ -210,8 +213,8 @@ function buildSources(state, similarPast) {
     picked.push(toSource(m, origin));
   };
   for (const m of state.grounding || []) if (originOf(m) === 'textbook') add(m, 'textbook', 3);
-  for (const m of state.myNotes || []) add(m, 'my_notes', 2);
-  for (const m of state.grounding || []) if (originOf(m) === 'my_notes') add(m, 'my_notes', 2);
+  for (const m of state.myNotes || []) add(m, originOf(m) === 'my_lesson' ? 'my_lesson' : 'my_notes', 2);
+  for (const m of state.grounding || []) if (OWN_WRITING.includes(originOf(m))) add(m, originOf(m), 2);
   if (similarPast) add(similarPast, 'my_past_solution', 1);
   return picked;
 }
@@ -230,8 +233,8 @@ function ruleNarrative({ verdict, state, sources }) {
   const a = state.analysis || {};
   const topic = (state.problem?.topics || [])[0] || 'this topic';
   const bug = state.bugTypes[0];
-  const src = sources.find((s) => s.origin === 'my_notes') || sources.find((s) => s.origin === 'textbook');
-  const srcName = src ? `"${src.heading || src.title}" (${src.origin === 'my_notes' ? 'your notes' : 'the textbook'})` : '';
+  const src = sources.find((s) => OWN_WRITING.includes(s.origin)) || sources.find((s) => s.origin === 'textbook');
+  const srcName = src ? `"${src.heading || src.title}" (${OWN_WRITING.includes(src.origin) ? 'your notes' : 'the textbook'})` : '';
 
   if (verdict.status === 'passed') {
     return {
@@ -257,7 +260,7 @@ function ruleNarrative({ verdict, state, sources }) {
         ? `The run reported: ${f.error}.`
         : '';
   const likely = bug ? `This points to ${BUG_LABELS[bug] || bug}.` : '';
-  const quoted = src && quoteOf(src.snippet) ? `${src.origin === 'my_notes' ? 'Your notes say' : 'The textbook says'}: "${quoteOf(src.snippet)}"` : '';
+  const quoted = src && quoteOf(src.snippet) ? `${OWN_WRITING.includes(src.origin) ? 'Your notes say' : 'The textbook says'}: "${quoteOf(src.snippet)}"` : '';
   const idea =
     stripCode(a.logicalBugs?.[0]) ||
     [fact, likely, quoted].filter(Boolean).join(' ') ||

@@ -20,6 +20,7 @@ export function stepStates(currentStep) {
 /** Where a source came from, in the learner's words. */
 export function sourceLabel(source) {
   if (source?.origin === 'my_notes') return 'My notes';
+  if (source?.origin === 'my_lesson') return 'My lesson';
   if (source?.origin === 'my_past_solution') return 'My past solution';
   return source?.page ? `Textbook p.${source.page}` : 'Textbook';
 }
