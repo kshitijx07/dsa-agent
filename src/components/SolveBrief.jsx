@@ -10,9 +10,11 @@ import {
   Wrench,
   RefreshCw,
   FileCode2,
+  PenLine,
 } from 'lucide-react';
 import { sourceLabel, toolLabel } from '../utils/coachView';
-import { briefStepLabel, nextRevealCount, templateSourceLabel, pitfallLines } from '../utils/briefView';
+import { briefStepLabel, nextRevealCount, templateSourceLabel, pitfallLines, coverageBadge, gapNotePayload } from '../utils/briefView';
+import PastMistakeCard from './PastMistakeCard';
 
 const chipBase =
   'px-2 py-0.5 rounded-full border text-[10px] font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--primary)]';
@@ -53,10 +55,14 @@ export default function SolveBrief({
   onOpenAuth = null,
   onOpenProblem = null,
   onUseCode = null,
+  onSaveGapNote = null,
 }) {
   const [openSource, setOpenSource] = useState(null);
   const [shownSteps, setShownSteps] = useState(1);
   const [openPast, setOpenPast] = useState(null);
+  const [gapOpen, setGapOpen] = useState(false);
+  const [gapText, setGapText] = useState('');
+  const [gapState, setGapState] = useState('idle'); // idle | saving | error
   const brief = data?.brief || null;
 
   useEffect(() => {
@@ -64,6 +70,8 @@ export default function SolveBrief({
     setShownSteps(1);
     setOpenSource(null);
     setOpenPast(null);
+    setGapOpen(false);
+    setGapState('idle');
   }, [data?.traceId]);
 
   if (loading) {
@@ -117,6 +125,22 @@ export default function SolveBrief({
   const sourceOf = (id) => brief.sources.find((s) => s.citationId === id) || null;
   const toggle = (id) => setOpenSource(openSource === id ? null : id);
   const hasLibrary = own.length > 0 || brief.pastSolutions.length > 0;
+  const pastMistakes = brief.pitfalls.pastMistakes || [];
+  const badge = coverageBadge(brief.bookCoverage, brief.sources);
+  const gapTopics = brief.gapTopics || [];
+  const gapPayload = gapNotePayload({ gapTopics, problemTitle: data.problemTitle, text: gapText });
+  const saveGap = async () => {
+    if (!gapPayload || !onSaveGapNote) return;
+    setGapState('saving');
+    try {
+      await onSaveGapNote(gapPayload);
+      setGapText('');
+      setGapOpen(false);
+      setGapState('idle');
+    } catch {
+      setGapState('error');
+    }
+  };
 
   return (
     <section className="surface-card rounded-2xl p-4 space-y-3" aria-label="Problem brief">
@@ -130,11 +154,67 @@ export default function SolveBrief({
       </div>
 
       <div className="space-y-1">
-        <h4 className={cardTitle}>
-          <BookOpen className="w-3.5 h-3.5" /> Pattern
-        </h4>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className={cardTitle}>
+            <BookOpen className="w-3.5 h-3.5" /> Pattern
+          </h4>
+          {badge && (
+            <span
+              title="Only textbook passages that name this problem's topic are used."
+              className={`${chipBase} ${
+                badge.tone === 'ok'
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-300'
+                  : 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              {badge.label}
+            </span>
+          )}
+        </div>
         <p className="text-sm font-semibold text-[var(--text-primary)]">{brief.pattern.name}</p>
         <p className="text-xs leading-relaxed text-[var(--text-primary)]">{brief.pattern.why}</p>
+        {brief.bookCoverage === 'not_covered' && brief.signedIn && onSaveGapNote && gapTopics.length > 0 && (
+          <div className="pt-1 space-y-1.5">
+            {!gapOpen ? (
+              <button
+                type="button"
+                onClick={() => setGapOpen(true)}
+                className={`${chipBase} inline-flex items-center gap-1 bg-[var(--primary-soft)] border-[var(--primary)] text-[var(--primary-link)] hover:opacity-85`}
+              >
+                <PenLine className="w-3 h-3" /> Fill the gap: add your note on {gapTopics.map((t) => t.replace(/[-_]+/g, ' ')).join(', ')}
+              </button>
+            ) : (
+              <div className="space-y-1.5">
+                <label htmlFor="gap-note" className="block text-[11px] text-[var(--text-muted)]">
+                  Write what you know or found about it. It goes into your private library, and this brief is rebuilt with it.
+                </label>
+                <textarea
+                  id="gap-note"
+                  value={gapText}
+                  onChange={(e) => setGapText(e.target.value)}
+                  rows={4}
+                  className="w-full rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] p-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--primary)]"
+                  placeholder="For example: the invariant, when to use it, a pitfall."
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={saveGap}
+                    disabled={!gapPayload || gapState === 'saving'}
+                    className="px-3 py-1 rounded-full bg-[var(--primary)] text-[var(--primary-ink)] text-[11px] font-semibold disabled:opacity-50"
+                  >
+                    {gapState === 'saving' ? 'Saving...' : 'Save note and rebuild the brief'}
+                  </button>
+                  <button type="button" onClick={() => setGapOpen(false)} className="text-[11px] text-[var(--text-muted)] hover:underline">
+                    Cancel
+                  </button>
+                  {!gapPayload && gapText && <span className="text-[10px] text-[var(--text-muted)]">At least 20 characters.</span>}
+                  {gapState === 'error' && <span className="text-[10px] text-rose-600 dark:text-rose-300">Could not save. Try again.</span>}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         {textbook.length > 0 && (
           <div className="flex flex-wrap gap-1.5 pt-0.5">
             {textbook.map((s) => (
@@ -237,6 +317,9 @@ export default function SolveBrief({
           </div>
         </div>
       )}
+      {pastMistakes.map((m) => (
+        <PastMistakeCard key={m.documentId} mistake={m} />
+      ))}
 
       {brief.planSteps.length > 0 && (
         <div className="space-y-1.5">

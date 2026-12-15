@@ -69,3 +69,65 @@ export function lessonPayload({ problemKey = null, problemTitle = '', language =
     sources: (report.sources || []).slice(0, 8).map((s) => `${sourceLabel(s)}: ${s.heading || s.title}`.slice(0, 200)),
   };
 }
+
+const shortDate = (iso) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+};
+const topicWords = (t) => String(t || '').replace(/[-_]+/g, ' ').trim();
+
+/** One line naming a past mistake from Mistake Memory: which problem, when, and how it relates. */
+export function pastMistakeLine(m) {
+  if (!m) return '';
+  const when = m.date ? ` (${shortDate(m.date)})` : '';
+  if (m.match === 'same_mistake') {
+    return `Same mistake as your attempt on ${m.problemTitle}${when}: ${(m.sharedBugTypes || []).map(bugName).join(', ')}.`;
+  }
+  const bugs = (m.bugTypes || []).length ? `: ${m.bugTypes.map(bugName).join(', ')}` : '';
+  return `Your attempt on ${m.problemTitle}${when}, also about ${(m.sharedTopics || []).map(topicWords).join(', ')}, went wrong${bugs}.`;
+}
+
+/** What fixed that past mistake, in words. */
+export function fixLine(fix) {
+  if (!fix) return 'You have not saved a lesson or a passing attempt for it yet.';
+  return fix.origin === 'my_lesson' ? `What fixed it, in your lesson: "${fix.text}"` : `What fixed it: ${fix.text}`;
+}
+
+/** The textbook coverage badge: which pages cover the topic, or that the textbook does not. Null when unknown. */
+export function coverageBadge(bookCoverage, sources = []) {
+  if (bookCoverage === 'covered') {
+    const pages = [...new Set(sources.filter((s) => s.origin === 'textbook' && s.page).map((s) => s.page))].sort((a, b) => a - b);
+    return { tone: 'ok', label: pages.length ? `In your textbook: p.${pages.join(', p.')}` : 'In your textbook' };
+  }
+  if (bookCoverage === 'not_covered') return { tone: 'gap', label: 'Not in your textbook' };
+  return null;
+}
+
+/** A note the learner writes to fill a gap in the textbook: tagged with the problem's topics so retrieval finds it. */
+export function gapNotePayload({ gapTopics = [], problemTitle = '', text = '' }) {
+  const body = String(text || '').trim();
+  if (body.length < 20 || gapTopics.length === 0) return null;
+  const name = gapTopics.map(topicWords).join(', ');
+  const slug = gapTopics.join('-').replace(/[^a-z0-9-]+/gi, '-').slice(0, 60) || 'topic';
+  return {
+    title: `My notes: ${name}`,
+    fileName: `${slug}-notes.md`,
+    contentText: `# ${name}\n\nWritten while solving ${problemTitle || 'a problem'}.\n\n${body}`,
+    topics: gapTopics.slice(0, 12),
+    language: 'agnostic',
+  };
+}
+
+/** Revision pack: what each card kind asks of the learner. */
+export const CARD_KIND_LABEL = {
+  recall: 'Recall your lesson',
+  spot_the_bug: 'Spot the bug in your old code',
+  read: 'Re-read the textbook',
+};
+
+/** Why a topic is in the revision pack. */
+export function revisionReason(t) {
+  if (t.reason === 'due') return t.nextReviewAt ? `Review due ${shortDate(t.nextReviewAt)}` : 'Review due';
+  if (t.reason === 'weak') return t.accuracyPct != null ? `Weak topic: ${t.accuracyPct}% right so far` : 'Weak topic';
+  return 'You got it wrong recently';
+}

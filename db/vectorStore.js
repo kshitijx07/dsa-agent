@@ -126,6 +126,10 @@ export function buildMetadataFilterSql(filters = {}, startIdx = 1) {
   if (filters.docType) {
     clauses.push(`d.doc_type = $${idx++}`);
     params.push(filters.docType);
+  } else {
+    // A learner's recorded attempts (often wrong code) are searched only on purpose, never mixed into
+    // textbook, notes or template results.
+    clauses.push(`d.doc_type <> 'attempt'`);
   }
   if (filters.language) {
     clauses.push(`(d.language = $${idx} OR d.language IS NULL OR d.language = 'agnostic')`);
@@ -489,6 +493,8 @@ export class PostgresPgvectorStore {
     const ranked = rerankAndDiversify(fused.slice(0, options.candidateLimit ?? config.retrievalCandidateLimit), queryText, {
       finalTopK,
       enableRerank,
+      // The textbook is one document: a caller that filters passages afterwards needs more than 3 from it.
+      ...(options.maxPerDocument ? { maxPerDocument: options.maxPerDocument } : {}),
     });
 
     return ranked.map((hit, idx) => ({
@@ -556,6 +562,60 @@ export class PostgresPgvectorStore {
        ORDER BY d.updated_at DESC
        LIMIT 100`,
       [userId]
+    );
+    return res.rows;
+  }
+
+  /**
+   * One learner's own private documents with their metadata and full text, newest first. Always scoped to
+   * the owner. Optional filters: docType, document ids, external ids, a metadata problemKey, a topic.
+   */
+  async listUserDocuments({ userId, docType = null, ids = null, externalIds = null, problemKey = null, topic = null, limit = 20 } = {}) {
+    if (!userId || userId === 'anonymous') return [];
+    const clauses = [`d.owner_user_id = $1`, `d.visibility = 'private'`, `d.is_deleted = FALSE`];
+    const params = [userId];
+    if (docType) {
+      params.push(docType);
+      clauses.push(`d.doc_type = $${params.length}`);
+    }
+    if (Array.isArray(ids)) {
+      const uuids = ids.map(String).filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id));
+      if (uuids.length === 0) return [];
+      params.push(uuids);
+      clauses.push(`d.id = ANY($${params.length}::uuid[])`);
+    }
+    if (Array.isArray(externalIds)) {
+      if (externalIds.length === 0) return [];
+      params.push(externalIds.map(String));
+      clauses.push(`d.external_id = ANY($${params.length}::text[])`);
+    }
+    if (problemKey) {
+      params.push(String(problemKey));
+      clauses.push(`d.metadata->>'problemKey' = $${params.length}`);
+    }
+    if (topic) {
+      params.push(String(topic));
+      clauses.push(`d.topics ? $${params.length}`);
+    }
+    params.push(Math.max(1, Math.min(Number(limit) || 20, 100)));
+    const res = await this.dbQuery(
+      `SELECT
+         d.id::text AS id,
+         d.external_id AS "externalId",
+         d.title,
+         d.doc_type AS "docType",
+         d.language,
+         d.topics,
+         d.metadata,
+         d.created_at AS "createdAt",
+         d.updated_at AS "updatedAt",
+         (SELECT string_agg(c.content, E'\\n' ORDER BY c.chunk_index)
+            FROM chunks c WHERE c.document_id = d.id AND c.is_deleted = FALSE) AS content
+       FROM documents d
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY d.updated_at DESC
+       LIMIT $${params.length}`,
+      params
     );
     return res.rows;
   }

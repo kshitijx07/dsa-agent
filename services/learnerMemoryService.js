@@ -4,7 +4,8 @@ import { BoundedMap } from '../core/utils/boundedMap.js';
 
 const BUG_CLASS_RULES = [
   { key: 'integer_overflow', regex: /(overflow|32-bit|int_max|2\^31|long long|mid\s*=\s*\(l\s*\+\s*r\))/i },
-  { key: 'off_by_one', regex: /(off[- ]by[- ]one|index out of (range|bounds)|<=\s*n\b|boundary|fencepost)/i },
+  // "out-of-bounds", "outside the valid array bounds", "past the end": how analyzers usually describe it.
+  { key: 'off_by_one', regex: /(off[- ]by[- ]one|out[- ]of[- ](range|bounds)|outside (of )?(the )?(valid )?(array |index )?(bounds|range)|past the (end|last)|<=\s*n\b|boundary|fencepost)/i },
   { key: 'one_based_indexing', regex: /(1-based|one-based|zero-indexed|0-based)/i },
   { key: 'unvisited_cycles', regex: /(cycle|infinite loop|visited set|already visited|self-loop|revisit)/i },
   { key: 'missing_base_case', regex: /(base case|empty (array|tree|string|input)|null|nullptr|None|stack overflow|recursion depth)/i },

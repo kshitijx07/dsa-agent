@@ -50,7 +50,7 @@ describe('Problem Brief end to end (real retrieval and lesson write-back)', { sk
     assert.deepEqual(steps, ['guard', 'recall', 'plan', 'report']);
     assert.deepEqual(before.trail.map((t) => t.tool), [
       'query_dsa_knowledge_base', 'find_starter_templates', 'recommend_next_problem',
-      'search_my_notes', 'find_my_past_solutions', 'get_my_learning_profile',
+      'search_my_notes', 'find_my_past_solutions', 'get_my_learning_profile', 'find_my_similar_mistakes',
     ]);
 
     const again = await service.briefProblem({ userId: alice, problemKey: 'binary-search', language: 'python', traceId: `brief-${tag}-2` });

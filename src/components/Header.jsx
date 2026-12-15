@@ -15,6 +15,7 @@ export default function Header({
     { id: 'chat', label: 'Chat' },
     { id: 'workspace', label: 'Workspace' },
     { id: 'feed', label: 'Knowledge' },
+    { id: 'revision', label: 'Revise' },
   ];
 
   return (

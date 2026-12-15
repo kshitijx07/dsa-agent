@@ -15,6 +15,8 @@ import {
   BookmarkPlus,
 } from 'lucide-react';
 import { stepStates, sourceLabel, verdictTone, bugName, reviewDateLabel, toolLabel } from '../utils/coachView';
+import { coverageBadge } from '../utils/briefView';
+import PastMistakeCard from './PastMistakeCard';
 
 const TONE = {
   good: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/40',
@@ -61,7 +63,7 @@ const LESSON_LABEL = {
   error: 'Could not save. Try again',
 };
 
-export default function CoachReport({ data, onOpenProblem = null, onSaveLesson = null, lessonState = 'idle' }) {
+export default function CoachReport({ data, onOpenProblem = null, onSaveLesson = null, lessonState = 'idle', currentCode = '' }) {
   const [openSource, setOpenSource] = useState(null);
   const [showPast, setShowPast] = useState(false);
   const report = data?.report;
@@ -72,6 +74,8 @@ export default function CoachReport({ data, onOpenProblem = null, onSaveLesson =
   const VerdictIcon = tone === 'good' ? CheckCircle2 : tone === 'bad' ? XCircle : CircleDashed;
   const shownSource = report.sources.find((s) => s.citationId === openSource) || null;
   const reviewWhen = report.nextReview ? reviewDateLabel(report.nextReview.nextReviewAt) : '';
+  const badge = coverageBadge(report.bookCoverage, report.sources);
+  const pastMistakes = report.pastMistakes || [];
 
   return (
     <section className="surface-card rounded-2xl p-4 space-y-3" aria-label="Coach report">
@@ -135,13 +139,42 @@ export default function CoachReport({ data, onOpenProblem = null, onSaveLesson =
             </span>
           </div>
         )}
+        {data.attemptSaved && (
+          <p className="text-[10px] text-[var(--text-muted)]">
+            This attempt is kept in your private mistake memory, so a later attempt can be compared with it. You can delete it in Knowledge.
+          </p>
+        )}
       </div>
+
+      {pastMistakes.length > 0 && (
+        <div className="space-y-1.5">
+          <h4 className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1">
+            <History className="w-3.5 h-3.5" /> From your mistake memory
+          </h4>
+          {pastMistakes.map((m) => (
+            <PastMistakeCard key={m.documentId} mistake={m} currentCode={currentCode} />
+          ))}
+        </div>
+      )}
 
       {report.sources.length > 0 && (
         <div className="space-y-1.5">
-          <h4 className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1">
-            <BookOpen className="w-3.5 h-3.5" /> Where this comes from
-          </h4>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1">
+              <BookOpen className="w-3.5 h-3.5" /> Where this comes from
+            </h4>
+            {badge && (
+              <span
+                className={`${chipBase} ${
+                  badge.tone === 'ok'
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-300'
+                    : 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300'
+                }`}
+              >
+                {badge.label}
+              </span>
+            )}
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {report.sources.map((s) => (
               <button

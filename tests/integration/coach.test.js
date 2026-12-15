@@ -14,7 +14,7 @@ const bob = `coach-b-${tag}`;
 
 after(async () => {
   if (db.healthy) {
-    await query('DELETE FROM sources WHERE source_key = ANY($1::text[])', [[`user-submissions-${alice}`, `user-submissions-${bob}`]]).catch(() => {});
+    await query('DELETE FROM sources WHERE source_key = ANY($1::text[])', [[`user-submissions-${alice}`, `user-submissions-${bob}`, `user-attempts-${alice}`, `user-attempts-${bob}`]]).catch(() => {});
     await query('DELETE FROM learner_topic_memory WHERE user_id = ANY($1::text[])', [[alice, bob]]).catch(() => {});
     await query(`DELETE FROM audit_logs WHERE user_id = ANY($1::text[])`, [[alice, bob]]).catch(() => {});
   }
@@ -37,12 +37,13 @@ describe('Coach end to end (real retrieval and learner memory)', { skip }, () =>
     const steps = [];
     const a = await service.coachAttempt({ userId: alice, problemKey: 'binary-search', code: BUGGY, language: 'python', traceId: `coach-${tag}-a`, onEvent: (e) => steps.push(e.step) });
     assert.equal(a.problemKey, 'binary-search');
+    assert.equal(a.attemptSaved, true, 'the attempt is kept in Alice\'s private mistake memory');
     assert.equal(a.report.verdict.verified, false, 'the test environment has the sandbox off, and the report says so');
     assert.match(a.report.verdict.label, /^Not run/);
     assert.ok(a.report.similarPastSolution, 'Alice sees her own past solution');
     assert.match(a.report.similarPastSolution.title, /Search Insert Position/);
     assert.ok(a.report.sources.some((s) => s.origin === 'my_past_solution'));
-    assert.deepEqual(a.trail.map((t) => t.tool).slice(0, 6), ['validate_solution', 'analyze_code', 'find_my_past_solutions', 'search_my_notes', 'get_my_learning_profile', 'query_dsa_knowledge_base']);
+    assert.deepEqual(a.trail.map((t) => t.tool).slice(0, 7), ['validate_solution', 'analyze_code', 'find_my_past_solutions', 'search_my_notes', 'get_my_learning_profile', 'find_my_similar_mistakes', 'query_dsa_knowledge_base']);
     assert.deepEqual(steps, ['guard', 'runTests', 'diagnose', 'recall', 'ground', 'remember', 'report']);
     assert.ok(a.report.nextReview?.nextReviewAt, 'a review was scheduled');
     assert.ok(!('analysis' in a) && !('code' in a), 'only the report and the trail are returned');

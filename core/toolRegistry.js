@@ -22,6 +22,11 @@ const TOOLS = [
         query: { type: 'string', description: 'DSA concept, algorithm, or problem query' },
         topK: { type: 'number', description: 'Number of chunks (1-20, default 5)' },
         mode: { type: 'string', enum: ['hybrid', 'dense', 'lexical'], description: 'Retrieval mode' },
+        focusTopics: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Topic tags (e.g. binary-search). Keeps only textbook passages that name one of them, and reports whether the textbook covers the topic at all.',
+        },
       },
       required: ['query'],
     },
@@ -29,13 +34,15 @@ const TOOLS = [
       query: z.string().min(1).max(8000),
       topK: z.number().int().min(1).max(20).optional().default(5),
       mode: z.enum(['hybrid', 'dense', 'lexical']).optional().default('hybrid'),
+      focusTopics: z.array(z.string().min(1).max(60)).max(8).optional().default([]),
     }),
-    output: z.object({ query: z.string(), mode: z.string(), matches: z.array(z.any()) }),
+    output: z.object({ query: z.string(), mode: z.string(), matches: z.array(z.any()), coverage: z.string().optional() }),
     run: (a, ctx) =>
       ctx.service.queryKnowledgeBase({
         query: sanitizeText(a.query),
         topK: a.topK,
         mode: a.mode,
+        focusTopics: a.focusTopics,
         userId: ctx.userId,
         traceId: ctx.traceId,
       }),
@@ -278,6 +285,49 @@ const TOOLS = [
     }),
     output: z.object({ brief: z.any(), trail: z.array(z.any()) }),
     run: (a, ctx) => ctx.service.briefProblem({ ...a, userId: ctx.userId, traceId: ctx.traceId }),
+  },
+  {
+    name: 'find_my_similar_mistakes',
+    personal: true,
+    description:
+      'Find YOUR past attempts on other problems that went wrong the same way (same bug type) or on the same topic, by similarity over your own code. Each comes with what fixed it then: your saved lesson or a later passing attempt.',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        code: { type: 'string', description: 'Your current code, if any' },
+        problemKey: { type: 'string', description: 'The problem you are on; attempts on it are left out' },
+        bugTypes: { type: 'array', items: { type: 'string' }, description: 'Bug types found in the current attempt, e.g. off_by_one' },
+        query: { type: 'string', description: 'Extra words: topic, technique or symptom' },
+        topK: { type: 'number', description: 'How many to return (1-5, default 2)' },
+      },
+    },
+    input: z.object({
+      code: z.string().max(12000).optional().default(''),
+      problemKey: z.string().max(120).optional().nullable().default(null),
+      bugTypes: z.array(z.string().max(60)).max(10).optional().default([]),
+      query: z.string().max(2000).optional().default(''),
+      topK: z.number().int().min(1).max(5).optional().default(2),
+    }),
+    output: z.object({ matches: z.array(z.any()) }),
+    run: (a, ctx) =>
+      ctx.service.findSimilarMistakes({
+        userId: ctx.userId,
+        code: a.code,
+        problemKey: a.problemKey,
+        bugTypes: a.bugTypes,
+        query: sanitizeText(a.query),
+        topK: a.topK,
+      }),
+  },
+  {
+    name: 'build_my_revision_pack',
+    personal: true,
+    description:
+      'Build YOUR revision pack: the topics due for review, weak or recently got wrong, each with flashcards from your own saved lesson and past wrong code, plus a textbook passage only when the textbook covers the topic.',
+    jsonSchema: { type: 'object', properties: {} },
+    input: z.object({}),
+    output: z.object({ topics: z.array(z.any()) }),
+    run: (_a, ctx) => ctx.service.buildRevisionPack({ userId: ctx.userId, traceId: ctx.traceId }),
   },
 ];
 

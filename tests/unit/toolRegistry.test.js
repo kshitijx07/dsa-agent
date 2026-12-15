@@ -57,7 +57,7 @@ describe('Tool registry: one list of tools for MCP and the app', () => {
 });
 
 describe('Personal tools: your own notes, past solutions and learning profile', () => {
-  const personal = ['find_my_past_solutions', 'search_my_notes', 'get_my_learning_profile'];
+  const personal = ['find_my_past_solutions', 'search_my_notes', 'get_my_learning_profile', 'find_my_similar_mistakes', 'build_my_revision_pack'];
 
   it('need a signed-in user; the caller can never pass a user id as an argument', async () => {
     for (const name of personal) {

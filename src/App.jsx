@@ -10,6 +10,7 @@ import { X } from 'lucide-react';
 const GeminiChatView = lazy(() => import('./components/GeminiChatView'));
 const ProblemSolverWorkspace = lazy(() => import('./components/ProblemSolverWorkspace'));
 const KnowledgeExplorer = lazy(() => import('./components/KnowledgeExplorer'));
+const RevisionPack = lazy(() => import('./components/RevisionPack'));
 const AuthPage = lazy(() => import('./components/AuthPage'));
 const LandingPage = lazy(() => import('./components/LandingPage'));
 
@@ -69,6 +70,7 @@ const PATH_TO_TAB = {
   '/chat': 'chat',
   '/workspace': 'workspace',
   '/knowledge': 'feed',
+  '/revision': 'revision',
   '/login': 'login',
   '/signup': 'signup',
 };
@@ -78,6 +80,7 @@ const TAB_TO_PATH = {
   chat: '/',
   workspace: '/workspace',
   feed: '/knowledge',
+  revision: '/revision',
   login: '/login',
   signup: '/signup',
 };
@@ -110,7 +113,7 @@ export default function App() {
   const [returnTab, setReturnTab] = useState(() => {
     if (typeof window === 'undefined') return 'chat';
     const reqTab = resolveTabFromPath(window.location.pathname, true);
-    return ['chat', 'workspace', 'feed'].includes(reqTab) ? reqTab : 'chat';
+    return ['chat', 'workspace', 'feed', 'revision'].includes(reqTab) ? reqTab : 'chat';
   });
   const [activeTab, setActiveTabState] = useState(() => {
     if (typeof window === 'undefined') return 'landing';
@@ -129,7 +132,7 @@ export default function App() {
     const authed = Boolean(user || getStoredUser());
     let finalTab = nextTab;
     if (!authed && !['landing', 'login', 'signup'].includes(nextTab)) {
-      if (['chat', 'workspace', 'feed'].includes(nextTab)) {
+      if (['chat', 'workspace', 'feed', 'revision'].includes(nextTab)) {
         setReturnTab(nextTab);
       }
       setAuthNotice('Sign in or create an account to access DSA Studio.');
@@ -291,6 +294,7 @@ export default function App() {
                   onOpenAuth={openAuth}
                 />
               )}
+              {activeTab === 'revision' && <RevisionPack user={user} onOpenAuth={openAuth} />}
               {activeTab === 'feed' && (
                 <KnowledgeExplorer
                   cards={SAMPLE_DSA_CARDS}

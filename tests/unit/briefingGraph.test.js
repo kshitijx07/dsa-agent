@@ -16,6 +16,20 @@ const MY_NOTE = { citationId: 'user-notes-u1:chk-3', title: 'my-cheatsheet.md', 
 const MY_LESSON = { citationId: 'user-lessons-u1:chk-0', title: 'Lesson: Search Insert Position', heading: 'Lesson: Search Insert Position', visibility: 'private', docType: 'lesson', content: 'The idea I was missing: the loop must shrink the range on every pass.' };
 const PAST_SIMILAR = { citationId: 'user-submissions-u1:private:sub-u1-search-insert-python:0', title: 'Solved: Search Insert Position (python)', visibility: 'private', docType: 'submission', content: '// Past Solved Submission: Search Insert Position (search-insert) [python]\ndef solve(nums, t): ...' };
 const PAST_SAME = { citationId: 'user-submissions-u1:private:sub-u1-binary-search-python:0', title: 'Solved: Binary Search (python)', visibility: 'private', docType: 'submission', content: '// Past Solved Submission: Binary Search (binary-search) [python]\n...' };
+const PAST_MISTAKE = {
+  documentId: 'd-1',
+  problemKey: 'search-insert',
+  problemTitle: 'Search Insert Position',
+  date: '2026-12-03T10:00:00.000Z',
+  match: 'same_mistake',
+  sharedBugTypes: ['off_by_one'],
+  sharedTopics: ['binary-search'],
+  bugTypes: ['off_by_one'],
+  verified: true,
+  whatWentWrong: 'hi started at len(nums), so the loop read past the end.',
+  code: 'hi = len(nums)\nwhile lo <= hi:',
+  fix: { origin: 'my_lesson', text: 'hi must start at n - 1 when the loop is lo <= hi.', code: '' },
+};
 const PROFILE = {
   weakTopics: [{ topic: 'binary-search', accuracy: 0.4 }, { topic: 'graphs', accuracy: 0.2 }],
   dueReviews: [],
@@ -29,6 +43,7 @@ function makeDeps({ toolOverrides = {}, llm = null, llmAvailable = false } = {})
     search_my_notes: async () => ({ matches: [MY_NOTE, MY_LESSON] }),
     find_my_past_solutions: async () => ({ matches: [PAST_SAME, PAST_SIMILAR] }),
     get_my_learning_profile: async () => PROFILE,
+    find_my_similar_mistakes: async () => ({ matches: [] }),
     ...toolOverrides,
   };
   return {
@@ -83,7 +98,7 @@ describe('Problem Brief: a signed-in learner', () => {
 
     assert.deepEqual(out.trail.map((t) => t.tool), [
       'query_dsa_knowledge_base', 'find_starter_templates', 'recommend_next_problem',
-      'search_my_notes', 'find_my_past_solutions', 'get_my_learning_profile',
+      'search_my_notes', 'find_my_past_solutions', 'get_my_learning_profile', 'find_my_similar_mistakes',
     ]);
     assert.ok(out.trail.every((t) => t.status === 'ok' && typeof t.durationMs === 'number' && t.summary));
     assert.ok(calls.every((c) => c.userId === 'u1'), 'every tool runs as the signed-in user');
@@ -123,7 +138,7 @@ describe('Problem Brief: anonymous', () => {
     assert.equal(out.report.signedIn, false);
     assert.deepEqual(out.report.sources.map((s) => s.origin), ['textbook']);
     assert.deepEqual(out.report.pastSolutions, []);
-    assert.deepEqual(out.report.pitfalls, { repeatedBugs: [], weakTopics: [] });
+    assert.deepEqual(out.report.pitfalls, { repeatedBugs: [], weakTopics: [], pastMistakes: [] });
   });
 });
 
@@ -193,5 +208,33 @@ describe('pickPatternTopic', () => {
     assert.equal(pickPatternTopic(['arrays', 'hashing'], [{ heading: 'Hashing and hash maps', snippet: 'A hash map gives O(1) lookup.' }]), 'hashing');
     assert.equal(pickPatternTopic(['arrays', 'two-pointers'], []), 'two-pointers');
     assert.equal(pickPatternTopic([], []), null);
+  });
+});
+describe('Problem Brief: Mistake Memory and textbook coverage', () => {
+  it('warns about a mistake made on a related problem, with what fixed it', async () => {
+    const { deps, calls } = makeDeps({ toolOverrides: { find_my_similar_mistakes: async () => ({ matches: [PAST_MISTAKE] }) } });
+    const b = (await brief(deps)).report;
+    assert.equal(calls.find((c) => c.name === 'find_my_similar_mistakes').args.problemKey, 'binary-search');
+    assert.equal(b.pitfalls.pastMistakes[0].problemTitle, 'Search Insert Position');
+    const step = b.planSteps.find((s) => /Search Insert Position/.test(s.text));
+    assert.ok(step, 'one step warns about it');
+    assert.match(step.text, /hi must start at n - 1/);
+    assert.ok(!b.planSteps.some((s) => /hit it \d+ times? before/.test(s.text) && /off-by-one/.test(s.text)), 'the same bug is not warned about twice');
+  });
+
+  it('says plainly when the textbook has no section on the topic, and names the gap', async () => {
+    const { deps, calls } = makeDeps({ toolOverrides: { query_dsa_knowledge_base: async () => ({ query: 'q', mode: 'hybrid', matches: [], coverage: 'not_covered' }) } });
+    const b = (await brief(deps)).report;
+    assert.deepEqual(calls.find((c) => c.name === 'query_dsa_knowledge_base').args.focusTopics, PROBLEM.topics);
+    assert.equal(b.bookCoverage, 'not_covered');
+    assert.deepEqual(b.gapTopics, ['binary-search'], 'only the specific topic, not "arrays"');
+    assert.match(b.pattern.why, /Your textbook has no section on binary search/);
+    assert.ok(!b.sources.some((s) => s.origin === 'textbook'));
+  });
+
+  it('an anonymous brief never looks for personal mistakes', async () => {
+    const { deps, calls } = makeDeps();
+    await brief(deps, { userId: 'anonymous' });
+    assert.ok(!calls.some((c) => c.name === 'find_my_similar_mistakes'));
   });
 });

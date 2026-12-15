@@ -510,6 +510,15 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
+  // My Revision Pack: built only from the signed-in learner's own history (lessons, past mistakes, memory).
+  apiRouter.get('/revision-pack', requireAuth, async (req, res, next) => {
+    try {
+      res.json(await service.buildRevisionPack({ userId: req.user.id, traceId: req.traceId }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
   apiRouter.post('/mcp/query', async (req, res, next) => {
     try {
       const payload = McpQuerySchema.parse(req.body);

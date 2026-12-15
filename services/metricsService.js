@@ -13,6 +13,12 @@ class MetricsService {
       exactCacheHits: 0,
       visionRequests: 0,
       privateNotesIndexed: 0,
+      coachRuns: 0,
+      briefRuns: 0,
+      lessonsSaved: 0,
+      attemptsIndexed: 0,
+      revisionPacksBuilt: 0,
+      offTopicPassagesDropped: 0,
     };
     this.latenciesMs = {
       retrieval: [],

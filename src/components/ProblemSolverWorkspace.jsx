@@ -21,6 +21,7 @@ import {
   saveSubmissionMemoryRequest,
   saveLessonRequest,
   sliceEditorialRequest,
+  uploadNoteRequest,
 } from '../utils/apiClient';
 import { createDraftStore } from '../utils/workspaceDrafts';
 import { readChatStream } from '../utils/sseStream';
@@ -556,6 +557,16 @@ export default function ProblemSolverWorkspace({
             onOpenAuth={onOpenAuth}
             onOpenProblem={(key) => handleSelectProblem(key)}
             onUseCode={(snippet) => setCode(snippet)}
+            onSaveGapNote={async (payload) => {
+              // The note goes into the private library; the brief is then rebuilt and finds it.
+              await uploadNoteRequest(payload);
+              await loadBrief({
+                problemKey: selectedProblemKey || null,
+                problemStatement: selectedProblemKey ? '' : customStatement,
+                lang: language,
+                reveal: revealSolution,
+              });
+            }}
           />
 
           {actionError && (
@@ -723,6 +734,7 @@ export default function ProblemSolverWorkspace({
               onOpenProblem={(key) => handleSelectProblem(key)}
               onSaveLesson={handleSaveLesson}
               lessonState={lessonState}
+              currentCode={code}
             />
           )}
 

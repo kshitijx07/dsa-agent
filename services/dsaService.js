@@ -19,6 +19,19 @@ import { executeInSandbox } from '../execution/sandboxRunner.js';
 import { logger } from '../core/utils/logger.js';
 import { createCoachGraph } from '../core/coachGraph.js';
 import { createBriefingGraph } from '../core/briefingGraph.js';
+import { assessCoverage, topicName } from '../core/grounding.js';
+import {
+  attemptOutcome,
+  buildAttemptText,
+  codeExcerpt,
+  relateAttempt,
+  lessonIdea,
+  PastMistakeSchema,
+  pickRevisionTopics,
+  buildRevisionCards,
+  RevisionTopicSchema,
+  bugWords,
+} from '../core/mistakeMemory.js';
 import { getLanguageAdapter, ALLOWED_LANGUAGES } from '../execution/languages.js';
 import { cacheService, cosineSimilarity } from './cacheService.js';
 import { metricsService } from './metricsService.js';
@@ -125,13 +138,15 @@ export class DsaApplicationService {
     }
   }
 
-  _searchPrivateMemoryNotes({ userId, queryVector, topK = 3 }) {
+  _searchPrivateMemoryNotes({ userId, queryVector, topK = 3, docType = null }) {
     if (!userId || userId === 'anonymous') return [];
     const userDocs = this.privateNotesByUser.get(userId) || [];
     if (userDocs.length === 0) return [];
 
     const scored = [];
     for (const doc of userDocs) {
+      // Same rule as the database search: recorded attempts only when asked for.
+      if (docType ? doc.docType !== docType : doc.docType === 'attempt') continue;
       for (const ch of doc.chunks) {
         const sim = cosineSimilarity(queryVector, ch.embedding);
         if (sim > 0.1) {
@@ -373,7 +388,12 @@ export class DsaApplicationService {
     return responsePayload;
   }
 
-  async queryKnowledgeBase({ query, topK = 6, filters = {}, mode = 'hybrid', userId = 'anonymous', traceId = `ret-${Date.now()}` }) {
+  /**
+   * Hybrid search over the textbook and the caller's own library. With focusTopics, more textbook passages
+   * are considered and only those that name one of the topics are kept (core/grounding.js); the result then
+   * says whether the textbook covers the topic at all (coverage: covered | not_covered | unknown).
+   */
+  async queryKnowledgeBase({ query, topK = 6, filters = {}, mode = 'hybrid', userId = 'anonymous', focusTopics = [], traceId = `ret-${Date.now()}` }) {
     const start = Date.now();
     metricsService.inc('retrievalCalls');
 
@@ -381,7 +401,8 @@ export class DsaApplicationService {
     const effectiveFilters = { ...filters, userId };
     // The library version makes a learner's new note, lesson or solution searchable at once, not after the cache expires.
     const libraryVersion = this.libraryVersionByUser.get(userId) || 0;
-    const cacheKey = `rag:${mode}:${topK}:${sha256(query + JSON.stringify(effectiveFilters) + `|v${libraryVersion}`)}`;
+    const focus = (focusTopics || []).map(String).filter(Boolean).slice(0, 8);
+    const cacheKey = `rag:${mode}:${topK}:${sha256(query + JSON.stringify(effectiveFilters) + `|v${libraryVersion}|f${focus.join(',')}`)}`;
     const cached = await cacheService.get(cacheKey);
     if (cached) {
       metricsService.inc('exactCacheHits');
@@ -403,14 +424,17 @@ export class DsaApplicationService {
     try {
       matches = await this.vectorStore.hybridSearch(query, queryVector, {
         mode,
-        finalTopK: Number(topK),
         filters: effectiveFilters,
+        ...(focus.length > 0
+          ? { finalTopK: Math.max(Number(topK) * 3, 12), maxPerDocument: 12, candidateLimit: 36 }
+          : { finalTopK: Number(topK) }),
       });
     } catch (err) {
       const privFallback = this._searchPrivateMemoryNotes({
         userId,
         queryVector: queryVector || (await this._embedQuerySafe(query)),
         topK: Number(topK),
+        docType: effectiveFilters.docType || null,
       });
       if (privFallback.length > 0) {
         matches = privFallback;
@@ -419,8 +443,18 @@ export class DsaApplicationService {
       }
     }
 
+    let coverage = null;
+    let droppedOffTopic = 0;
+    if (focus.length > 0) {
+      const gate = assessCoverage(matches, { topics: focus });
+      coverage = gate.coverage;
+      droppedOffTopic = gate.dropped.length;
+      matches = gate.kept.slice(0, Number(topK));
+      if (droppedOffTopic > 0) metricsService.inc('offTopicPassagesDropped', droppedOffTopic);
+    }
+
     metricsService.observe('retrieval', Date.now() - start);
-    const payload = { query, mode, matches, traceId, cached: false };
+    const payload = { query, mode, matches, traceId, cached: false, ...(coverage ? { coverage, droppedOffTopic } : {}) };
     await cacheService.set(cacheKey, payload, 180);
     return payload;
   }
@@ -525,6 +559,8 @@ export class DsaApplicationService {
       sourceUrl,
       visibility: 'private',
       ownerUserId: userId,
+      metadata,
+      rawText: cleanText,
       chunkCount: enrichedChunks.length,
       createdAt: new Date().toISOString(),
       chunks: enrichedChunks.map((c) => ({
@@ -1335,9 +1371,210 @@ export class DsaApplicationService {
       outputPreview: String(out.report?.verdict?.label || '').slice(0, 200),
       metadata: { tools: (out.trail || []).map((t) => `${t.tool}:${t.status}`) },
     });
+    // Mistake Memory: keep this attempt so later runs can find it. A failure here never fails the coach run.
+    const attemptSaved = await this.recordAttempt({ userId, problem, code: String(code), language: adapter.id, report: out.report, traceId })
+      .then((r) => Boolean(r))
+      .catch((err) => {
+        logger.warn({ event: 'attempt_record_failed', traceId, error: err.message });
+        return false;
+      });
     this._touchLibrary(userId); // the attempt changed the learner's memory, so cached briefs are stale
     // Only the report and the trail leave the service: never the raw analysis or other graph state.
-    return { traceId, problemKey: problem.key, problemTitle: problem.title, report: out.report, trail: out.trail || [] };
+    return { traceId, problemKey: problem.key, problemTitle: problem.title, report: out.report, trail: out.trail || [], attemptSaved };
+  }
+
+  /**
+   * A learner's own private documents with metadata and text, newest first: from PostgreSQL, or from the
+   * in-memory copy when the database is not reachable.
+   */
+  async _userDocuments({ userId, docType = null, ids = null, externalIds = null, problemKey = null, topic = null, limit = 20 }) {
+    if (!userId || userId === 'anonymous') return [];
+    try {
+      return await this.vectorStore.listUserDocuments({ userId, docType, ids, externalIds, problemKey, topic, limit });
+    } catch {
+      const want = (d) =>
+        (!docType || d.docType === docType) &&
+        (!ids || ids.map(String).includes(String(d.id))) &&
+        (!externalIds || externalIds.includes(d.externalId)) &&
+        (!problemKey || d.metadata?.problemKey === problemKey) &&
+        (!topic || (d.topics || []).includes(topic));
+      return (this.privateNotesByUser.get(userId) || [])
+        .filter(want)
+        .slice(0, limit)
+        .map((d) => ({ id: String(d.id), externalId: d.externalId, title: d.title, docType: d.docType, language: d.language, topics: d.topics || [], metadata: d.metadata || {}, createdAt: d.createdAt, updatedAt: d.createdAt, content: d.rawText || '' }));
+    }
+  }
+
+  /**
+   * Mistake Memory, write side: stores one coached attempt (code, verdict, bug types, the missing idea) as a
+   * private "attempt" document. The same code on the same problem replaces itself; only the newest 3
+   * attempts per problem and 60 in total are kept.
+   */
+  async recordAttempt({ userId, problem = {}, code = '', language = 'python', report = null, traceId = `attempt-${Date.now()}` }) {
+    if (!userId || userId === 'anonymous' || !report || report.verdict?.status === 'blocked') return null;
+    const cleanCode = redactPII(String(code || '')).trim();
+    if (cleanCode.length < 10) return null;
+    const out = attemptOutcome(report);
+    const key = problem.key || null;
+    const slug = String(key || `custom-${sha256(String(problem.statement || problem.title || '')).slice(0, 10)}`).slice(0, 60);
+    const res = await this._indexPrivateDocument({
+      userId,
+      sourceKey: `user-attempts-${userId}`,
+      sourceName: `Attempts (${userId})`,
+      sourceType: 'markdown',
+      connectorType: 'attempt',
+      uri: `private://attempts/${userId}/${slug}`,
+      externalId: `attempt-${userId}-${slug}-${language}-${sha256(cleanCode).slice(0, 12)}`,
+      title: `Attempt: ${problem.title || 'Custom problem'}`,
+      docType: 'attempt',
+      language,
+      topics: [...new Set([...(problem.topics || []), 'attempt'])],
+      rawText: buildAttemptText({ problem, code: cleanCode, language, report }),
+      metadata: {
+        problemKey: key,
+        problemTitle: String(problem.title || 'Custom problem').slice(0, 160),
+        language,
+        status: out.status,
+        verified: out.verified,
+        passed: out.passed,
+        failed: out.failed,
+        testsPassed: Number(report.verdict?.testsPassed) || 0,
+        testsTotal: Number(report.verdict?.testsTotal) || 0,
+        bugTypes: out.bugTypes,
+        headline: String(report.headline || '').slice(0, 200),
+        missingIdea: out.failed ? String(report.missingIdea || '').slice(0, 600) : '',
+        code: cleanCode.slice(0, 4000),
+        traceId,
+      },
+    });
+    metricsService.inc('attemptsIndexed');
+
+    // Keep the library small: the newest 3 per problem, 60 overall.
+    try {
+      const stale = [];
+      if (key) stale.push(...(await this._userDocuments({ userId, docType: 'attempt', problemKey: key, limit: 50 })).slice(3));
+      stale.push(...(await this._userDocuments({ userId, docType: 'attempt', limit: 100 })).slice(60));
+      for (const id of new Set(stale.map((d) => d.id))) await this.deletePersonalNote({ documentId: id, userId });
+    } catch (err) {
+      logger.warn({ event: 'attempt_prune_failed', traceId, error: err.message });
+    }
+    return res.note;
+  }
+
+  /**
+   * Mistake Memory, read side: the learner's past attempts on OTHER problems that went wrong the same way
+   * (a shared bug type) or on the same specific topic, found by similarity over their own code and
+   * mistakes. Each comes with what fixed it then: their saved lesson, or a later passing attempt.
+   */
+  async findSimilarMistakes({ userId, code = '', problemKey = null, query = '', topics = null, bugTypes = [], topK = 2 }) {
+    if (!userId || userId === 'anonymous') return { matches: [] };
+    let problemTopics = Array.isArray(topics) ? topics.map(String) : [];
+    if (!Array.isArray(topics) && problemKey) {
+      const row = (await pgQuery('SELECT topics FROM dsa_problems WHERE problem_key = $1', [problemKey]).catch(() => ({ rows: [] }))).rows[0];
+      problemTopics = row?.topics || [];
+    }
+    const bugs = (bugTypes || []).map(String);
+    const q = [bugs.map(bugWords).join(', '), problemTopics.join(' '), String(query || ''), String(code || '').slice(0, 1500)]
+      .filter((x) => x.trim())
+      .join('\n')
+      .trim();
+    if (!q) return { matches: [] };
+
+    const res = await this.queryKnowledgeBase({ query: q, topK: 8, mode: 'hybrid', filters: { visibility: 'private', docType: 'attempt' }, userId });
+    const ids = [...new Set((res.matches || []).map((m) => String(m.documentId || '')).filter(Boolean))];
+    if (ids.length === 0) return { matches: [] };
+    const docs = await this._userDocuments({ userId, docType: 'attempt', ids, limit: ids.length });
+    const byId = new Map(docs.map((d) => [String(d.id), d]));
+
+    const found = [];
+    for (const id of ids) {
+      const d = byId.get(id);
+      const meta = d?.metadata || {};
+      if (!d || !meta.failed) continue;
+      if (problemKey && meta.problemKey === problemKey) continue; // the same problem is not "a mistake you made before elsewhere"
+      const rel = relateAttempt(meta, d.topics || [], { bugTypes: bugs, topics: problemTopics });
+      if (rel.match === 'none') continue;
+      found.push({ d, meta, rel });
+    }
+    found.sort((a, b) => (a.rel.match === b.rel.match ? 0 : a.rel.match === 'same_mistake' ? -1 : 1));
+
+    const matches = [];
+    for (const { d, meta, rel } of found.slice(0, Math.max(1, Math.min(Number(topK) || 2, 5)))) {
+      matches.push(
+        PastMistakeSchema.parse({
+          documentId: String(d.id),
+          problemKey: meta.problemKey || null,
+          problemTitle: String(meta.problemTitle || d.title || 'a problem').replace(/^Attempt:\s*/, ''),
+          date: d.createdAt ? new Date(d.createdAt).toISOString() : null,
+          match: rel.match,
+          sharedBugTypes: rel.sharedBugTypes,
+          sharedTopics: rel.sharedTopics,
+          bugTypes: (meta.bugTypes || []).map(String),
+          verified: Boolean(meta.verified),
+          whatWentWrong: String(meta.missingIdea || meta.headline || '').slice(0, 600),
+          code: codeExcerpt(meta.code, 14),
+          fix: await this._findFix(userId, meta.problemKey),
+        })
+      );
+    }
+    return { matches };
+  }
+
+  /** What fixed a problem for this learner: their saved lesson on it, else a later attempt that passed every test. */
+  async _findFix(userId, problemKey) {
+    if (!problemKey) return null;
+    const [lesson] = await this._userDocuments({ userId, docType: 'lesson', externalIds: [`lesson-${userId}-${problemKey}`], limit: 1 });
+    const idea = lesson ? lessonIdea(lesson.content) : '';
+    if (idea) return { origin: 'my_lesson', text: idea, code: '' };
+    const passed = (await this._userDocuments({ userId, docType: 'attempt', problemKey, limit: 5 })).find((d) => d.metadata?.passed);
+    if (passed) {
+      const m = passed.metadata;
+      return { origin: 'my_attempt', text: `Your later attempt passed all ${m.testsTotal || ''} tests.`.replace('all  tests', 'all tests'), code: codeExcerpt(m.code, 14) };
+    }
+    return null;
+  }
+
+  /**
+   * My Revision Pack: what to revise now, built only from retrieval over the learner's history. Topics come
+   * from due reviews, weak topics and recent mistakes; each topic gets flashcards from the learner's own
+   * lesson and past mistake, and a textbook passage only when the textbook really covers the topic.
+   */
+  async buildRevisionPack({ userId, traceId = `revision-${Date.now()}` }) {
+    if (!userId || userId === 'anonymous') {
+      throw Object.assign(new Error('Sign in to see your revision pack: it is built from your own history.'), { statusCode: 401 });
+    }
+    const cacheKey = `revpack:${sha256(`${userId}|${this.libraryVersionByUser.get(userId) || 0}`)}`;
+    const cached = await cacheService.get(cacheKey).catch(() => null);
+    if (cached?.topics) return { ...cached, traceId, cached: true };
+
+    const [profile, recent] = await Promise.all([
+      this.learnerMemory.getLearnerProfile(userId).catch(() => ({})),
+      this._userDocuments({ userId, docType: 'attempt', limit: 20 }).catch(() => []),
+    ]);
+    const picked = pickRevisionTopics(profile, recent.filter((d) => d.metadata?.failed), 5);
+
+    const topics = await Promise.all(
+      picked.map(async (t) => {
+        const [lessons, attempts, book] = await Promise.all([
+          this._userDocuments({ userId, docType: 'lesson', topic: t.topic, limit: 1 }).catch(() => []),
+          this._userDocuments({ userId, docType: 'attempt', topic: t.topic, limit: 10 }).catch(() => []),
+          this.queryKnowledgeBase({ query: topicName(t.topic), topK: 1, userId: 'anonymous', focusTopics: [t.topic] }).catch(() => ({ matches: [], coverage: 'unknown' })),
+        ]);
+        const coverage = book.coverage || 'unknown';
+        const passage = coverage === 'covered' ? (book.matches || [])[0] || null : null;
+        return RevisionTopicSchema.parse({
+          ...t,
+          label: topicName(t.topic),
+          coverage,
+          cards: buildRevisionCards({ lesson: lessons[0] || null, mistake: attempts.find((d) => d.metadata?.failed) || null, passage }),
+        });
+      })
+    );
+
+    metricsService.inc('revisionPacksBuilt');
+    const payload = { traceId, generatedAt: new Date().toISOString(), topics, cached: false };
+    await cacheService.set(cacheKey, payload, 600).catch(() => {});
+    return payload;
   }
 
   /** Marks a learner's private library or memory as changed, so their cached briefs are rebuilt. */

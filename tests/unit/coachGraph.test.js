@@ -39,6 +39,20 @@ const MY_NOTE = { citationId: 'user-notes-u1:chk-3', title: 'my-cheatsheet.md', 
 const PAST_SIMILAR = { citationId: 'user-submissions-u1:private:sub-u1-search-insert-python:0', title: 'Solved: Search Insert Position (python)', visibility: 'private', docType: 'submission', content: '// Past Solved Submission: Search Insert Position (search-insert) [python]\ndef solve(nums, t): ...' };
 const PAST_SAME = { citationId: 'user-submissions-u1:private:sub-u1-binary-search-python:0', title: 'Solved: Binary Search (python)', visibility: 'private', docType: 'submission', content: '// Past Solved Submission: Binary Search (binary-search) [python]\n...' };
 
+const PAST_MISTAKE = {
+  documentId: 'd-1',
+  problemKey: 'search-insert',
+  problemTitle: 'Search Insert Position',
+  date: '2026-12-03T10:00:00.000Z',
+  match: 'same_mistake',
+  sharedBugTypes: ['off_by_one'],
+  sharedTopics: ['binary-search'],
+  bugTypes: ['off_by_one'],
+  verified: true,
+  whatWentWrong: 'hi started at len(nums), so the loop read past the end.',
+  code: 'hi = len(nums)\nwhile lo <= hi:',
+  fix: { origin: 'my_lesson', text: 'hi must start at n - 1 when the loop is lo <= hi.', code: '' },
+};
 function makeDeps({ run = FAILED_RUN, profile = { weakTopics: [], dueReviews: [], recurringBugs: [] }, toolOverrides = {}, llm = null, llmAvailable = false } = {}) {
   const calls = [];
   const recorded = [];
@@ -48,6 +62,7 @@ function makeDeps({ run = FAILED_RUN, profile = { weakTopics: [], dueReviews: []
     find_my_past_solutions: async () => ({ matches: [PAST_SAME, PAST_SIMILAR] }),
     search_my_notes: async () => ({ matches: [MY_NOTE] }),
     get_my_learning_profile: async () => profile,
+    find_my_similar_mistakes: async () => ({ matches: [] }),
     query_dsa_knowledge_base: async () => ({ query: 'q', mode: 'hybrid', matches: [TEXTBOOK, MY_NOTE] }),
     ...toolOverrides,
   };
@@ -102,7 +117,7 @@ describe('Coach: a failing attempt', () => {
 
     assert.deepEqual(out.trail.map((t) => t.tool), [
       'validate_solution', 'analyze_code', 'find_my_past_solutions', 'search_my_notes', 'get_my_learning_profile',
-      'query_dsa_knowledge_base', 'update_learning_memory', 'recommend_next_problem',
+      'find_my_similar_mistakes', 'query_dsa_knowledge_base', 'update_learning_memory', 'recommend_next_problem',
     ]);
     assert.ok(out.trail.every((t) => t.status === 'ok' && typeof t.durationMs === 'number' && t.summary));
     assert.ok(calls.every((c) => c.userId === 'u1'), 'every tool runs as the signed-in user');
@@ -285,5 +300,37 @@ describe('Coach harness rules', () => {
     const r = (await coach(makeDeps({ llm, llmAvailable: true }).deps)).report;
     assert.equal(r.narrativeBy, 'rules');
     assert.ok(r.headline.length > 5);
+  });
+});
+describe('Coach: Mistake Memory and textbook coverage', () => {
+  it('says when the learner made the same mistake on another problem, and gives what fixed it then', async () => {
+    const { deps, calls } = makeDeps({ toolOverrides: { find_my_similar_mistakes: async () => ({ matches: [PAST_MISTAKE] }) } });
+    const r = CoachReportSchema.parse((await coach(deps)).report);
+
+    const call = calls.find((c) => c.name === 'find_my_similar_mistakes');
+    assert.equal(call.args.problemKey, 'binary-search', 'attempts on this same problem are left out by the tool');
+    assert.deepEqual(call.args.bugTypes, ['off_by_one'], 'searches with the bug found in this attempt');
+    assert.match(call.args.code, /len\(nums\)/, 'searches by the learner\'s own code');
+
+    assert.equal(r.pastMistakes.length, 1);
+    assert.equal(r.pastMistakes[0].problemTitle, 'Search Insert Position');
+    assert.match(r.missingIdea, /same mistake \(off-by-one or boundary error\) on "Search Insert Position" on 2026-12-03/);
+    assert.match(r.hint, /in your own lesson: "hi must start at n - 1/);
+  });
+
+  it('keeps going when the mistake search fails', async () => {
+    const { deps } = makeDeps({ toolOverrides: { find_my_similar_mistakes: async () => { throw new Error('vector store down'); } } });
+    const out = await coach(deps);
+    assert.deepEqual(out.report.pastMistakes, []);
+    assert.equal(out.trail.find((t) => t.tool === 'find_my_similar_mistakes').status, 'failed');
+    assert.equal(out.report.verdict.status, 'failed', 'the rest of the report is still there');
+  });
+
+  it('asks for passages on the problem\'s topics and reports when the textbook does not cover them', async () => {
+    const { deps, calls } = makeDeps({ toolOverrides: { query_dsa_knowledge_base: async () => ({ query: 'q', mode: 'hybrid', matches: [MY_NOTE], coverage: 'not_covered' }) } });
+    const r = (await coach(deps)).report;
+    assert.deepEqual(calls.find((c) => c.name === 'query_dsa_knowledge_base').args.focusTopics, PROBLEM.topics);
+    assert.equal(r.bookCoverage, 'not_covered');
+    assert.ok(!r.sources.some((s) => s.origin === 'textbook'), 'no textbook source is cited');
   });
 });

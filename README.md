@@ -19,8 +19,9 @@
 
 1. [Executive Overview](#1-executive-overview)
    - [Why not just LeetCode + a chat AI? (Coach me)](#why-not-just-leetcode--a-chat-ai-coach-me)
+   - [Why RAG: what retrieval over your own history makes possible](#why-rag-what-retrieval-over-your-own-history-makes-possible)
 2. [Engineering Philosophy & Problem vs. Solution](#2-engineering-philosophy--problem-vs-solution)
-3. [End-to-End RAG & GenAI Use Cases (16 Capabilities)](#3-end-to-end-rag--genai-use-cases-16-capabilities)
+3. [End-to-End RAG & GenAI Use Cases (19 Capabilities)](#3-end-to-end-rag--genai-use-cases-19-capabilities)
 4. [System Architecture & Diagrams](#4-system-architecture--diagrams)
    - [4.1 High-Level Platform Topology](#41-high-level-platform-topology)
    - [4.2 9-Node LangGraph Multi-Agent Orchestration](#42-9-node-langgraph-multi-agent-orchestration)
@@ -66,7 +67,7 @@ The **DSA Multi-Agent LangGraph Intelligence Platform** (`v3.0.0`) is a full-sta
 Instead of a single-prompt LLM wrapper, it wires together:
 - **PostgreSQL 16 + `pgvector` (`0.8.6`) Unified Store (`17` tables):** Combines `768`-dim HNSW cosine embeddings, generated `tsvector` GIN lexical indexes, JSONB topic/difficulty metadata, `parent_sections -> chunks` context expansion, user-scoped `visibility` isolation, SM-2 learner memory, vector `semantic_cache`, problem `statement_embedding` similarity, LangGraph checkpoints, RBAC auth/revocation, and audit trails.
 - **9-Node LangGraph `StateGraph`:** Selectively routes requests across `inputGuardrail -> visionExtractor (optional) -> intentClassifier -> queryPlanner -> [retrievalAgent (single or dual-compare) || codeAnalyzer] -> problemSolver -> validator -> synthesizer`.
-- **16 Production RAG & Agentic Flows:** From user-uploaded private notes, GitHub DSA repo sync, and past solved submissions memory to anti-spoiler editorial slicing, similar problem ladders, starter template injection, parallel "X vs Y" concept comparison, and spaced-repetition micro-quizzes.
+- **19 Production RAG & Agentic Flows:** From user-uploaded private notes, GitHub DSA repo sync, past solved submissions and a memory of your own wrong attempts to anti-spoiler editorial slicing, similar problem ladders, starter template injection, parallel "X vs Y" concept comparison, and spaced-repetition micro-quizzes.
 - **Unified Interface Layer:** Express REST API v1 + Server-Sent Events (SSE) token/node streaming (`backend/server.js`), Gemini-style **in-chat MCP Tools** + external **stdio MCP server** (`backend/mcp-server.js`), and interactive CLI (`core/cliQuery.js`) all share `services/dsaService.js`.
 - **Dual-Theme Winter UI + Responsive IDE Architecture (React 19):** **Dark Mode Aqua Splash** (`#80C9CB` on `#1C2223` / `#303A3B`) and **Light Mode Pastel Christmas Editorial** (`#FAFBF9` / `#FFFFFF`, Pine `#7DC49D`, Cranberry `#DF6B74`, Gold `#D9B15A`) with pre-paint theme hydration (`index.html`), mode-aware 3D clay artifacts (`Holiday3DScene.jsx`), northern-lights auroras, and adaptive responsive layouts verified from `375px` mobile to `1920px+` ultrawide displays.
 
@@ -96,14 +97,37 @@ With no AI key the brief is built from the retrieved passages and the catalog hi
 
 API: `POST /api/v1/brief`, `POST /api/v1/brief/stream` (SSE) and `POST /api/v1/lessons` (needs a login).
 The brief is also the MCP tool `brief_me_on_problem`.
+
+### Why RAG: what retrieval over your own history makes possible
+
+A model alone, however good, starts every chat knowing nothing about you and nothing about your textbook. The
+three features below cannot be built by prompting a model. They exist only because the app stores your work and
+retrieves it, and because it checks what it retrieved:
+
+| What you get | Why a chat AI cannot do it | How retrieval does it |
+|:---|:---|:---|
+| **Mistake Memory.** "Same mistake as your attempt on *Binary Search* (3 Dec): off-by-one. What fixed it, in your lesson: *hi must start at n - 1*", with your old code next to your new code | It never saw your old code, and a chat does not remember last month | Every Coach run is kept as a private `attempt` document (code, verdict, bug types, missing idea). The next run searches your attempts by similarity to the code you just wrote (`find_my_similar_mistakes`), keeps only those with a shared bug type or a shared specific topic, and looks up your lesson or later passing attempt on that problem |
+| **Honest textbook grounding.** *In your textbook: p.88*, or *Not in your textbook* plus a box to write the missing note | A model will happily "cite" a page that is about something else | A coverage gate (`core/grounding.js`) keeps a textbook passage only if it names the problem's topic. Your note is indexed with the topic, and the brief is rebuilt with it |
+| **My Revision Pack** (`/revision`): flashcards for what is due, weak or recently wrong, from your own lesson, your own wrong code, and a textbook passage only where the book covers the topic | It has no record of what you got wrong or when you should see it again | Learner memory (SM-2) picks the topics; retrieval over your lessons, attempts and the textbook fills the cards. "I remembered / I forgot" updates the review date |
+
+**Why the coverage gate checks words, not similarity scores (measured).** On the indexed `docs/dsa.pdf`,
+the dense similarity of the top passages for the 12 catalog problems was between 0.53 and 0.62 whether the
+passage was on topic or not: "Binary Search Tree" scored 0.615 for *Binary Search*, higher than "Merge Sort"
+(0.606) for *Merge Intervals*. No threshold separates them. Requiring the passage to name the topic does:
+*Binary Search* now cites p.88 (searching) and drops the BST and Shell Sort pages; *0/1 Knapsack*, *Maximum
+Subarray* and *Codeforces 2295E* are honestly reported as not covered by this textbook. Your own notes and
+lessons are never dropped by the gate.
+
+Privacy: attempts are private to your account like notes, PII-scrubbed before indexing, kept to the newest 3 per
+problem and 60 in total, never mixed into ordinary searches, and can be deleted in Knowledge.
 **Coach me** is one button in the Workspace that does all of it in a single agent run on your attempt:
 
 | Step | What the coach does | Piece of the stack |
 |:---|:---|:---|
 | 1. Run | Runs your code on the problem's tests in the locked-down sandbox | Tool: `validate_solution` |
 | 2. Diagnose | Finds the bug type and the complexity | Tool: `analyze_code` |
-| 3. Recall | Looks up **your** past solutions, **your** notes, and the mistakes you repeat | Private RAG + memory tools: `find_my_past_solutions`, `search_my_notes`, `get_my_learning_profile` |
-| 4. Ground | Finds the one missing idea in the textbook, with a page citation | Hybrid RAG: `query_dsa_knowledge_base` |
+| 3. Recall | Looks up **your** past solutions, **your** notes, the mistakes you repeat, and **your earlier attempts that went wrong the same way** | Private RAG + memory tools: `find_my_past_solutions`, `search_my_notes`, `get_my_learning_profile`, `find_my_similar_mistakes` |
+| 4. Ground | Finds the one missing idea in the textbook, with a page citation, only from passages on the problem's topic | Hybrid RAG + coverage gate: `query_dsa_knowledge_base` with `focusTopics` |
 | 5. Remember | Records the result, schedules your next review, picks the next problem | Learner memory (SM-2) + similar-problem search |
 
 The result is one **Coach Report**: the failing test, the one idea you are missing (not the full solution),
@@ -153,7 +177,7 @@ sandbox error) and the complexity is a labelled rough estimate; if the sandbox i
 
 ---
 
-## 3. End-to-End RAG & GenAI Use Cases (16 Capabilities)
+## 3. End-to-End RAG & GenAI Use Cases (19 Capabilities)
 
 1. **Hybrid Shared Knowledge RAG (`docs/dsa.pdf`):** `211` indexed chunks across arrays, linked lists, trees, graphs, sorting, hashing, and dynamic programming with page/section citations.
 2. **User-Scoped "Bring Your Own Notes" Private RAG:** Signed-in users upload personal `.pdf`, `.md`, `.txt`, `.cpp`, `.py`, `.java`, or `.js` files parsed, PII-scrubbed, chunked, embedded, and queried strictly under `owner_user_id`.
@@ -171,6 +195,9 @@ sandbox error) and the complexity is a labelled rough estimate; if the sandbox i
 14. **Live SSE Streaming + In-Chat MCP Tools:** Streams node transitions (`agent_progress`) and tokens (`token`) live via `/api/v1/chat/stream`, alongside a Gemini-style **Tools** popup menu inside the chat composer.
 15. **Problem Brief + Solve Path (retrieval before coding):** Opening a Workspace problem retrieves the pattern from the textbook, the learner's own notes, lessons and past solutions, and their repeated mistakes, then builds a cited step-by-step solve path (`core/briefingGraph.js`, `POST /api/v1/brief`). Fabricated citations are removed and steps carry no code by default.
 16. **Lesson Write-Back (the library grows as you solve):** After a Coach run, **Save this lesson** indexes the missing idea, the bug type and its sources as a private `lesson` document (`POST /api/v1/lessons`). Later briefs and coach runs retrieve it as *My lesson*; one card per learner and problem.
+17. **Mistake Memory (code-to-code retrieval over your own attempts):** Every Coach run is stored as a private `attempt` document. Later Coach runs and briefs retrieve your earlier attempts on other problems that went wrong the same way, with what fixed them (`core/mistakeMemory.js`, MCP tool `find_my_similar_mistakes`).
+18. **Textbook Coverage Gate:** Retrieval keeps a textbook passage only if it names the problem's topic, and says *Not in your textbook* when none does, with a box to write the missing note into your library (`core/grounding.js`).
+19. **My Revision Pack:** `/revision` (and MCP tool `build_my_revision_pack`) builds flashcards for due, weak and recently missed topics from your own lessons, your own wrong code and covered textbook passages, and records how you did in SM-2 (`GET /api/v1/revision-pack`).
 ---
 
 ## 4. System Architecture & Diagrams
@@ -526,7 +553,7 @@ Tracks inputs (`userQuery`, `submittedCode`, `language`, `hintMode`, `revealSolu
 
 ## 10. Model Context Protocol (MCP): In-Chat & Stdio IDE Integration
 
-[`backend/mcp-server.js`](backend/mcp-server.js) exposes **12 Zod-validated tools** sharing `dsaService` (`40` req/min rate limiter, guardrails, output scrubbing, and `audit_logs` persistence):
+[`backend/mcp-server.js`](backend/mcp-server.js) exposes **14 Zod-validated tools** sharing `dsaService` (`40` req/min rate limiter, guardrails, output scrubbing, and `audit_logs` persistence):
 
 1. `query_dsa_knowledge_base` — Hybrid dense + lexical search
 2. `search_dsa_problems` — Catalog filter (`q`, `difficulty`, `topic`)
@@ -540,8 +567,10 @@ Tracks inputs (`userQuery`, `submittedCode`, `language`, `hintMode`, `revealSolu
 10. `get_my_learning_profile` — *(personal)* weak topics, due reviews, repeated mistakes
 11. `coach_my_attempt` — *(personal)* the full Coach run on your attempt (see [Coach me](#why-not-just-leetcode--a-chat-ai-coach-me))
 12. `brief_me_on_problem` — the Problem Brief before you code: pattern, your library, your pitfalls and a cited solve path (textbook only without a user)
+13. `find_my_similar_mistakes` — *(personal)* your earlier attempts on other problems that went wrong the same way, with what fixed them
+14. `build_my_revision_pack` — *(personal)* flashcards for due, weak and recently missed topics from your own lessons and mistakes
 
-All 12 tools are defined once in [`core/toolRegistry.js`](core/toolRegistry.js); the MCP server, the app and the Coach call the same code. Personal tools act only for one user: the signed-in user in the app, or `MCP_USER_ID` for the stdio server. Without it they refuse.
+All 14 tools are defined once in [`core/toolRegistry.js`](core/toolRegistry.js); the MCP server, the app and the Coach call the same code. Personal tools act only for one user: the signed-in user in the app, or `MCP_USER_ID` for the stdio server. Without it they refuse.
 
 **Resources & Prompts:** `dsa://problems/catalog`, `dsa://architecture/overview`, `dsa_hint_first_tutor`, `dsa_code_review`.
 
@@ -603,6 +632,7 @@ Mounted under `/api/v1/*` with `/api/*` compatibility aliases (`X-Trace-Id` on e
 | `POST` | `/api/v1/brief` | Optional/Req | Problem Brief before coding: returns `{ brief, trail }` (pattern, sources, your library, pitfalls, solve path, templates, ladder). Textbook only when anonymous. |
 | `POST` | `/api/v1/brief/stream` | Optional/Req | Same brief as SSE: `start`, one `agent_progress` per step, `complete`, `error`. |
 | `POST` | `/api/v1/lessons` | `requireAuth` | Lesson write-back: saves a coach report's missing idea as a private `lesson` document in your library. |
+| `GET` | `/api/v1/revision-pack` | `requireAuth` | My Revision Pack: topics due, weak or recently missed, each with cards from your lesson, your past wrong code, and a covered textbook passage. |
 | `POST` | `/api/v1/submissions/save` | `requireAuth` | Manually save Workspace solution into private `doc_type='submission'` index. |
 | `GET` | `/api/v1/notes` | `requireAuth` | List user's private indexed notes, templates, and GitHub files. |
 | `POST` | `/api/v1/notes/upload` | `requireAuth` | Upload personal `.pdf`, `.md`, `.txt`, or source code to private RAG. |
@@ -626,12 +656,13 @@ Built under [`src/`](src/App.jsx) using **React 19, Vite 6, Tailwind CSS v4, and
 
 | View / Component | File | Responsibilities & Responsive Behavior |
 | :--- | :--- | :--- |
-| **Root Router & Theme Shell** | [`src/App.jsx`](src/App.jsx), [`src/components/Header.jsx`](src/components/Header.jsx) | URL history routing (`/`, `/workspace`, `/knowledge`, `/login`, `/signup`), scrollable card modal (`max-h-[90dvh]`), overlap-proof responsive header (`max-w-[1720px]`, compact `< 640px` nav + Sign in pill), and twinkling fairy-light garland. |
+| **Root Router & Theme Shell** | [`src/App.jsx`](src/App.jsx), [`src/components/Header.jsx`](src/components/Header.jsx) | URL history routing (`/`, `/workspace`, `/knowledge`, `/revision`, `/login`, `/signup`), scrollable card modal (`max-h-[90dvh]`), overlap-proof responsive header (`max-w-[1720px]`, compact `< 640px` nav + Sign in pill), and twinkling fairy-light garland. |
 | **Auth Pages** | [`src/components/AuthPage.jsx`](src/components/AuthPage.jsx) | Dedicated `/login` & `/signup` pages (`100dvh` centered layout, `max-w-[400px]` -> `sm:max-w-md`) with validation, password toggle, and JWT persistence in [`src/utils/apiClient.js`](src/utils/apiClient.js). |
 | **Chat Studio & In-Chat MCP** | [`src/components/GeminiChatView.jsx`](src/components/GeminiChatView.jsx), [`src/components/MarkdownRenderer.jsx`](src/components/MarkdownRenderer.jsx) | Fixed overlay thread drawer (`w-72`) with backdrop on mobile (`< md`), persistent sidebar on `md+`, non-overlapping `shrink-0` top bar, `100dvh` viewport sizing, PNG/JPEG/WEBP attach & paste, Gemini-style **Tools** popover (7 MCP tools), SSE live node/token streaming, GFM tables, and LaTeX inline math. |
 | **Problem-Solving Workspace** | [`src/components/ProblemSolverWorkspace.jsx`](src/components/ProblemSolverWorkspace.jsx), [`src/components/LivePlatformsModal.jsx`](src/components/LivePlatformsModal.jsx) | **Adaptive Live Platforms & Results IDE:** On mobile/tablet (`< 1024px`), **Live Platforms** collapses into a compact toolbar button + bottom-sheet modal drawer (`LivePlatformsModal`); on laptop/desktop (`1024px–1535px`) it docks right (`5` cols) beneath on-demand AI Results; on ultrawide (`>= 1536px`) an idle `8/4` split shifts dynamically into a **3-column IDE** (`5/4/3`) when Hints, Editorial Slice, Analysis, Validation, or Solve outputs appear. |
-| **Problem Brief & Solve Path** | [`src/components/SolveBrief.jsx`](src/components/SolveBrief.jsx), [`src/utils/briefView.js`](src/utils/briefView.js) | Loads by itself when a problem opens: pattern with textbook page, **From your library** (notes, lessons, past solutions with Reuse), **Watch out** (repeated mistakes), solve path revealed one step at a time, starter templates, problem ladder, and the retrieval trail. A stage bar (**Brief, Solve, Coach, Learn**) shows where you are. |
-| **Coach Report** | [`src/components/CoachReport.jsx`](src/components/CoachReport.jsx), [`src/utils/coachView.js`](src/utils/coachView.js) | **Coach me** button in the Workspace: live step list while the agent works, then the report (verdict badge, missing idea, source chips that open the passage, repeated-mistake notice, similar past solution, review date, next problem, tool trail) and **Save this lesson**. Stacks to one column on phones. |
+| **Problem Brief & Solve Path** | [`src/components/SolveBrief.jsx`](src/components/SolveBrief.jsx), [`src/utils/briefView.js`](src/utils/briefView.js) | Loads by itself when a problem opens: pattern with textbook page, **From your library** (notes, lessons, past solutions with Reuse), a *In your textbook / Not in your textbook* badge with a **Fill the gap** note box, **Watch out** (repeated mistakes and past attempts on related problems that went wrong, from Mistake Memory), solve path revealed one step at a time, starter templates, problem ladder, and the retrieval trail. A stage bar (**Brief, Solve, Coach, Learn**) shows where you are. |
+| **Coach Report** | [`src/components/CoachReport.jsx`](src/components/CoachReport.jsx), [`src/utils/coachView.js`](src/utils/coachView.js) | **Coach me** button in the Workspace: live step list while the agent works, then the report (verdict badge, missing idea, source chips that open the passage, repeated-mistake notice, **From your mistake memory** with old and current code side by side, similar past solution, review date, next problem, tool trail) and **Save this lesson**. Stacks to one column on phones. |
+| **My Revision Pack** | [`src/components/RevisionPack.jsx`](src/components/RevisionPack.jsx), [`src/components/PastMistakeCard.jsx`](src/components/PastMistakeCard.jsx) | `/revision` (nav: **Revise**): one card group per topic with *Recall your lesson*, *Spot the bug in your old code* and *Re-read the textbook* cards, answers hidden until asked, **I remembered / I forgot** (SM-2), and a print layout. |
 | **Knowledge Studio** | [`src/components/KnowledgeExplorer.jsx`](src/components/KnowledgeExplorer.jsx), [`src/components/PinterestCard.jsx`](src/components/PinterestCard.jsx) | Responsive **My Study Notes (Private RAG)** (`2xl:grid-cols-4`), GitHub Repo sync, mobile-safe **Daily RAG Drill** MCQ/bug-hunt trainer (`SM-2`), and `1 / 2 / 3 / 4`-column DSA masonry cards. |
 | **3D Clay Artifacts & Atmosphere** | [`src/components/BrandLogo.jsx`](src/components/BrandLogo.jsx), [`src/components/Holiday3DScene.jsx`](src/components/Holiday3DScene.jsx), [`src/components/SnowfallOverlay.jsx`](src/components/SnowfallOverlay.jsx) | Reactive Light/Dark brand logo + 14 custom pointer-parallax & left/right gliding 3D clay SVG figurines (`PageHolidayTrack`), aurora curtains, and bottom snowbank silhouette. |
 
@@ -660,7 +691,9 @@ dsa-agent/
 │   ├── multiAgentGraph.js           # 9-node LangGraph StateGraph (Vision, Dual-Compare, Parallel, Stream)
 │   ├── coachGraph.js                # Coach agent: test -> diagnose -> recall -> ground -> remember -> report
 │   ├── briefingGraph.js             # Problem Brief agent: guard -> recall -> plan -> report (retrieval before coding)
-│   ├── toolRegistry.js              # The 12 tools (schemas + run), shared by MCP server, app, Coach and Brief
+│   ├── grounding.js                 # Coverage gate: keeps textbook passages that name the problem's topic
+│   ├── mistakeMemory.js             # Mistake Memory + Revision Pack rules (what counts as a mistake, cards)
+│   ├── toolRegistry.js              # The 14 tools (schemas + run), shared by MCP server, app, Coach and Brief
 │   ├── pgCheckpointer.js            # Conversation ownership, turns & checkpoints in PostgreSQL
 │   └── utils/                       # logger.js, piiRedactor.js
 ├── db/
@@ -772,8 +805,8 @@ Evaluated across [`eval/goldenDataset.json`](eval/goldenDataset.json) (`6` curat
 
 | Check | Result |
 | :--- | :--- |
-| `npm test` (unit + adversarial) | 288/288 passed |
-| `npm run test:integration` (isolated `dsa_intelligence_test` DB, Redis DB 15) | 35/35 passed |
+| `npm test` (unit + adversarial) | 322/322 passed |
+| `npm run test:integration` (isolated `dsa_intelligence_test` DB, Redis DB 15) | 40/40 passed |
 | `npm run test:e2e` | 1/1 passed |
 | `npm run test:sandbox` (real Docker, Python/JS/Java/C++) | 27/27 passed, no containers left behind |
 | `npm run lint` (syntax only) / `npm run build` | passed / built, no chunk-size warning |

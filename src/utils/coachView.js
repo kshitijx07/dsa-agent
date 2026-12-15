@@ -22,6 +22,7 @@ export function sourceLabel(source) {
   if (source?.origin === 'my_notes') return 'My notes';
   if (source?.origin === 'my_lesson') return 'My lesson';
   if (source?.origin === 'my_past_solution') return 'My past solution';
+  if (source?.origin === 'my_attempt') return 'My attempt';
   return source?.page ? `Textbook p.${source.page}` : 'Textbook';
 }
 

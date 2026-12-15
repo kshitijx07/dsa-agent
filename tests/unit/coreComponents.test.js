@@ -137,7 +137,7 @@ describe('Unit Tests: Core Platform Modules', () => {
   });
 
   it('MCP server exposes 7 allowed tools and validates inputs via Zod', async () => {
-    assert.equal(ALLOWED_MCP_TOOLS.length, 12); // 7 shared tools + 3 personal tools + coach_my_attempt + brief_me_on_problem
+    assert.equal(ALLOWED_MCP_TOOLS.length, 14); // 7 shared + 5 personal (incl. find_my_similar_mistakes, build_my_revision_pack) + coach_my_attempt + brief_me_on_problem
     const forbidden = await invokeMcpTool('exec_shell', {});
     assert.equal(forbidden.isError, true);
     assert.ok(forbidden.content[0].text.includes('not permitted'));
@@ -260,6 +260,15 @@ describe('Unit Tests: Core Platform Modules', () => {
 
     const privateOnly = buildMetadataFilterSql({ userId: 'u-42', visibility: 'private' }, 1);
     assert.ok(privateOnly.whereSql.includes("d.visibility = 'private' AND d.owner_user_id = $1"));
+  });
+
+  it('buildMetadataFilterSql keeps recorded attempts out of every search that does not ask for them', () => {
+    assert.ok(buildMetadataFilterSql({ userId: 'u-42' }, 1).whereSql.includes("d.doc_type <> 'attempt'"));
+    assert.ok(buildMetadataFilterSql({ userId: 'u-42', visibility: 'private' }, 1).whereSql.includes("d.doc_type <> 'attempt'"));
+    const attempts = buildMetadataFilterSql({ userId: 'u-42', visibility: 'private', docType: 'attempt' }, 1);
+    assert.ok(attempts.whereSql.includes('d.doc_type = $2'));
+    assert.ok(!attempts.whereSql.includes("<> 'attempt'"));
+    assert.deepEqual(attempts.params, ['u-42', 'attempt']);
   });
 
   it('LearnerMemoryService tracks recurring bugs, SM-2 spaced repetition, and builds compact context', async () => {

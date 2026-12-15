@@ -233,3 +233,7 @@ export async function sliceEditorialRequest({ problemKey, code, language, editor
     body: JSON.stringify({ code, language, editorialText }),
   });
 }
+
+export async function getRevisionPackRequest() {
+  return apiJson('/api/v1/revision-pack');
+}

@@ -225,7 +225,7 @@ describe('Phase 3 & 8: API Route Matrix, Boundary Errors & Real MCP Stdio Protoc
     try {
       await client.connect(transport);
       const tools = await client.listTools();
-      assert.equal(tools.tools.length, 12); // 7 shared + 3 personal + coach_my_attempt + brief_me_on_problem (core/toolRegistry.js)
+      assert.equal(tools.tools.length, 14); // 7 shared + 5 personal + coach_my_attempt + brief_me_on_problem (core/toolRegistry.js)
       assert.ok(tools.tools.some((t) => t.name === 'coach_my_attempt'));
       // No MCP_USER_ID is set for this server, so personal tools must refuse instead of using someone's data.
       const personal = await client.callTool({ name: 'coach_my_attempt', arguments: { code: 'def solve(): pass', language: 'python' } });
