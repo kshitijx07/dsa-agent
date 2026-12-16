@@ -295,7 +295,7 @@ export async function runRagTriadEvaluation({
   const emb = new LocalHashEmbeddingProvider();
   const corpusVecs = await emb.embedDocuments(corpus.map((c) => c.content));
 
-  const canUseJudge = Boolean(includeJudge && config.geminiApiKeys.length > 0);
+  const canUseJudge = Boolean(includeJudge && config.llmAvailable);
   const canUseSandbox = Boolean(includeSandbox && config.sandboxMode === 'docker');
 
   const perCase = [];

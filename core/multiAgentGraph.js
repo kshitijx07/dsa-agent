@@ -42,6 +42,9 @@ export const SwarmState = Annotation.Root({
   codeAnalysis: Annotation({ reducer: (_x, y) => y ?? _x, default: () => null }),
   validationResult: Annotation({ reducer: (_x, y) => y ?? _x, default: () => null }),
   finalAnswer: Annotation({ reducer: (_x, y) => y ?? _x, default: () => '' }),
+  // Who wrote finalAnswer: 'model' (complete), 'model_partial' (stream cut off) or 'fallback' (rule-based).
+  // Only 'model' answers may be cached.
+  answerSource: Annotation({ reducer: (_x, y) => y ?? _x, default: () => 'fallback' }),
   citations: Annotation({ reducer: (_x, y) => y ?? _x, default: () => [] }),
   conversationSummary: Annotation({ reducer: (_x, y) => y ?? _x, default: () => '' }),
   history: Annotation({ reducer: (_x, y) => y ?? _x, default: () => [] }),
@@ -254,7 +257,7 @@ export function createMultiAgentSwarm(deps = {}) {
       retrievalQueries: [neutralizePromptInjection(state.userQuery).slice(0, 160) || 'graph dynamic programming'],
     };
 
-    if (checkBudgetExceeded(state) || config.geminiApiKeys.length === 0) {
+    if (checkBudgetExceeded(state) || !config.llmAvailable) {
       emitStep(state.traceId, 'visionExtractor', { status: 'FALLBACK' });
       return {
         visionExtraction: fallbackVision,
@@ -331,7 +334,7 @@ export function createMultiAgentSwarm(deps = {}) {
     emitStart(state.traceId, 'intentClassifier', 'Classifying intent');
     const fallback = heuristicIntentFallback(state);
 
-    if (checkBudgetExceeded(state) || config.geminiApiKeys.length === 0) {
+    if (checkBudgetExceeded(state) || !config.llmAvailable) {
       emitStep(state.traceId, 'intentClassifier', { intent: fallback.intent });
       return {
         intentClassification: fallback,
@@ -400,7 +403,7 @@ export function createMultiAgentSwarm(deps = {}) {
       outputFormat: state.hintMode ? 'hints' : state.submittedCode ? 'code_review' : 'explanation',
     };
 
-    if (checkBudgetExceeded(state) || config.geminiApiKeys.length === 0) {
+    if (checkBudgetExceeded(state) || !config.llmAvailable) {
       emitStep(state.traceId, 'queryPlanner', { topics: fallbackPlan.topics, compareEntities });
       return {
         queryPlan: fallbackPlan,
@@ -810,38 +813,61 @@ export function createMultiAgentSwarm(deps = {}) {
     let answer = '';
     let tokens = 0;
     let streamedByModel = false;
+    let answerSource = 'fallback';
+    // Raw text the model streamed before any failure (the browser already shows its cleaned lines).
+    let streamedText = '';
     // Streamed text is cleaned line by line before the browser sees it (same rules as the final answer).
     const streamScrubber = createStreamScrubber({
       retrievedChunks: state.retrievedChunks || [],
       emit: (text) => emitToken(state.traceId, text),
     });
 
-    if (!checkBudgetExceeded(state) && config.geminiApiKeys.length > 0) {
+    if (!checkBudgetExceeded(state) && config.llmAvailable) {
+      const request = {
+        contents: [{ role: 'user', parts: [{ text: context }] }],
+        systemInstruction: tpl.system,
+        maxOutputTokens: 1600,
+        temperature: 0.2,
+        traceId: state.traceId,
+      };
+      const usedStream = typeof llm.generateStream === 'function' && typeof onEvent === 'function';
       try {
-        const usedStream = typeof llm.generateStream === 'function' && typeof onEvent === 'function';
         const res = usedStream
           ? await llm.generateStream({
-              contents: [{ role: 'user', parts: [{ text: context }] }],
-              systemInstruction: tpl.system,
-              maxOutputTokens: 1600,
-              temperature: 0.2,
-              traceId: state.traceId,
-              onToken: (delta) => streamScrubber.push(delta),
+              ...request,
+              onToken: (delta) => {
+                streamedText += delta;
+                streamScrubber.push(delta);
+              },
             })
-          : await llm.generate({
-              contents: [{ role: 'user', parts: [{ text: context }] }],
-              systemInstruction: tpl.system,
-              maxOutputTokens: 1600,
-              temperature: 0.2,
-              traceId: state.traceId,
-            });
+          : await llm.generate(request);
         answer = neutralizePromptInjection(res.text);
         streamedByModel = Boolean(answer) && usedStream;
         tokens = res.tokens;
+        if (answer) answerSource = 'model';
       } catch (err) {
-        // A half-finished line held by the scrubber is dropped. Lines already streamed (cleaned) stay
-        // on screen until the client swaps in the final answer from the 'complete' event.
-        logger.warn({ event: 'synthesizer_llm_fallback', traceId: state.traceId, error: err.message });
+        logger.warn({ event: 'synthesizer_llm_fallback', traceId: state.traceId, error: err.message, streamedChars: streamedText.length });
+        // A stream can break part-way (e.g. 503 "high demand" mid-answer). Ask once more without streaming:
+        // generate() retries on the next key and the fallback model. The 'complete' event then carries the
+        // full answer, which replaces the partial text on screen.
+        if (usedStream) {
+          try {
+            const retry = await llm.generate(request);
+            answer = neutralizePromptInjection(retry.text);
+            tokens = retry.tokens;
+            if (answer) answerSource = 'model';
+            logger.info({ event: 'synthesizer_stream_recovered', traceId: state.traceId, chars: answer.length });
+          } catch (retryErr) {
+            logger.warn({ event: 'synthesizer_retry_failed', traceId: state.traceId, error: retryErr.message });
+          }
+        }
+        // Still nothing: keep what the model already wrote rather than swapping it for the bare source list.
+        if (!answer && streamedText.trim().length >= 80) {
+          answer =
+            `${neutralizePromptInjection(streamedText).trim()}\n\n` +
+            '> _The AI service stopped part-way through this answer. Ask again for the full answer._';
+          answerSource = 'model_partial';
+        }
       }
     }
 
@@ -875,9 +901,11 @@ export function createMultiAgentSwarm(deps = {}) {
     });
     if (streamedByModel) {
       streamScrubber.flush();
-    } else {
+    } else if (!streamedText) {
       emitToken(state.traceId, guardedOutput.answer);
     }
+    // Otherwise part of a broken stream is on screen already; do not append a second answer after it.
+    // The 'complete' event carries the final answer, which the browser shows in its place.
     answer = guardedOutput.answer;
     const citationAudit = guardedOutput.citationAudit;
     const updatedHistory = [
@@ -929,6 +957,7 @@ export function createMultiAgentSwarm(deps = {}) {
     });
     return {
       finalAnswer: answer,
+      answerSource,
       history: updatedHistory,
       conversationSummary: nextSummary,
       cumulativeTokens: tokens,

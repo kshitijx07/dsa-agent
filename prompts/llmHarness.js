@@ -1,6 +1,6 @@
-import { GoogleGenAI } from '@google/genai';
+import { credentialKeys, createGenAiClient, thinkingConfigFor } from '../core/utils/genaiClient.js';
 import config from '../config/index.js';
-import { KeyRotator } from '../ingestion/embeddings/embeddingProvider.js';
+import { KeyRotator, classifyKeyFailure } from '../ingestion/embeddings/embeddingProvider.js';
 import { logger } from '../core/utils/logger.js';
 
 export class CircuitBreaker {
@@ -95,11 +95,11 @@ function correctionMessage(schema, requiredFields, err) {
 
 export class LLMHarness {
   constructor(opts = {}) {
-    this.rotator = new KeyRotator(opts.apiKeys || config.geminiApiKeys);
+    this.rotator = new KeyRotator(opts.apiKeys || credentialKeys());
     this.primaryModel = opts.primaryModel || config.geminiModel;
     this.fallbackModel = opts.fallbackModel || config.geminiFallbackModel;
     this.timeoutMs = opts.timeoutMs || config.llmTimeoutMs;
-    this.clientFactory = opts.clientFactory || ((apiKey) => new GoogleGenAI({ apiKey }));
+    this.clientFactory = opts.clientFactory || ((apiKey) => createGenAiClient(apiKey));
     this.maxRetries = opts.maxRetries || config.llmMaxRetries;
     this.breaker = new CircuitBreaker({ failureThreshold: 6, resetTimeoutMs: 25000 });
     this.usageTotals = { calls: 0, tokens: 0, failures: 0 };
@@ -107,7 +107,7 @@ export class LLMHarness {
 
   async _callGemini({ model, contents, systemInstruction, maxOutputTokens = 1200, temperature = 0.2 }) {
     if (this.rotator.keys.length === 0) {
-      throw new Error('GEMINI_API_KEY is not configured.');
+      throw new Error('LLM is not configured: set GEMINI_API_KEY or GOOGLE_GENAI_USE_VERTEXAI=true.');
     }
 
     const { key, index } = this.rotator.next();
@@ -120,6 +120,7 @@ export class LLMHarness {
         systemInstruction,
         maxOutputTokens,
         temperature,
+        thinkingConfig: thinkingConfigFor(model),
       },
     });
 
@@ -218,15 +219,16 @@ export class LLMHarness {
       } catch (err) {
         lastError = err;
         const msg = err?.message || String(err);
-        const isRateLimit = err?.status === 429 || msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
-        logger.warn({ event: 'llm_attempt_failed', traceId, attempt, model, isRateLimit, error: msg });
-        if (isRateLimit) {
-          const match = msg.match(/retry in ([0-9.]+)s/i);
-          const cooldownMs = match?.[1] ? Math.min(60000, Math.ceil(parseFloat(match[1])) * 1000 + 1000) : 20000;
-          this.rotator.markRateLimited(err.keyIndex ?? -1, cooldownMs, 'llm_429');
+        const failure = classifyKeyFailure(err);
+        logger.warn({ event: 'llm_attempt_failed', traceId, attempt, model, keyIndex: err.keyIndex, failure: failure.kind, error: msg });
+        if (failure.kind !== 'other') {
+          // Bench this key until its limit resets; the next attempt goes to the next free key.
+          this.rotator.markRateLimited(err.keyIndex ?? -1, failure.cooldownMs, `llm_${failure.reason}`);
+          // No key left (or a single credential, e.g. Vertex AI): retrying now cannot succeed.
+          if (!this.rotator.hasAvailableKey()) break;
         }
         if (attempt < this.maxRetries) {
-          const waitMs = isRateLimit && this.rotator.keys.length > 1 ? 250 : Math.min(4000, 600 * attempt);
+          const waitMs = failure.kind !== 'other' ? 250 : Math.min(4000, 600 * attempt);
           await new Promise((r) => setTimeout(r, waitMs));
         }
       }
@@ -249,7 +251,7 @@ export class LLMHarness {
 
   async _callGeminiStream({ model, contents, systemInstruction, maxOutputTokens = 1600, temperature = 0.2, onToken }) {
     if (this.rotator.keys.length === 0) {
-      throw new Error('GEMINI_API_KEY is not configured.');
+      throw new Error('LLM is not configured: set GEMINI_API_KEY or GOOGLE_GENAI_USE_VERTEXAI=true.');
     }
 
     const { key, index } = this.rotator.next();
@@ -266,6 +268,7 @@ export class LLMHarness {
           systemInstruction,
           maxOutputTokens,
           temperature,
+          thinkingConfig: thinkingConfigFor(model),
         },
       }), this.timeoutMs, timedOut);
 
@@ -341,15 +344,16 @@ export class LLMHarness {
           throw err;
         }
         const msg = err?.message || String(err);
-        const isRateLimit = err?.status === 429 || msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
-        logger.warn({ event: 'llm_stream_attempt_failed', traceId, attempt, model, isRateLimit, error: msg });
-        if (isRateLimit) {
-          const match = msg.match(/retry in ([0-9.]+)s/i);
-          const cooldownMs = match?.[1] ? Math.min(60000, Math.ceil(parseFloat(match[1])) * 1000 + 1000) : 20000;
-          this.rotator.markRateLimited(err.keyIndex ?? -1, cooldownMs, 'llm_429');
+        const failure = classifyKeyFailure(err);
+        logger.warn({ event: 'llm_stream_attempt_failed', traceId, attempt, model, keyIndex: err.keyIndex, failure: failure.kind, error: msg });
+        if (failure.kind !== 'other') {
+          // Bench this key until its limit resets; the next attempt goes to the next free key.
+          this.rotator.markRateLimited(err.keyIndex ?? -1, failure.cooldownMs, `llm_${failure.reason}`);
+          // No key left (or a single credential, e.g. Vertex AI): retrying now cannot succeed.
+          if (!this.rotator.hasAvailableKey()) break;
         }
         if (attempt < this.maxRetries) {
-          const waitMs = isRateLimit && this.rotator.keys.length > 1 ? 250 : Math.min(4000, 600 * attempt);
+          const waitMs = failure.kind !== 'other' ? 250 : Math.min(4000, 600 * attempt);
           await new Promise((r) => setTimeout(r, waitMs));
         }
       }

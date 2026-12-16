@@ -376,7 +376,9 @@ export class DsaApplicationService {
       history: result.history || [],
     };
 
-    if (cacheEligible && status === 'SUCCESS' && responsePayload.answer && queryVectorForCache) {
+    // Cache only complete answers the model wrote: a rule-based fallback (model busy, quota used up) or a
+    // cut-off answer would otherwise be served to everyone asking a similar question until the entry expires.
+    if (cacheEligible && status === 'SUCCESS' && result.answerSource === 'model' && responsePayload.answer && queryVectorForCache) {
       await cacheService.setSemantic({
         queryText: question,
         queryVector: queryVectorForCache,
@@ -1352,7 +1354,7 @@ export class DsaApplicationService {
     const graph = createCoachGraph({
       service: this,
       llm: this.llmHarness,
-      llmAvailable: this.llmHarness !== defaultLlmHarness || config.geminiApiKeys.length > 0,
+      llmAvailable: this.llmHarness !== defaultLlmHarness || config.llmAvailable,
       learnerMemory: this.learnerMemory,
       findSimilarProblems: (args) => this.findSimilarProblems(args),
       onEvent,
@@ -1620,7 +1622,7 @@ export class DsaApplicationService {
     const graph = createBriefingGraph({
       service: this,
       llm: this.llmHarness,
-      llmAvailable: this.llmHarness !== defaultLlmHarness || config.geminiApiKeys.length > 0,
+      llmAvailable: this.llmHarness !== defaultLlmHarness || config.llmAvailable,
       findSimilarProblems: (args) => this.findSimilarProblems(args),
       getTemplates: ({ problem: p, language: lang, userId: uid }) =>
         this.getStarterTemplates({ problemKey: p.key || 'custom', query: `${p.title} ${String(p.statement).slice(0, 200)}`, topics: p.topics, language: lang, userId: uid, limit: 2 }),

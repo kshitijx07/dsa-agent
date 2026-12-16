@@ -45,8 +45,19 @@ const ConfigSchema = z.object({
   // LLM Provider Configuration
   llmProvider: z.enum(['gemini', 'openai-compatible']).default('gemini'),
   geminiApiKeys: z.array(z.string()).default([]),
+  // Vertex AI: call Gemini with the runtime's Google identity (Cloud Run service account / ADC) instead of a key.
+  useVertexAi: z.boolean().default(false),
+  vertexProject: z.string().optional(),
+  vertexLocation: z.string().default('global'),
+  // Gemini API (key) version. v1beta serves preview models as well as GA ones.
+  geminiApiVersion: z.string().default('v1beta'),
+  // Embeddings may need another location: the SDK sends gemini-embedding-001 to :embedContent, which is not
+  // served from 'global'. Empty = same as vertexLocation.
+  vertexEmbeddingLocation: z.string().optional(),
+  // Gemini 3 thinking level (MINIMAL | LOW | MEDIUM | HIGH); empty = model default.
+  llmThinkingLevel: z.enum(['', 'MINIMAL', 'LOW', 'MEDIUM', 'HIGH']).default('LOW'),
   geminiModel: z.string().default('gemini-2.5-flash'),
-  geminiFallbackModel: z.string().default('gemini-2.0-flash'),
+  geminiFallbackModel: z.string().default('gemini-3-flash-preview'),
   llmTimeoutMs: z.coerce.number().int().positive().default(18000),
   llmMaxRetries: z.coerce.number().int().min(1).max(6).default(3),
   maxTokenBudget: z.coerce.number().int().positive().default(12000),
@@ -138,6 +149,12 @@ export function loadConfig(env = process.env) {
 
     llmProvider: env.LLM_PROVIDER,
     geminiApiKeys: parseList(env.GEMINI_API_KEY),
+    useVertexAi: String(env.GOOGLE_GENAI_USE_VERTEXAI || '').toLowerCase() === 'true',
+    vertexProject: env.GOOGLE_CLOUD_PROJECT || undefined,
+    vertexLocation: env.GOOGLE_CLOUD_LOCATION || undefined,
+    geminiApiVersion: env.GEMINI_API_VERSION || undefined,
+    vertexEmbeddingLocation: env.VERTEX_EMBEDDING_LOCATION || undefined,
+    llmThinkingLevel: env.LLM_THINKING_LEVEL,
     geminiModel: env.GEMINI_MODEL,
     geminiFallbackModel: env.GEMINI_FALLBACK_MODEL,
     llmTimeoutMs: env.LLM_TIMEOUT_MS,
@@ -218,6 +235,12 @@ export function loadConfig(env = process.env) {
       );
     }
   }
+
+  if (parsed.useVertexAi && !parsed.vertexProject) {
+    throw new Error('GOOGLE_GENAI_USE_VERTEXAI=true needs GOOGLE_CLOUD_PROJECT (the GCP project that runs Vertex AI).');
+  }
+  // True when the app can call a model at all: a Gemini API key, or Vertex AI.
+  parsed.llmAvailable = parsed.useVertexAi || parsed.geminiApiKeys.length > 0;
 
   // Test runs must never touch the development database or Redis DB 0, even when .env.test is missing.
   const isTestRun = Boolean(env.NODE_TEST_CONTEXT);

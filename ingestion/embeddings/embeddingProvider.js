@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Embeddings } from '@langchain/core/embeddings';
-import { GoogleGenAI } from '@google/genai';
+import { credentialKeys, createGenAiClient } from '../../core/utils/genaiClient.js';
 import config from '../../config/index.js';
 import { logger } from '../../core/utils/logger.js';
 
@@ -14,6 +14,33 @@ export function validateEmbeddingVector(vector, expectedDim = config.embeddingDi
     }
   }
   return vector;
+}
+
+const MINUTE_MS = 60 * 1000;
+
+/**
+ * Why a key failed, and how long to keep it out of the rotation:
+ *  - rate:   per-minute limit hit (429). Benched until the reset time Google returns ("retry in Ns" /
+ *            retryDelay), else 20 s.
+ *  - daily:  per-day quota used up. Benched for an hour (the quota resets once a day).
+ *  - auth:   key rejected (invalid, disabled, or no access). Benched for 10 minutes.
+ *  - other:  not the key's fault (timeout, 5xx, bad request); the key stays in the rotation.
+ */
+export function classifyKeyFailure(err) {
+  const msg = err?.message || String(err || '');
+  const status = Number(err?.status ?? err?.code) || 0;
+  if (status === 429 || /\b429\b|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
+    if (/PerDay|per[ _-]?day|daily/i.test(msg)) {
+      return { kind: 'daily', cooldownMs: 60 * MINUTE_MS, reason: 'daily_quota' };
+    }
+    const delay = msg.match(/retry in ([0-9.]+)\s*s/i) || msg.match(/"retryDelay"\s*:\s*"([0-9.]+)s"/);
+    const cooldownMs = delay ? Math.min(10 * MINUTE_MS, Math.ceil(parseFloat(delay[1])) * 1000 + 1000) : 20000;
+    return { kind: 'rate', cooldownMs, reason: 'rate_limit' };
+  }
+  if (status === 401 || status === 403 || /PERMISSION_DENIED|UNAUTHENTICATED|API_KEY_INVALID|API key not valid/i.test(msg)) {
+    return { kind: 'auth', cooldownMs: 10 * MINUTE_MS, reason: 'key_rejected' };
+  }
+  return { kind: 'other', cooldownMs: 0, reason: 'other' };
 }
 
 export class KeyRotator {
@@ -61,7 +88,17 @@ export class KeyRotator {
       this.cooldowns.set(keyIndex, Date.now() + cooldownMs);
       logger.warn({ event: 'api_key_cooldown', keyIndex, cooldownMs, reason });
     }
-    return this.rotate(reason);
+    // No extra rotate(): next() already moved past this key and skips benched keys. Rotating again here
+    // would skip the next healthy key as well.
+    return this.current();
+  }
+
+  /** True if at least one key is not benched right now. */
+  hasAvailableKey(now = Date.now()) {
+    for (let i = 0; i < this.keys.length; i += 1) {
+      if ((this.cooldowns.get(i) || 0) <= now) return true;
+    }
+    return false;
   }
 
   rotate(reason = 'rate_limit') {
@@ -94,7 +131,7 @@ export class GeminiEmbeddingProvider extends Embeddings {
     this.dimension = opts.dimension || config.embeddingDimension;
     this.batchSize = opts.batchSize || config.embeddingBatchSize;
     this.batchDelayMs = opts.batchDelayMs ?? config.embeddingBatchDelayMs;
-    this.rotator = new KeyRotator(opts.apiKeys || config.geminiApiKeys);
+    this.rotator = new KeyRotator(opts.apiKeys || credentialKeys());
     this.stats = { embedded: 0, failed: 0, retries: 0 };
   }
 
@@ -109,13 +146,13 @@ export class GeminiEmbeddingProvider extends Embeddings {
 
   async _embedSingleWithRetry(text, maxRetries = 4) {
     if (this.rotator.keys.length === 0) {
-      throw new Error('GEMINI_API_KEY is not configured for GeminiEmbeddingProvider');
+      throw new Error('Embeddings are not configured: set GEMINI_API_KEY or GOOGLE_GENAI_USE_VERTEXAI=true.');
     }
 
     for (let attempt = 1; attempt <= maxRetries; attempt += 1) {
       const { key, index } = this.rotator.next();
       try {
-        const ai = new GoogleGenAI({ apiKey: key });
+        const ai = createGenAiClient(key, config, { purpose: 'embed' });
         const res = await ai.models.embedContent({
           model: this.modelName,
           contents: text,
@@ -127,14 +164,18 @@ export class GeminiEmbeddingProvider extends Embeddings {
         return values;
       } catch (err) {
         this.stats.retries += 1;
-        const msg = err?.message || String(err);
-        const isRateLimit = err?.status === 429 || msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('quota');
-        if (isRateLimit) {
-          const match = msg.match(/retry in ([0-9.]+)s/i);
-          const cooldownMs = match?.[1] ? Math.min(60000, Math.ceil(parseFloat(match[1])) * 1000 + 1000) : 20000;
-          this.rotator.markRateLimited(index, cooldownMs, 'embedding_429');
+        const failure = classifyKeyFailure(err);
+        if (failure.kind !== 'other') {
+          this.rotator.markRateLimited(index, failure.cooldownMs, `embedding_${failure.reason}`);
+          const otherKeyFree = this.rotator.hasAvailableKey();
+          // Every key is out for the day or rejected: waiting a few seconds cannot help.
+          if (!otherKeyFree && failure.kind !== 'rate') {
+            this.stats.failed += 1;
+            throw err;
+          }
           if (attempt < maxRetries) {
-            const backoffMs = this.rotator.keys.length > 1 ? 300 : Math.min(15000, cooldownMs);
+            // Another key is free: switch at once. All keys rate-limited: wait for the earliest reset (max 15 s).
+            const backoffMs = otherKeyFree ? 300 : Math.min(15000, failure.cooldownMs);
             await new Promise((r) => setTimeout(r, backoffMs));
             continue;
           }

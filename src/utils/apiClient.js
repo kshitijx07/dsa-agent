@@ -1,3 +1,5 @@
+import { clearChatSessions } from './chatSession';
+
 const TOKEN_KEY = 'dsa_platform_jwt';
 const USER_KEY = 'dsa_platform_user';
 
@@ -34,6 +36,8 @@ export function clearAuthSession() {
   } catch {
     // ignore
   }
+  // The chat kept in this browser belongs to the account that signed out (the server keeps the history).
+  clearChatSessions();
 }
 
 export function buildAuthHeaders(extra = {}) {

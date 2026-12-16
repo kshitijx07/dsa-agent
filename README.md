@@ -9,7 +9,10 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL_16-pgvector_0.8.6_%2B_FTS-336791?style=flat-square&logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
 [![MCP](https://img.shields.io/badge/MCP-7_Zod_Tools_%2B_In--Chat-6B4FBB?style=flat-square)](https://modelcontextprotocol.io/)
 [![React](https://img.shields.io/badge/React_19-Vite_6_%2B_Dual_Theme_UI-80C9CB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
+[![GCP](https://img.shields.io/badge/GCP_(live)-Cloud_Run_%2B_Cloud_SQL_%2B_Secret_Manager-4285F4?style=flat-square&logo=googlecloud&logoColor=white)](./terraform-gcp)
 [![Terraform](https://img.shields.io/badge/AWS-EKS_%2B_RDS_%2B_CloudFront_%2B_WAF-FF9900?style=flat-square&logo=amazonaws&logoColor=white)](./terraform)
+
+**Live (GCP Cloud Run):** https://dsa-agent-api-113562356909.asia-south1.run.app
 
 </div>
 
@@ -42,18 +45,21 @@
    - [7.1 Pluggable Source Connectors (5 Backends)](#71-pluggable-source-connectors-5-backends)
    - [7.2 Structure-Aware & Code-Aware Chunking](#72-structure-aware--code-aware-chunking)
    - [7.3 Dense HNSW + Sparse `tsvector` GIN + RRF Fusion](#73-dense-hnsw--sparse-tsvector-gin--rrf-fusion)
-   - [7.4 Multi-Key Embedding & LLM Rotation (`KeyRotator` + `CircuitBreaker`)](#74-multi-key-embedding--llm-rotation-keyrotator--circuitbreaker)
+   - [7.4 Gemini Access: Key Rotation by Limits, Vertex AI & `CircuitBreaker`](#74-gemini-access-key-rotation-by-limits-vertex-ai--circuitbreaker)
 8. [LangGraph Swarm Nodes, Streaming & Vision Extraction](#8-langgraph-swarm-nodes-streaming--vision-extraction)
    - [8.1 Shared Typed State (`SwarmState`)](#81-shared-typed-state-swarmstate)
    - [8.2 Node Contracts & Conditional/Parallel Routing](#82-node-contracts--conditionalparallel-routing)
    - [8.3 Live SSE Token & Stage Streaming](#83-live-sse-token--stage-streaming)
+   - [8.4 When a Stream Breaks Part-Way](#84-when-a-stream-breaks-part-way)
 9. [AI Guardrails, Security, Auth & Sandbox Execution](#9-ai-guardrails-security-auth--sandbox-execution)
 10. [Model Context Protocol (MCP): In-Chat & Stdio IDE Integration](#10-model-context-protocol-mcp-in-chat--stdio-ide-integration)
 11. [Express REST API v1 Complete Reference](#11-express-rest-api-v1-complete-reference)
-12. [Frontend Architecture (React 19 + Aqua Splash UI)](#12-frontend-architecture-react-19--aqua-splash-ui)
+12. [Frontend Architecture (React 19 + Dual Themes & Responsive UI)](#12-frontend-architecture-react-19--dual-themes--responsive-ui)
 13. [Repository Directory Structure](#13-repository-directory-structure)
 14. [Local Development Setup & Commands](#14-local-development-setup--commands)
-15. [Cloud-Native AWS Infrastructure & CI/CD](#15-cloud-native-aws-infrastructure--cicd)
+15. [Cloud Deployment: GCP (live) & AWS](#15-cloud-deployment-gcp-live--aws)
+   - [15.1 GCP: Cloud Run + Cloud SQL (live)](#151-gcp-cloud-run--cloud-sql-live)
+   - [15.2 AWS: EKS + RDS + CloudFront (Terraform + CI/CD)](#152-aws-eks--rds--cloudfront-terraform--cicd)
 16. [RAG Triad Evaluation & Automated Test Results](#16-rag-triad-evaluation--automated-test-results)
 17. [Environment Configuration Reference](#17-environment-configuration-reference)
 18. [Operational Troubleshooting](#18-operational-troubleshooting)
@@ -213,6 +219,7 @@ flowchart TD
     end
 
     subgraph Edge["Production Edge & Local Dev Proxy"]
+        CloudRun["GCP Cloud Run (live)\nAPI + SPA on one origin"]
         WAF["AWS WAFv2"] --> CF["Amazon CloudFront\n(/* -> S3, /api/* -> ALB)"]
         CF --> ALB["Application Load Balancer"]
         ViteProxy["Vite Dev Proxy (:3000)\n/api & /health -> :3001"] -. local dev .-> API
@@ -232,11 +239,13 @@ flowchart TD
         PG[("PostgreSQL 16 + pgvector 0.8.6 (17 Tables)\nHNSW Vectors, tsvector GIN, Checkpoints, Learner Memory, Semantic Cache, Users")]
         Redis[("Redis 7 / ElastiCache\nExact Cache + Atomic Rate Limiter")]
         SQS["Queue Backend\n(PG Local Queue / AWS SQS FIFO)"]
-        Gemini["Google Gemini API\n(gemini-2.5-flash, gemini-2.0-flash, gemini-embedding-001)"]
+        Gemini["Google Gemini API (rotated keys) or Vertex AI\n(gemini-2.5-flash, gemini-3-flash-preview, gemini-embedding-001)"]
         ExtAPIs["Public Platform APIs\n(Codeforces REST API + GitHub REST API + Canonical LeetCode URLs)"]
     end
 
     SPA --> WAF
+    SPA --> CloudRun
+    CloudRun --> API
     SPA -. local .-> ViteProxy
     ALB --> API
     IDE -->|stdio| MCP
@@ -479,6 +488,8 @@ Every incoming API request traverses [`backend/server.js`](backend/server.js) in
 
 Semantic Cache lookups partition by `scopeKey = u:${userId}:lang:${lang}:hint:${hintMode}:rev:${reveal}:ret:${mode}:n:${noteCount}` so one user's private notes or hint settings never contaminate another user's cached answer.
 
+Only complete answers the model wrote are cached (`answerSource === 'model'`). A rule-based fallback (model busy, every key out of quota) or an answer cut off mid-stream is never cached, so one bad moment is not served to everyone asking a similar question for the next `SEMANTIC_CACHE_TTL_SECONDS`.
+
 ### 6.4 Spaced Repetition (SM-2) & Bug Taxonomy Engine
 Implemented in [`services/learnerMemoryService.js`](services/learnerMemoryService.js):
 - `classifyBugPatterns` scans `logicalBugs`, `submittedCode`, and validation notes for 7 recurring DSA failure patterns: `integer_overflow`, `off_by_one`, `one_based_indexing`, `unvisited_cycles`, `missing_base_case`, `tle_bruteforce`, `state_mutation`.
@@ -512,16 +523,40 @@ Implemented in [`db/vectorStore.js`](db/vectorStore.js):
 2. Merges rankings with **Reciprocal Rank Fusion (`fuseRrfResults`)**: $\text{RRF}(d) = \sum \frac{1}{60 + \text{rank}_r(d)}$.
 3. Runs `rerankAndDiversify` to boost exact query term matches, deduplicate by `contentHash`, cap chunks per document (`maxPerDocument = 3`), and attach `parentContent`.
 
-### 7.4 Multi-Key Embedding & LLM Rotation (`KeyRotator` + `CircuitBreaker`)
-- [`ingestion/embeddings/embeddingProvider.js`](ingestion/embeddings/embeddingProvider.js) verifies `vector.length === 768` (`validateEmbeddingVector`) and tracks `embedding_model` + `embedding_model_version`.
-- [`prompts/llmHarness.js`](prompts/llmHarness.js) rotates comma-separated `GEMINI_API_KEY` entries round-robin with `429` cooldown tracking, primary/fallback model switching (`gemini-2.5-flash` -> `gemini-2.0-flash` -> OpenAI-compatible fallback), and a stateful `CircuitBreaker`.
+### 7.4 Gemini Access: Key Rotation by Limits, Vertex AI & `CircuitBreaker`
+
+[`core/utils/genaiClient.js`](core/utils/genaiClient.js) decides how the app reaches Gemini; the chat harness
+([`prompts/llmHarness.js`](prompts/llmHarness.js)) and the embedding provider
+([`ingestion/embeddings/embeddingProvider.js`](ingestion/embeddings/embeddingProvider.js)) both use it.
+
+| Mode | Turned on by | Credentials |
+| :--- | :--- | :--- |
+| **Gemini API keys** (default, used live) | `GEMINI_API_KEY=key1,key2,...` | The keys, rotated by `KeyRotator` |
+| **Vertex AI** | `GOOGLE_GENAI_USE_VERTEXAI=true` + `GOOGLE_CLOUD_PROJECT` | The runtime's Google identity (Cloud Run service account / ADC); no key |
+
+**Key rotation follows each key's limits** (`KeyRotator` + `classifyKeyFailure`):
+
+| Situation | What happens to that key |
+| :--- | :--- |
+| Normal | Each call goes to the next key in turn (#1 -> #2 -> #3 -> #4 -> #1) |
+| Per-minute limit (`429`) | Benched until the reset time Google returns (`retry in Ns` / `retryDelay`, else 20 s); the retry goes straight to the next free key |
+| Daily quota used up (`...PerDay...`) | Benched for 1 hour |
+| Key rejected (invalid, disabled, `401`/`403`) | Benched for 10 minutes |
+| Model busy (`503`), timeout | Not the key's fault: the key stays in; the retry uses the next key and alternates to the fallback model |
+| Every key benched (or the single Vertex credential is refused) | Gives up at once (no pointless retries) and the app answers with its rule-based fallback |
+
+- `LLM_MAX_RETRIES` (default `4` in `.env.example`) is the attempts per model call, so one call can try every key. Attempts alternate between `GEMINI_MODEL` (`gemini-2.5-flash`) and `GEMINI_FALLBACK_MODEL` (`gemini-3-flash-preview`; `gemini-2.0-flash` is retired), then the optional OpenAI-compatible fallback, behind a stateful `CircuitBreaker`.
+- Key calls use the Gemini API `v1beta` (`GEMINI_API_VERSION`): the preview fallback model is not served on `v1`.
+- Gemini 3 models think before answering and thinking counts against `maxOutputTokens`; `LLM_THINKING_LEVEL=LOW` leaves room for the answer.
+- Embeddings: vectors are checked to be exactly `768` long (`validateEmbeddingVector`) and tagged with `embedding_model` + `embedding_model_version`. After changing the embedding model, re-index (`npm run index -- --full`).
+- Vertex AI notes (measured on the GCP project): Gemini 3 preview models are served only from `GOOGLE_CLOUD_LOCATION=global`; `gemini-embedding-001` goes through `:embedContent`, which needs a different location (`VERTEX_EMBEDDING_LOCATION`) or `text-embedding-005`; and Vertex refuses Gemini text generation on billing accounts that are not fully paid (*"Access requires an eligible paid billing account"*).
 
 ---
 
 ## 8. LangGraph Swarm Nodes, Streaming & Vision Extraction
 
 ### 8.1 Shared Typed State (`SwarmState`)
-Tracks inputs (`userQuery`, `submittedCode`, `language`, `hintMode`, `revealSolution`, `executeCode`, `problemKey`, `filters`, `retrievalMode`, `imageAttachment`), intermediate reasoning (`guardrailReport`, `visionExtraction`, `intentClassification`, `queryPlan`, `compareEntities`, `retrievedChunks`, `privateNoteCandidates`, `problemSolution`, `codeAnalysis`, `validationResult`), memory/outputs (`conversationSummary`, `learnerProfileText`, `citations`, `finalAnswer`), and budget reducers (`cumulativeTokens`, `modelCalls`, `agentTrace`).
+Tracks inputs (`userQuery`, `submittedCode`, `language`, `hintMode`, `revealSolution`, `executeCode`, `problemKey`, `filters`, `retrievalMode`, `imageAttachment`), intermediate reasoning (`guardrailReport`, `visionExtraction`, `intentClassification`, `queryPlan`, `compareEntities`, `retrievedChunks`, `privateNoteCandidates`, `problemSolution`, `codeAnalysis`, `validationResult`), memory/outputs (`conversationSummary`, `learnerProfileText`, `citations`, `finalAnswer`, `answerSource`: `model` / `model_partial` / `fallback`), and budget reducers (`cumulativeTokens`, `modelCalls`, `agentTrace`).
 
 ### 8.2 Node Contracts & Conditional/Parallel Routing
 - **`inputGuardrail`**: Pre-LLM security/jailbreak/secret/SSRF check (`0` LLM tokens if blocked).
@@ -539,6 +574,24 @@ Tracks inputs (`userQuery`, `submittedCode`, `language`, `hintMode`, `revealSolu
 - `event: token` — real-time incremental text deltas
 - `event: complete` — finalized grounded response, `citations`, `cacheHit`, and `guardrailReport`
 - `event: error` — graceful stream error notification
+
+The browser shows the `token` text while it streams, then replaces it with `complete.answer`.
+
+### 8.4 When a Stream Breaks Part-Way
+
+Gemini can stop a streamed answer part-way (e.g. `503` *"This model is currently experiencing high demand"*).
+The harness never retries a stream that has already sent text (that would show two different answers), so the
+`synthesizer` node handles it:
+
+1. **Ask again without streaming.** `llm.generate()` retries on the next key and the fallback model; the full
+   answer arrives in the `complete` event and replaces the partial text on screen.
+2. **If that also fails,** keep what the model already wrote and add a note: *"The AI service stopped part-way
+   through this answer. Ask again for the full answer."* (`answerSource = 'model_partial'`).
+3. Only when the model wrote nothing does the rule-based answer (headings, approach, complexity, sources) appear.
+
+Before this, a broken stream was replaced by the rule-based answer, which for a plain question is little more than
+the source list ("the answer appeared, then turned into citations"). Covered by
+[`tests/unit/streamRecovery.test.js`](tests/unit/streamRecovery.test.js).
 
 ---
 
@@ -666,6 +719,8 @@ Built under [`src/`](src/App.jsx) using **React 19, Vite 6, Tailwind CSS v4, and
 | **Knowledge Studio** | [`src/components/KnowledgeExplorer.jsx`](src/components/KnowledgeExplorer.jsx), [`src/components/PinterestCard.jsx`](src/components/PinterestCard.jsx) | Responsive **My Study Notes (Private RAG)** (`2xl:grid-cols-4`), GitHub Repo sync, mobile-safe **Daily RAG Drill** MCQ/bug-hunt trainer (`SM-2`), and `1 / 2 / 3 / 4`-column DSA masonry cards. |
 | **3D Clay Artifacts & Atmosphere** | [`src/components/BrandLogo.jsx`](src/components/BrandLogo.jsx), [`src/components/Holiday3DScene.jsx`](src/components/Holiday3DScene.jsx), [`src/components/SnowfallOverlay.jsx`](src/components/SnowfallOverlay.jsx) | Reactive Light/Dark brand logo + 14 custom pointer-parallax & left/right gliding 3D clay SVG figurines (`PageHolidayTrack`), aurora curtains, and bottom snowbank silhouette. |
 
+- **Chat that survives page switches ([`src/utils/chatSession.js`](src/utils/chatSession.js)):** The current thread, messages, unsent draft, language and hint mode live in a store outside the Chat page. Opening the Workspace, Knowledge or Revise page and coming back keeps the conversation, and an answer that is still streaming keeps arriving while you are on another page. The finished parts are also saved in `localStorage` (one entry per user, newest 100 messages, no image previews), so a reload keeps them; if a reply was still running at reload time, the page fetches the saved thread from the server. Signing out clears the chat saved in the browser (the server still keeps the history in the threads sidebar).
+
 ---
 
 ## 13. Repository Directory Structure
@@ -680,6 +735,7 @@ dsa-agent/
 ├── docker-compose.yml               # Local pgvector (PG16), Redis 7, migrate, api, worker
 ├── package.json                     # Project scripts & ESM dependencies
 ├── vite.config.js                   # Vite 6 bundler & /api /health dev proxy
+├── DEPLOY.md                        # One-time AWS/EKS setup for the AWS pipeline
 ├── config/index.js                  # Zod-validated centralized configuration loader
 ├── backend/
 │   ├── server.js                    # Express API v1, Auth/RBAC, SSE streaming, SPA fallback
@@ -695,7 +751,7 @@ dsa-agent/
 │   ├── mistakeMemory.js             # Mistake Memory + Revision Pack rules (what counts as a mistake, cards)
 │   ├── toolRegistry.js              # The 14 tools (schemas + run), shared by MCP server, app, Coach and Brief
 │   ├── pgCheckpointer.js            # Conversation ownership, turns & checkpoints in PostgreSQL
-│   └── utils/                       # logger.js, piiRedactor.js
+│   └── utils/                       # genaiClient.js (Gemini key vs Vertex AI client), logger.js, piiRedactor.js, safeFetch.js, boundedMap.js
 ├── db/
 │   ├── pool.js                      # pg connection pool, transactions & health check
 │   ├── migrate.js                   # Idempotent SQL migration runner
@@ -717,7 +773,7 @@ dsa-agent/
 │   ├── migratePineconeToPg.js       # 768-dim Pinecone -> pgvector migration script
 │   ├── chunkers/                    # structureChunker.js & codeChunker.js
 │   ├── connectors/                  # pdf, markdown, codeforces, url, github connectors + registry
-│   ├── embeddings/                  # GeminiEmbeddingProvider, LocalHash, KeyRotator
+│   ├── embeddings/                  # GeminiEmbeddingProvider, LocalHash, KeyRotator + classifyKeyFailure (rotation by key limits)
 │   └── queue/                       # PostgresLocalJobQueue & SqsJobQueueAdapter
 ├── prompts/
 │   ├── guardrails.js                # Input jailbreak/SSRF/exploit & output privacy/citation/honesty guards
@@ -740,7 +796,8 @@ dsa-agent/
 │   └── components/                  # Header, BrandLogo, Holiday3DScene, SnowfallOverlay, AuthPage, GeminiChatView, MarkdownRenderer, ProblemSolverWorkspace, CoachReport, LivePlatformsModal, KnowledgeExplorer, PinterestCard, ErrorBoundary
 ├── k8s/                             # Kubernetes manifests (deployment, worker, service, hpa, network-policy)
 ├── terraform/                       # AWS VPC, EKS, ECR, S3, CloudFront/ALB, WAF, ElastiCache, SQS, RDS, Secrets, OIDC
-└── tests/                           # unit (core + algorithms/regression: 32), adversarial (9), integration (13), e2e (1)
+├── terraform-gcp/                   # GCP (live): Cloud Run service + jobs, Cloud SQL, Secret Manager, Artifact Registry; README-GCP.md
+└── tests/                           # unit, adversarial, integration, e2e, sandbox (npm test: 347 unit + adversarial)
 ```
 
 ---
@@ -751,13 +808,15 @@ dsa-agent/
    ```bash
    npm install
    cp .env.example .env
-   # Set GEMINI_API_KEY (supports comma-separated keys for rotation) and strong JWT_SECRET
+   # GEMINI_API_KEY=key1,key2,key3,key4  -> rotated by each key's limits (section 7.4)
+   # or GOOGLE_GENAI_USE_VERTEXAI=true + GOOGLE_CLOUD_PROJECT=<project> (after: gcloud auth application-default login)
+   # Set a strong JWT_SECRET. .env is git-ignored: never commit keys.
    ```
 2. **Start Local PostgreSQL (`pgvector`) & Redis (Docker):**
    ```bash
    docker compose up -d postgres redis
    npm run migrate   # Runs 001..007 migrations cleanly
-   npm run index     # Indexes docs/dsa.pdf (211 chunks) into pgvector
+   npm run index     # Indexes docs/dsa.pdf (211 chunks) into pgvector (add -- --full to re-embed after changing the embedding model)
    ```
 3. **Run Servers for Development:**
    ```bash
@@ -777,11 +836,86 @@ dsa-agent/
 
 ---
 
-## 15. Cloud-Native AWS Infrastructure & CI/CD
+## 15. Cloud Deployment: GCP (live) & AWS
+
+Two Terraform setups. **GCP is the one running now**; the AWS one is complete but not deployed.
+
+| | GCP ([`terraform-gcp/`](terraform-gcp/)) | AWS ([`terraform/`](terraform/), [`k8s/`](k8s/)) |
+| :--- | :--- | :--- |
+| Status | **Live** at https://dsa-agent-api-113562356909.asia-south1.run.app | Not deployed |
+| App | Cloud Run (API serves the SPA too, one origin) | EKS pods behind ALB; SPA on S3 + CloudFront |
+| Database | Cloud SQL Postgres 16 + pgvector | RDS Postgres 16 + pgvector |
+| Secrets | Secret Manager | Secrets Manager + External Secrets |
+| Redis / queue worker / WAF | Not deployed (memory rate limits; syncs run inline) | ElastiCache, SQS worker, WAFv2 |
+| Deploy | Manual: `docker buildx` + `terraform apply` | GitHub Actions on push to `main` |
+| Rough cost at low traffic | ~$10–20 / month | ~$250–350 / month |
+
+### 15.1 GCP: Cloud Run + Cloud SQL (live)
+
+Project `concise-forge-517712-n9`, region `asia-south1` (Mumbai). Terraform state in
+`gs://dsa-agent-tfstate-concise-forge-517712-n9`. Full runbook: [`terraform-gcp/README-GCP.md`](terraform-gcp/README-GCP.md).
+
+```mermaid
+flowchart LR
+    Browser["Browser"] --> Run["Cloud Run: dsa-agent-api\n(API + React SPA, 0-3 instances)"]
+    Run -->|Cloud SQL connector socket| SQL[("Cloud SQL dsa-agent-pg\nPostgres 16 + pgvector, db-f1-micro")]
+    Run --> SM["Secret Manager\nDB password, JWT secret, Gemini keys"]
+    Run --> Gemini["Gemini API\n(4 keys, rotated)"]
+    Jobs["Cloud Run jobs\ndsa-agent-migrate, dsa-agent-index"] --> SQL
+    AR["Artifact Registry\ndsa-agent/app:GIT_SHA"] -.image.-> Run
+    AR -.image.-> Jobs
+```
+
+| Resource | Details |
+| :--- | :--- |
+| Cloud Run service `dsa-agent-api` | Scales 0–3, 1 vCPU / 1 GiB, public (`invoker_iam_disabled`), runs as service account `dsa-agent-run` |
+| Cloud SQL `dsa-agent-pg` | Postgres 16, pgvector 0.8.x, `db-f1-micro`, public IP with **no** authorized networks (reachable only through the IAM-checked Cloud SQL connector), daily backups |
+| Secret Manager | `dsa-agent-db-password`, `dsa-agent-jwt-secret` (both generated by Terraform), `dsa-agent-gemini-api-key` (from your `.env`) |
+| Cloud Run jobs | `dsa-agent-migrate` (`node db/migrate.js`), `dsa-agent-index` (`node core/indexer.js`) |
+| Not deployed | Redis, the ingestion worker, the code sandbox (`SANDBOX_MODE=disabled`, as on AWS) |
+
+**First deploy**
+
+```bash
+# 1. State bucket (once)
+gcloud storage buckets create gs://<state-bucket> --location=asia-south1 --uniform-bucket-level-access
+cd terraform-gcp && export GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) && terraform init
+
+# 2. Registry first, then build the image for linux/amd64 and push it
+terraform apply -var image=placeholder -target=google_artifact_registry_repository.app
+IMG=asia-south1-docker.pkg.dev/<project>/dsa-agent/app:$(git rev-parse --short HEAD)
+gcloud auth print-access-token | docker login -u oauth2accesstoken --password-stdin https://asia-south1-docker.pkg.dev
+docker buildx build --platform linux/amd64 -t $IMG --push ..
+
+# 3. Everything else (keys come from .env, never from a committed file)
+export TF_VAR_gemini_api_key="$(grep '^GEMINI_API_KEY=' ../.env | cut -d= -f2-)"
+terraform apply -var image=$IMG
+
+# 4. Schema and textbook
+gcloud run jobs execute dsa-agent-migrate --region asia-south1 --wait
+gcloud run jobs execute dsa-agent-index --region asia-south1 --args=--full --wait
+```
+
+**Redeploy a new version:** build and push a new `IMG` tag (step 2), then step 3; run the migrate job when there
+are new migrations. Always export `TF_VAR_gemini_api_key` before `terraform apply`, or Terraform removes the stored keys.
+
+**Terraform variables** ([`terraform-gcp/variables.tf`](terraform-gcp/variables.tf)): `image` (required),
+`project_id`, `region`, `db_tier`, `max_instances`, `gemini_api_key` (sensitive), `use_vertex_ai` (default `false`),
+`llm_model` (`gemini-2.5-flash`), `llm_fallback_model` (`gemini-3-flash-preview`), `llm_max_retries` (`4`),
+`embedding_model` (`gemini-embedding-001`), `vertex_location`, `vertex_embedding_location`.
+
+**Vertex AI instead of keys:** `terraform apply -var image=$IMG -var use_vertex_ai=true -var embedding_model=text-embedding-005 -var llm_model=gemini-3-flash-preview`
+gives the service account `roles/aiplatform.user` and uses no key. On this project Vertex refuses text generation
+until the billing account is upgraded to a full paid account (embeddings work).
+
+**Tear down:** `terraform destroy -var image=$IMG` (Cloud SQL has deletion protection off, so this deletes the database).
+
+### 15.2 AWS: EKS + RDS + CloudFront (Terraform + CI/CD)
 
 - **Terraform Modules ([`terraform/`](terraform/main.tf)):** Provisions `vpc`, `ecr`, `eks`, `s3`, `waf`, `cloudfront_alb` (routes `/*` -> S3 static bundle and `/api/*` -> ALB/EKS with zero CORS drift), `elasticache` (Redis), `sqs`, `signer` + KMS (provisioned, but CI does not sign images yet), `secrets`, `iam_oidc` (keyless GitHub Actions auth), and `rds_postgres` (PostgreSQL 16 `pgvector`).
 - **Kubernetes ([`k8s/`](k8s/)):** Separate API & worker deployments, HPA autoscaling, service definitions, and restrictive network policies.
 - **GitHub Actions ([`.github/workflows/`](.github/workflows/)):** Runs quality gates + evaluation checks, builds container images, scans with Trivy, pushes via OIDC to ECR, deploys to EKS, and invalidates CloudFront. One-time AWS/cluster setup (secrets, load balancer controller, deploy permissions, GitHub variables) is in [`DEPLOY.md`](DEPLOY.md).
+- **Before deploying:** [`terraform/backend.tf`](terraform/backend.tf) points at a state bucket in the original author's AWS account; create your own bucket and lock table and change it. The AWS account must allow EKS, RDS, IAM, DynamoDB and the other services (an organization SCP that denies them stops the deploy).
 
 ---
 
@@ -801,7 +935,19 @@ Evaluated across [`eval/goldenDataset.json`](eval/goldenDataset.json) (`6` curat
   - **Grounded Faithfulness:** `1.0000`
   - **Sandbox Pass Rate:** `null` (honestly omitted until `SANDBOX_MODE=docker` + `--sandbox` is enabled; pass `--judge` with a live Gemini key to blend LLM-as-a-Judge scores).
 
-### 16.2 Test & Build Results (run on 2026-12-14)
+### 16.2 Test & Build Results
+
+Latest run (2026-12-16), after the GCP deploy, key rotation, Vertex AI and stream-recovery changes:
+
+| Check | Result |
+| :--- | :--- |
+| `npm test` (unit + adversarial) | 347/347 passed |
+| `npm run lint` / `npm run build` | passed / built |
+| Live GCP check | `/health/ready` ready (pgvector 0.8.7); register/login, problem list, textbook search; streamed chat with real Gemini answers on rotated keys; broken streams (503 mid-answer) recovered to full answers; chat kept across Workspace switch, reload, and cleared on sign-out |
+| Live key check | all 4 keys answer on `gemini-2.5-flash` and `gemini-3-flash-preview`; `gemini-embedding-001` works; calls rotate #1 -> #2 -> #3 -> #4 |
+| `terraform validate` (`terraform-gcp/`) | passed |
+
+Earlier full run (2026-12-14; integration, e2e and sandbox suites were not re-run on 2026-12-16):
 
 | Check | Result |
 | :--- | :--- |
@@ -816,7 +962,7 @@ Evaluated across [`eval/goldenDataset.json`](eval/goldenDataset.json) (`6` curat
 
 | Coach, run for real (headless Chromium + real stdio MCP client, test database, Docker sandbox on, no AI key) | report shown at 375 and 1280 px, no console errors; `coach_my_attempt` returns the same report |
 
-Not covered by these runs: answer wording with a real Gemini key, and anything on real AWS.
+Not covered by these runs: anything on real AWS (the AWS setup has not been deployed).
 
 The offline retrieval scores in 16.1 come from a small corpus written to match the golden questions, so treat them as a smoke test, not a quality measure.
 
@@ -829,13 +975,20 @@ The offline retrieval scores in 16.1 come from a small corpus written to match t
 | `PORT` / `LOG_LEVEL` | `3001` / `info` | Express HTTP port and Winston log level |
 | `DATABASE_URL` | `postgresql://postgres:postgres@localhost:5432/dsa_intelligence` | PostgreSQL 16 + `pgvector` URI |
 | `VECTOR_STORE_BACKEND` | `pgvector` | Vector backend (only `pgvector` is supported) |
-| `GEMINI_API_KEY` | `""` | Comma-separated Gemini API keys for round-robin rotation |
-| `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL` | `gemini-2.5-flash` / `gemini-2.0-flash` | Primary and fallback Gemini models |
-| `GEMINI_EMBEDDING_MODEL` / `EMBEDDING_DIMENSION` | `gemini-embedding-001` / `768` | Embedding model & enforced vector dimension |
+| `GEMINI_API_KEY` | `""` | Comma-separated Gemini API keys, rotated by each key's limits (section 7.4) |
+| `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL` | `gemini-2.5-flash` / `gemini-3-flash-preview` | Primary and fallback Gemini models (attempts alternate between them) |
+| `LLM_MAX_RETRIES` | `3` (`4` in `.env.example`) | Attempts per model call; set it to at least the number of keys |
+| `GEMINI_API_VERSION` | `v1beta` | Gemini API version for key calls (`v1` does not serve preview models) |
+| `LLM_THINKING_LEVEL` | `LOW` | Gemini 3 thinking level (`MINIMAL`/`LOW`/`MEDIUM`/`HIGH`, empty = model default) |
+| `GOOGLE_GENAI_USE_VERTEXAI` / `GOOGLE_CLOUD_PROJECT` | `false` / unset | Use Vertex AI with the runtime's Google identity instead of keys (project required) |
+| `GOOGLE_CLOUD_LOCATION` / `VERTEX_EMBEDDING_LOCATION` | `global` / same as `GOOGLE_CLOUD_LOCATION` | Vertex location for generation, and for embeddings if different |
+| `EMBEDDING_PROVIDER` | `gemini` | `gemini` (keys or Vertex) or `local-hash` (offline, no AI) |
+| `GEMINI_EMBEDDING_MODEL` / `EMBEDDING_DIMENSION` | `gemini-embedding-001` / `768` | Embedding model & enforced vector dimension (`text-embedding-005` on Vertex) |
 | `RETRIEVAL_DENSE_TOP_K` / `LEXICAL_TOP_K` / `FINAL_TOP_K` | `12` / `12` / `6` | Hybrid search candidate & context budgets (`RRF k=60`) |
 | `SEMANTIC_CACHE_THRESHOLD` / `SEMANTIC_CACHE_TTL_SECONDS` | `0.94` / `600` | Cosine match threshold and semantic cache TTL |
 | `SANDBOX_MODE` / `SANDBOX_TIMEOUT_MS` | `disabled` / `5000` | Set `docker` for isolated container execution |
-| `CORS_ORIGINS` | `""` | Comma-separated browser origins allowed to call the API (set it in production, e.g. to the CloudFront URL) |
+| `CORS_ORIGINS` | `""` | Comma-separated browser origins allowed to call the API (required in production: the CloudFront URL on AWS, the Cloud Run URL on GCP) |
+| `TRUST_PROXY` | `0` | Proxies in front of the app (`1` on Cloud Run, `2` behind CloudFront + ALB), so rate limits count per user |
 | `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD_FILE` / `DB_SSL` | unset | Alternative to `DATABASE_URL` (used on Kubernetes): the password is read from a mounted file, so a rotated password is picked up without a restart |
 | `LLM_TIMEOUT_MS` / `LANGGRAPH_RECURSION_LIMIT` | `18000` / `15` | Time limit for one model call and step limit for one graph run |
 | `MCP_USER_ID` | unset | User the stdio MCP server acts as for the personal tools; unset means they refuse |
@@ -852,6 +1005,13 @@ The offline retrieval scores in 16.1 come from a small corpus written to match t
 | RAG queries return `0` shared chunks | Seed PDF hasn't been indexed yet. Run `npm run index`. |
 | Codeforces API fails offline | Outbound network required for `https://codeforces.com/api`; catalog problems remain available locally. |
 | Sandbox returns `executionStatus: 'disabled'` | Default safe policy. Set `SANDBOX_MODE=docker` on a Docker-enabled host to enable ephemeral container execution. |
+| Chat answer appears, then turns into just the source list | Fixed (section 8.4): the stream broke part-way (Gemini `503` high demand) and the rule-based answer replaced it. Now the server asks again and returns the full answer. If you still see *"stopped part-way"*, Gemini was busy on every retry; ask again. |
+| Answers are slow (15–40 s) or logs show `503 ... high demand` | `gemini-2.5-flash` is overloaded; each attempt moves to the next key and alternates to `gemini-3-flash-preview`. Making `GEMINI_MODEL=gemini-3-flash-preview` the primary (`-var llm_model=...` on GCP) avoids most of it. |
+| AI answers are only headings and sources, logs show `api_key_cooldown` on every key | All keys are rate-limited or out of daily quota. They come back on their own (per-minute: seconds; daily: within the hour); add keys to `GEMINI_API_KEY` for more headroom. |
+| Logs show `Access requires an eligible paid billing account` | Vertex AI mode on a billing account that is not fully paid. Upgrade the billing account, or use Gemini API keys (`use_vertex_ai = false`). |
+| Logs show `models/gemini-... is not found for API version v1` | Preview model called on `v1`. Keep `GEMINI_API_VERSION=v1beta`. `gemini-2.0-flash` is retired: do not use it as a fallback. |
+| GCP: `terraform apply` wants to delete `dsa-agent-gemini-api-key` | `TF_VAR_gemini_api_key` was not exported. Export it from `.env` and plan again. |
+| GCP: site returns CORS errors | Use the `https://dsa-agent-api-<project-number>.asia-south1.run.app` URL; it is the one in `CORS_ORIGINS`. |
 | Node test runner hangs after suite finishes | It should not: every suite closes its database pool and Redis client. A hang means a test left a connection open, so fix the teardown rather than adding `--test-force-exit`. |
 
 ---

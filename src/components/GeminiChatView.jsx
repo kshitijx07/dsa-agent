@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react';
 import {
   ArrowUp,
   Plus,
@@ -29,6 +29,7 @@ import {
 } from '../utils/apiClient';
 import MarkdownRenderer from './MarkdownRenderer';
 import { readChatStream } from '../utils/sseStream';
+import { chatSessions, newThreadId, mergeServerTurns, awaitingReply } from '../utils/chatSession';
 
 const NODE_LABELS = {
   semanticCache: 'Semantic Cache',
@@ -160,19 +161,30 @@ function readImageAsAttachment(file) {
   });
 }
 
+/**
+ * One chat field kept in the shared chat session (src/utils/chatSession.js) instead of this component, so it
+ * survives switching pages. Works like useState, including functional updates.
+ */
+function useChatField(userKey, field) {
+  const value = useSyncExternalStore(chatSessions.subscribe, () => chatSessions.get(userKey)[field]);
+  const setValue = useCallback((next) => chatSessions.set(userKey, field, next), [userKey, field]);
+  return [value, setValue];
+}
+
 export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPrompt = null, user = null, onOpenAuth = null }) {
-  const [threadId, setThreadId] = useState(() => `thread-${Date.now()}`);
+  const userKey = user?.id || user?.email || 'guest';
+  const [threadId, setThreadId] = useChatField(userKey, 'threadId');
   const [conversations, setConversations] = useState([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [messages, setMessages] = useState([]);
-  const [inputQuery, setInputQuery] = useState('');
+  const [messages, setMessages] = useChatField(userKey, 'messages');
+  const [inputQuery, setInputQuery] = useChatField(userKey, 'inputQuery');
   const [submittedCode, setSubmittedCode] = useState('');
   const [showCodeBox, setShowCodeBox] = useState(false);
-  const [language, setLanguage] = useState('python');
-  const [hintMode, setHintMode] = useState(false);
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [streamStage, setStreamStage] = useState('');
-  const [streamingText, setStreamingText] = useState('');
+  const [language, setLanguage] = useChatField(userKey, 'language');
+  const [hintMode, setHintMode] = useChatField(userKey, 'hintMode');
+  const [isStreaming, setIsStreaming] = useChatField(userKey, 'isStreaming');
+  const [streamStage, setStreamStage] = useChatField(userKey, 'streamStage');
+  const [streamingText, setStreamingText] = useChatField(userKey, 'streamingText');
   const [attachedImage, setAttachedImage] = useState(null);
   const [learnerMemory, setLearnerMemory] = useState(null);
   const [selectedTool, setSelectedTool] = useState('auto');
@@ -224,6 +236,36 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
     loadLearnerMemory();
   }, [loadConversations, loadLearnerMemory]);
 
+  // Coming back after a reload: the last question may have no reply here while the server finished and saved
+  // it. Fetch the thread (a few times, a reply can still be in progress) and take the server's copy if longer.
+  useEffect(() => {
+    if (!user || isStreaming || !awaitingReply(messages)) return undefined;
+    let cancelled = false;
+    let tries = 0;
+    const check = async () => {
+      tries += 1;
+      try {
+        const data = await getConversationRequest(threadId);
+        if (cancelled) return;
+        const merged = mergeServerTurns(chatSessions.get(userKey).messages, data.turns || []);
+        if (merged) {
+          setMessages(merged);
+          return;
+        }
+      } catch {
+        // thread not saved yet, or offline
+      }
+      if (!cancelled && tries < 6) timer = setTimeout(check, 5000);
+    };
+    let timer = setTimeout(check, 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // Only on opening the page / switching user: not on every message.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userKey]);
+
   useEffect(() => {
     if (initialPrompt) {
       setInputQuery(initialPrompt);
@@ -236,7 +278,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
   }, [messages, isStreaming, streamingText]);
 
   const handleNewChat = async () => {
-    const freshId = `thread-${Date.now()}`;
+    const freshId = newThreadId();
     setThreadId(freshId);
     setMessages([]);
     setExpandedSourcesIdx(null);
@@ -287,7 +329,7 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
       await deleteConversationRequest(targetId);
       setConversations((prev) => prev.filter((c) => c.id !== targetId));
       if (targetId === threadId) {
-        setThreadId(`thread-${Date.now()}`);
+        setThreadId(newThreadId());
         setMessages([]);
         setExpandedSourcesIdx(null);
       }

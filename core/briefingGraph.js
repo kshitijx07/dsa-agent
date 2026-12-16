@@ -199,7 +199,7 @@ function ruleNarrative({ state, sources, pitfalls }) {
 export function createBriefingGraph(deps = {}) {
   const callTool = deps.callTool || registryCallTool;
   const llm = deps.llm === undefined ? defaultLlmHarness : deps.llm;
-  const llmAvailable = deps.llmAvailable ?? config.geminiApiKeys.length > 0;
+  const llmAvailable = deps.llmAvailable ?? config.llmAvailable;
   const toolTimeoutMs = deps.toolTimeoutMs || 20000;
   const onEvent = typeof deps.onEvent === 'function' ? deps.onEvent : () => {};
 
