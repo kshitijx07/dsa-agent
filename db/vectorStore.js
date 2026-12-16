@@ -675,8 +675,7 @@ export class PostgresPgvectorStore {
   }
 }
 
-// pgvector is the only runtime backend. (The Pinecone adapter was removed: it ignored tenant filters and
-// could not ingest. To copy old Pinecone vectors into Postgres, use `npm run migrate:pinecone`.)
+// PostgreSQL + pgvector is the only vector store.
 export function createVectorStore() {
   return new PostgresPgvectorStore();
 }

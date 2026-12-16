@@ -7,7 +7,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-22_ESM-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
 [![LangGraph](https://img.shields.io/badge/LangGraph-9--Node_StateGraph-1C3C3C?style=flat-square)](https://langchain-ai.github.io/langgraphjs/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL_16-pgvector_0.8.6_%2B_FTS-336791?style=flat-square&logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
-[![MCP](https://img.shields.io/badge/MCP-7_Zod_Tools_%2B_In--Chat-6B4FBB?style=flat-square)](https://modelcontextprotocol.io/)
+[![MCP](https://img.shields.io/badge/MCP-12_Zod_Tools_%2B_In--Chat-6B4FBB?style=flat-square)](https://modelcontextprotocol.io/)
 [![React](https://img.shields.io/badge/React_19-Vite_6_%2B_Dual_Theme_UI-80C9CB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 [![GCP](https://img.shields.io/badge/GCP_(live)-Cloud_Run_%2B_Cloud_SQL_%2B_Secret_Manager-4285F4?style=flat-square&logo=googlecloud&logoColor=white)](./terraform-gcp)
 [![Terraform](https://img.shields.io/badge/AWS-EKS_%2B_RDS_%2B_CloudFront_%2B_WAF-FF9900?style=flat-square&logo=amazonaws&logoColor=white)](./terraform)
@@ -174,7 +174,7 @@ sandbox error) and the complexity is a labelled rough estimate; if the sandbox i
 
 | Limitation in Basic RAG Chatbots | Platform Solution |
 | :--- | :--- |
-| **Static vendor lock-in & split databases** | **PostgreSQL-first architecture** (`pgvector` + `tsvector` + relational state in one Docker service), with no second vector database to run (an old Pinecone index can be copied in once with `npm run migrate:pinecone`). |
+| **Static vendor lock-in & split databases** | **PostgreSQL-first architecture** (`pgvector` + `tsvector` + relational state in one Docker service), with no second vector database to run. |
 | **Fixed character windows break code & proofs** | **Structure-aware & AST-friendly code chunkers** (`structureChunker.js`, `codeChunker.js`) maintain headings, pages, functions, and parent-child hierarchies. |
 | **Dense-only retrieval misses exact Big-O/algo names** | **Hybrid Search + Reciprocal Rank Fusion (`k=60`)** combines cosine HNSW vectors with OR-tokenized `tsvector` lexical ranking, overlap reranking, and diversity caps. |
 | **All users share one flat index** | **Tenant & Visibility Scoping (`shared` vs. `private`):** Every query filters by `(d.visibility = 'shared' OR d.owner_user_id = $userId)`. Private notes, GitHub syncs, and past submissions stay isolated per user. |
@@ -770,7 +770,6 @@ dsa-agent/
 ├── ingestion/
 │   ├── pipeline.js                  # Orchestrates extract -> redact -> chunk -> embed -> upsert
 │   ├── worker.js                    # Background queue worker (SQS / PG SKIP LOCKED)
-│   ├── migratePineconeToPg.js       # 768-dim Pinecone -> pgvector migration script
 │   ├── chunkers/                    # structureChunker.js & codeChunker.js
 │   ├── connectors/                  # pdf, markdown, codeforces, url, github connectors + registry
 │   ├── embeddings/                  # GeminiEmbeddingProvider, LocalHash, KeyRotator + classifyKeyFailure (rotation by key limits)
@@ -954,10 +953,9 @@ Earlier full run (2026-12-14; integration, e2e and sandbox suites were not re-ru
 | `npm test` (unit + adversarial) | 322/322 passed |
 | `npm run test:integration` (isolated `dsa_intelligence_test` DB, Redis DB 15) | 40/40 passed |
 | `npm run test:e2e` | 1/1 passed |
-| `npm run test:sandbox` (real Docker, Python/JS/Java/C++) | 27/27 passed, no containers left behind |
-| `npm run lint` (syntax only) / `npm run build` | passed / built, no chunk-size warning |
-| `npm audit --omit=dev --audit-level=critical` (CI gate) | passes (0 critical; 5 high remain in `@langchain/core`, `@langchain/langgraph`, `zod` and their deps, which need major upgrades) |
-| `terraform fmt` / `validate` (Terraform 1.9.8, as in CI) | passed |
+| `npm run lint` (syntax check, 96 modules) / `npm run build` | passed / built (`1614` modules, no chunk-size warning) |
+| `npm audit --omit=dev --audit-level=critical` (CI gate) | passes (0 critical; 5 high, 7 moderate remaining in `@langchain/core`, `@langchain/langgraph`, `langsmith`, `zod`, `qs`, `semver`, `uuid`) |
+| `terraform fmt -check` / `validate` (`hashicorp/aws v5.100.0`) | passed |
 | Browser check (headless Chromium, 320–1280 px, dark and light) | no console errors, no sideways scrolling, every form field named, visible keyboard focus |
 
 | Coach, run for real (headless Chromium + real stdio MCP client, test database, Docker sandbox on, no AI key) | report shown at 375 and 1280 px, no console errors; `coach_my_attempt` returns the same report |

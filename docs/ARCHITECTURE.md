@@ -6,14 +6,14 @@
 
 | Component | Current Verified State | Disconnected / Missing Gaps | Target State |
 | :--- | :--- | :--- | :--- |
-| **Vector & Relational Storage** | Pinecone (`@pinecone-database/pinecone` `^5.0.2`, index `kshitij`, 768-dim, 227 chunks). No relational database. | No local DB via Docker Compose; mandatory external Pinecone account; no lexical search, parent-child links, sync state, or job queue persistence. | **PostgreSQL 16 + `pgvector`** (`hnsw` cosine index + `tsvector` GIN full-text search + JSONB) via `VectorStore` interface; `PostgresPgvectorStore` default, `PineconeVectorStore` optional adapter + migration tool. |
+| **Vector & Relational Storage** | External vector store only; no relational database. | No local DB via Docker Compose; external vector-database account required; no lexical search, parent-child links, sync state, or job queue persistence. | **PostgreSQL 16 + `pgvector`** (`hnsw` cosine index + `tsvector` GIN full-text search + JSONB) via `PostgresPgvectorStore` as the single unified store. |
 | **RAG Ingestion Pipeline** | `core/indexer.js` uses `PDFLoader` on `docs/dsa.pdf` with fixed `RecursiveCharacterTextSplitter(1000, 200)` and `piiRedactor.js`. | No connector abstraction; no incremental hashing/sync; no structure-aware or code-aware chunking; no parent-child context expansion; no Codeforces/external problem adapter; no job queue. | Modular `ingestion/` pipeline with `SourceConnector`s (PDF, Markdown, Codeforces API, authorized URL), structure/code-aware chunkers, parent-child relations, SHA-256 content-hash idempotency, dimension-verified `EmbeddingProvider`, and SQS / PostgreSQL job queue. |
 | **LangGraph Orchestration** | `core/multiAgentGraph.js` compiles a 4-node `StateGraph` (`supervisor`, `retriever`, `codeAnalyzer`, `synthesizer`), `MAX_TOKEN_BUDGET=8000`, `recursionLimit=15`, 4-key Gemini rotation. | `addEdge("retriever", "codeAnalyzer")` forces `codeAnalyzer` even on `RETRIEVE`-only routes; no planning, problem-solving, or validation nodes; no parallel branches; no PostgreSQL checkpointer. | 7-node typed `StateGraph` (`intentClassifier`, `queryPlanner`, `retrievalAgent`, `problemSolver`, `codeAnalyzer`, `validator`, `synthesizer`), parallel retrieval+analysis branches, hint-first mode, bounded retries/timeouts, and `PgCheckpointer`. |
 | **Prompt & Context Engineering** | System prompts embedded inline in `core/multiAgentGraph.js`, `backend/server.js`, and `backend/mcp-server.js`. | Prompt duplication across 3 files; no central token-budgeted context builder; basic regex sanitizer not mounted on Express routes. | Versioned prompt templates (`prompts/templates/`), `ContextBuilder` separating system/task/untrusted data, Zod structured output schemas, citation checks, and centralized `LLMHarness` with circuit breaker. |
 | **Code Execution** | None. | Generated/submitted code is never compiled or executed. | Isolated ephemeral Docker container runner (`execution/sandboxRunner.js`) with `--network=none`, non-root user, CPU/RAM/PID/timeout/output limits, strict language allowlist (`cpp`, `java`, `python`, `javascript`), and explicit static-vs-runtime reporting. |
-| **MCP Integration** | `backend/mcp-server.js` (`stdio`) exposes 2 tools (`query_dsa_knowledge_base`, `analyze_algorithm_complexity`) with `zod` + `ALLOWED_TOOLS`. | `zod` missing from explicit `package.json`; duplicates Gemini/Pinecone calls instead of sharing services; lacks problem search, hints, code analysis, and validation tools/resources/prompts. | 7 Zod-validated tools + MCP resources and prompt templates calling shared `services/dsaService.js`, with least-privilege allowlisting, rate limits, and audit logging. |
+| **MCP Integration** | `backend/mcp-server.js` (`stdio`) exposes 2 tools (`query_dsa_knowledge_base`, `analyze_algorithm_complexity`) with `zod` + `ALLOWED_TOOLS`. | `zod` missing from explicit `package.json`; duplicates Gemini and vector-store calls instead of sharing services; lacks problem search, hints, code analysis, and validation tools/resources/prompts. | 7 Zod-validated tools + MCP resources and prompt templates calling shared `services/dsaService.js`, with least-privilege allowlisting, rate limits, and audit logging. |
 | **Backend API (`backend/server.js`)** | Express with `/api/chat`, `/api/mcp/query`, `/api/mcp/analyze`, `/api/stats`. | Uses `/api/stats` as K8s health probe; no `/api/v1/*`, no SSE streaming, no auth/rate-limiting/helmet, no `traceId` middleware, no ingestion/validation routes. | Versioned `/api/v1/*` + backward-compatible `/api/*`, SSE `/api/v1/chat/stream`, separate `/health/live` & `/health/ready`, `helmet`, rate limiter, API-key/bearer auth, trace IDs, centralized error handler. |
-| **Frontend (`src/`)** | React 19 + Vite 6 + Tailwind v4 (`GeminiChatView`, `PinterestCard`, `AgentGraphVisualizer`, `McpToolTester`, `Pinecone3DCanvas`). | Hardcoded `SAMPLE_DSA_CARDS`; no code workspace, language selector, hint-first mode, execution panel, or source citations. | Enhanced React 19 studio with Problem-Solving Workspace, language selector, progressive hints, source citations, execution results, 7-node graph visualizer, 7-tool MCP tester, and knowledge explorer. |
+| **Frontend (`src/`)** | React 19 + Vite 6 + Tailwind v4 (`GeminiChatView`, `PinterestCard`, `AgentGraphVisualizer`, `McpToolTester`). | Hardcoded `SAMPLE_DSA_CARDS`; no code workspace, language selector, hint-first mode, execution panel, or source citations. | Enhanced React 19 studio with Problem-Solving Workspace, language selector, progressive hints, source citations, execution results, 7-node graph visualizer, 7-tool MCP tester, and knowledge explorer. |
 | **Terraform & AWS Infrastructure** | `vpc`, `eks`, `ecr`, `s3`, `cloudfront_alb`, `waf`, `elasticache`, `sqs`, `secrets`, `signer`, `iam_oidc`. | `elasticache`, `sqs`, `secrets`, and `signer` are provisioned in Terraform **but disconnected** from runtime code and CI/CD; no RDS PostgreSQL module. | Added `terraform/modules/rds_postgres/` (pgvector-compatible PostgreSQL 16 + automated backups + SG); runtime optionally integrates Redis & SQS when env vars are set; CI/CD uses IAM OIDC, blocking Trivy scan, tests, evals, and migrations. |
 
 ---
@@ -49,7 +49,6 @@ flowchart TD
         Queue["Job Queue (PostgreSQL Local / AWS SQS FIFO)"]
         Gemini["Google Gemini API\n(gemini-2.5-flash + gemini-embedding-001)"]
         CFAPI["Codeforces Public API\n(Authorized Problem Metadata)"]
-        Pinecone[("Old Pinecone index (one-time copy source)")]
     end
 
     Web --> WAF
@@ -70,7 +69,6 @@ flowchart TD
     Worker --> CFAPI
     Worker --> Gemini
     Worker --> PG
-    Pinecone -. npm run migrate:pinecone .-> Worker
 ```
 
 ---
@@ -226,7 +224,7 @@ Executed via `npm run eval -- --offline` against [`eval/goldenDataset.json`](../
   - Live PostgreSQL (`pgvector/pgvector:pg16` via `docker compose up` or AWS RDS PostgreSQL 16) for `npm run migrate`, `PgCheckpointer` persistence, and `PostgresPgvectorStore`.
   - `GEMINI_API_KEY` for live Gemini 2.5 Flash reasoning and `gemini-embedding-001` 768-dim embeddings.
   - Docker daemon + `SANDBOX_MODE=docker` for isolated runtime code execution.
-  - Optional `REDIS_URL`, `SQS_QUEUE_URL`, `PINECONE_API_KEY`, and `OPENAI_COMPATIBLE_*`.
+  - Optional `REDIS_URL`, `SQS_QUEUE_URL`, and `OPENAI_COMPATIBLE_*`.
 
 ### Live PostgreSQL + `pgvector` Evaluation Report (Measured)
 Executed via `node eval/runEval.js --live` against live PostgreSQL 16 (`pgvector` HNSW cosine + `tsvector` GIN + `gemini-embedding-001` 768-dim over 211 chunks ingested from `./docs/dsa.pdf`):

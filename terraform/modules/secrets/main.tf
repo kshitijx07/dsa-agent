@@ -6,13 +6,11 @@ resource "aws_secretsmanager_secret" "api_keys" {
 resource "aws_secretsmanager_secret_version" "api_keys_val" {
   secret_id = aws_secretsmanager_secret.api_keys.id
   secret_string = jsonencode({
-    DATABASE_URL        = "REPLACE_VIA_CONSOLE_OR_CI"
-    JWT_SECRET          = "REPLACE_WITH_STRONG_RANDOM_SECRET"
-    GEMINI_API_KEY      = "REPLACE_VIA_CONSOLE_OR_CI"
-    REDIS_URL           = "REPLACE_IF_ELASTICACHE_ENABLED"
-    SQS_QUEUE_URL       = "REPLACE_IF_SQS_ENABLED"
-    PINECONE_API_KEY    = ""
-    PINECONE_INDEX_NAME = "kshitij"
+    DATABASE_URL   = "REPLACE_VIA_CONSOLE_OR_CI"
+    JWT_SECRET     = "REPLACE_WITH_STRONG_RANDOM_SECRET"
+    GEMINI_API_KEY = "REPLACE_VIA_CONSOLE_OR_CI"
+    REDIS_URL      = "REPLACE_IF_ELASTICACHE_ENABLED"
+    SQS_QUEUE_URL  = "REPLACE_IF_SQS_ENABLED"
   })
 
   lifecycle {

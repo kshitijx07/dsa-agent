@@ -34,7 +34,7 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Outbound HTTPS (Gemini, Codeforces, SQS, optional Pinecone)
+    # Outbound HTTPS (Gemini, Codeforces, SQS)
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

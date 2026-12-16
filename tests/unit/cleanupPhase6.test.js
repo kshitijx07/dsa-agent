@@ -3,17 +3,30 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-describe('Fix 6.1: the broken Pinecone runtime backend is gone', () => {
-  it('VECTOR_STORE_BACKEND=pinecone is refused at start-up with a clear message', async () => {
+// The old hosted vector database is gone for good: Postgres + pgvector is the only store.
+// The name is built from two halves so this file does not match its own search.
+const OLD_VECTOR_DB = 'pine' + 'cone';
+
+describe('Fix 6.1: the old external vector database is fully removed', () => {
+  it('pgvector is the only vector store, and any other backend is refused at start-up', async () => {
     const { loadConfig } = await import('../../config/index.js');
-    assert.throws(() => loadConfig({ VECTOR_STORE_BACKEND: 'pinecone' }), /pgvector/);
+    assert.throws(() => loadConfig({ VECTOR_STORE_BACKEND: OLD_VECTOR_DB }), /pgvector/);
     assert.equal(loadConfig({}).vectorStoreBackend, 'pgvector');
+    assert.equal(Object.keys(loadConfig({})).some((k) => k.toLowerCase().includes(OLD_VECTOR_DB)), false);
   });
 
-  it('the vector store module no longer exports a Pinecone store', async () => {
-    const mod = await import('../../db/vectorStore.js');
-    assert.equal(mod.PineconeVectorStore, undefined);
-    assert.doesNotMatch(readFileSync(new URL('../../db/vectorStore.js', import.meta.url), 'utf8'), /@pinecone-database/);
+  it('no file in the repository mentions it (code, config, docs, infra, lockfile)', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const root = new URL('../../', import.meta.url);
+    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
+    const hits = [];
+    for (const f of files) {
+      if (/\.(png|jpg|jpeg|gif|ico|pdf|woff2?)$/i.test(f)) continue;
+      let text;
+      try { text = readFileSync(new URL(f, root), 'utf8'); } catch { continue; } // deleted but not yet committed
+      if (text.toLowerCase().includes(OLD_VECTOR_DB) || f.toLowerCase().includes(OLD_VECTOR_DB)) hits.push(f);
+    }
+    assert.deepEqual(hits, []);
   });
 });
 
@@ -39,7 +52,7 @@ describe('Fix 6.2: PDFs are read with pdf-parse directly (no @langchain/communit
 
   it('unused packages are no longer dependencies', () => {
     const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-    for (const name of ['@langchain/pinecone', '@langchain/textsplitters', '@langchain/community']) {
+    for (const name of [`@langchain/${OLD_VECTOR_DB}`, `@${OLD_VECTOR_DB}-database/${OLD_VECTOR_DB}`, '@langchain/textsplitters', '@langchain/community']) {
       assert.equal(pkg.dependencies[name], undefined, `${name} removed`);
     }
   });
@@ -169,7 +182,7 @@ describe('Fix 6.5: README claims match the code', () => {
   });
 
   it('removed or false claims stay gone', async () => {
-    assert.doesNotMatch(readme, /`pinecone` optional|Pinecone adapter|0` circular imports|--test-force-exit \.\.\.` so|dsa_audit_test|reports\//);
+    assert.doesNotMatch(readme, /0` circular imports|--test-force-exit \.\.\.` so|dsa_audit_test|reports\//);
     const mcpTools = (await import('../../core/toolRegistry.js')).TOOL_REGISTRY.length; // the one list of tools
     assert.match(readme, new RegExp(`\\*\\*${mcpTools} Zod-validated tools\\*\\*`), `README tool count matches the ${mcpTools} tools in the registry`);
   });

@@ -36,9 +36,7 @@ this step never gets overwritten.
      "JWT_SECRET": "<output of: openssl rand -base64 48>",
      "GEMINI_API_KEY": "<key>",
      "REDIS_URL": "rediss://:<redis auth token>@<terraform output redis_endpoint>:6379",
-     "SQS_QUEUE_URL": "<terraform output sqs_queue_url>",
-     "PINECONE_API_KEY": "",
-     "PINECONE_INDEX_NAME": ""
+     "SQS_QUEUE_URL": "<terraform output sqs_queue_url>"
    }
    ```
 

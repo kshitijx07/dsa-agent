@@ -33,14 +33,10 @@ const ConfigSchema = z.object({
   vectorStoreBackend: z
     .enum(['pgvector'], {
       errorMap: () => ({
-        message: 'VECTOR_STORE_BACKEND must be "pgvector" (the Pinecone backend was removed; copy old data with npm run migrate:pinecone)',
+        message: 'VECTOR_STORE_BACKEND must be "pgvector" (PostgreSQL + pgvector is the only supported vector store)',
       }),
     })
     .default('pgvector'),
-
-  // Only used by the one-time copy script ingestion/migratePineconeToPg.js
-  pineconeApiKey: z.string().optional().default(''),
-  pineconeIndexName: z.string().default('kshitij'),
 
   // LLM Provider Configuration
   llmProvider: z.enum(['gemini', 'openai-compatible']).default('gemini'),
@@ -143,9 +139,6 @@ export function loadConfig(env = process.env) {
     dbPasswordFile: env.DB_PASSWORD_FILE,
     dbSsl: env.DB_SSL,
     vectorStoreBackend: env.VECTOR_STORE_BACKEND,
-
-    pineconeApiKey: env.PINECONE_API_KEY,
-    pineconeIndexName: env.PINECONE_INDEX_NAME,
 
     llmProvider: env.LLM_PROVIDER,
     geminiApiKeys: parseList(env.GEMINI_API_KEY),
