@@ -53,6 +53,8 @@ const ConfigSchema = z.object({
   // Gemini 3 thinking level (MINIMAL | LOW | MEDIUM | HIGH); empty = model default.
   llmThinkingLevel: z.enum(['', 'MINIMAL', 'LOW', 'MEDIUM', 'HIGH']).default('LOW'),
   geminiModel: z.string().default('gemini-2.5-flash'),
+  geminiProModel: z.string().default('gemini-2.5-flash'),
+  geminiEliteModel: z.string().default('gemini-2.5-pro'),
   geminiFallbackModel: z.string().default('gemini-3-flash-preview'),
   llmTimeoutMs: z.coerce.number().int().positive().default(18000),
   llmMaxRetries: z.coerce.number().int().min(1).max(6).default(3),
@@ -110,10 +112,24 @@ const ConfigSchema = z.object({
   apiAuthRequired: z.boolean().default(false),
   apiAuthKeys: z.array(z.string()).default([]),
   rateLimitWindowMs: z.coerce.number().int().positive().default(60000),
-  rateLimitMaxRequests: z.coerce.number().int().positive().default(60),
+  rateLimitMaxRequests: z.coerce.number().int().positive().default(300),
   requestBodyLimit: z.string().default('4mb'),
   semanticCacheSimilarityThreshold: z.coerce.number().min(0.5).max(1).default(0.94),
   semanticCacheTtlSeconds: z.coerce.number().int().positive().default(600),
+
+  // Subscription Billing (Demo sandbox, Razorpay Virtual Sandbox, Razorpay live, or Stripe adapter)
+  billingMode: z.enum(['demo', 'razorpay_sandbox', 'razorpay', 'stripe']).default('demo'),
+  razorpayApiBase: z.string().default('https://razorpay-mock-api.mock.beeceptor.com'),
+  razorpayKeyId: z.string().optional().default(''),
+  razorpayKeySecret: z.string().optional().default(''),
+  razorpayWebhookSecret: z.string().optional().default(''),
+  stripeSecretKey: z.string().optional().default(''),
+  stripeWebhookSecret: z.string().optional().default(''),
+  stripePriceProMonthly: z.string().optional().default(''),
+  stripePriceProAnnual: z.string().optional().default(''),
+  stripePriceEliteMonthly: z.string().optional().default(''),
+  stripePriceEliteAnnual: z.string().optional().default(''),
+  appBaseUrl: z.string().default('http://127.0.0.1:3000'),
 });
 
 function parseList(raw) {
@@ -149,6 +165,8 @@ export function loadConfig(env = process.env) {
     vertexEmbeddingLocation: env.VERTEX_EMBEDDING_LOCATION || undefined,
     llmThinkingLevel: env.LLM_THINKING_LEVEL,
     geminiModel: env.GEMINI_MODEL,
+    geminiProModel: env.GEMINI_PRO_MODEL || env.GEMINI_MODEL,
+    geminiEliteModel: env.GEMINI_ELITE_MODEL,
     geminiFallbackModel: env.GEMINI_FALLBACK_MODEL,
     llmTimeoutMs: env.LLM_TIMEOUT_MS,
     llmMaxRetries: env.LLM_MAX_RETRIES,
@@ -202,6 +220,19 @@ export function loadConfig(env = process.env) {
     requestBodyLimit: env.REQUEST_BODY_LIMIT,
     semanticCacheSimilarityThreshold: env.SEMANTIC_CACHE_THRESHOLD,
     semanticCacheTtlSeconds: env.SEMANTIC_CACHE_TTL_SECONDS,
+
+    billingMode: env.BILLING_MODE,
+    razorpayApiBase: env.RAZORPAY_API_BASE || undefined,
+    razorpayKeyId: env.RAZORPAY_KEY_ID || '',
+    razorpayKeySecret: env.RAZORPAY_KEY_SECRET || '',
+    razorpayWebhookSecret: env.RAZORPAY_WEBHOOK_SECRET || '',
+    stripeSecretKey: env.STRIPE_SECRET_KEY,
+    stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET,
+    stripePriceProMonthly: env.STRIPE_PRICE_PRO_MONTHLY,
+    stripePriceProAnnual: env.STRIPE_PRICE_PRO_ANNUAL,
+    stripePriceEliteMonthly: env.STRIPE_PRICE_ELITE_MONTHLY,
+    stripePriceEliteAnnual: env.STRIPE_PRICE_ELITE_ANNUAL,
+    appBaseUrl: env.APP_BASE_URL,
   });
 
   if (parsed.nodeEnv === 'production') {

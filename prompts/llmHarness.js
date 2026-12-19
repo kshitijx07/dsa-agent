@@ -98,11 +98,30 @@ export class LLMHarness {
     this.rotator = new KeyRotator(opts.apiKeys || credentialKeys());
     this.primaryModel = opts.primaryModel || config.geminiModel;
     this.fallbackModel = opts.fallbackModel || config.geminiFallbackModel;
+    this.thinkingLevel = opts.thinkingLevel ?? config.llmThinkingLevel;
     this.timeoutMs = opts.timeoutMs || config.llmTimeoutMs;
     this.clientFactory = opts.clientFactory || ((apiKey) => createGenAiClient(apiKey));
     this.maxRetries = opts.maxRetries || config.llmMaxRetries;
-    this.breaker = new CircuitBreaker({ failureThreshold: 6, resetTimeoutMs: 25000 });
-    this.usageTotals = { calls: 0, tokens: 0, failures: 0 };
+    this.breaker = opts.breaker || new CircuitBreaker({ failureThreshold: 6, resetTimeoutMs: 25000 });
+    this.usageTotals = opts.usageTotals || { calls: 0, tokens: 0, failures: 0 };
+  }
+
+  /**
+   * Returns a lightweight tier-scoped harness sharing the same KeyRotator, CircuitBreaker,
+   * and usage counters so API key cooldowns stay unified across Free / Pro / Elite requests.
+   */
+  forTier(tierModel = {}) {
+    const view = Object.create(LLMHarness.prototype);
+    view.rotator = this.rotator;
+    view.breaker = this.breaker;
+    view.usageTotals = this.usageTotals;
+    view.timeoutMs = this.timeoutMs;
+    view.clientFactory = this.clientFactory;
+    view.maxRetries = this.maxRetries;
+    view.primaryModel = tierModel.primary || this.primaryModel;
+    view.fallbackModel = tierModel.fallback || this.fallbackModel;
+    view.thinkingLevel = tierModel.thinkingLevel ?? this.thinkingLevel;
+    return view;
   }
 
   async _callGemini({ model, contents, systemInstruction, maxOutputTokens = 1200, temperature = 0.2 }) {
@@ -120,7 +139,7 @@ export class LLMHarness {
         systemInstruction,
         maxOutputTokens,
         temperature,
-        thinkingConfig: thinkingConfigFor(model),
+        thinkingConfig: thinkingConfigFor(model, { ...config, llmThinkingLevel: this.thinkingLevel }),
       },
     });
 
@@ -268,7 +287,7 @@ export class LLMHarness {
           systemInstruction,
           maxOutputTokens,
           temperature,
-          thinkingConfig: thinkingConfigFor(model),
+          thinkingConfig: thinkingConfigFor(model, { ...config, llmThinkingLevel: this.thinkingLevel }),
         },
       }), this.timeoutMs, timedOut);
 

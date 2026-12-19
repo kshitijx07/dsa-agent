@@ -11,6 +11,12 @@ const GeminiChatView = lazy(() => import('./components/GeminiChatView'));
 const ProblemSolverWorkspace = lazy(() => import('./components/ProblemSolverWorkspace'));
 const KnowledgeExplorer = lazy(() => import('./components/KnowledgeExplorer'));
 const RevisionPack = lazy(() => import('./components/RevisionPack'));
+const DashboardHome = lazy(() => import('./components/DashboardHome'));
+const CompanyPrepHub = lazy(() => import('./components/CompanyPrepHub'));
+const LeaderboardPage = lazy(() => import('./components/LeaderboardPage'));
+const PricingPlansPage = lazy(() => import('./components/PricingPlansPage'));
+const AdminConsolePage = lazy(() => import('./components/AdminConsolePage'));
+const UpgradeModal = lazy(() => import('./components/UpgradeModal'));
 const AuthPage = lazy(() => import('./components/AuthPage'));
 const LandingPage = lazy(() => import('./components/LandingPage'));
 
@@ -66,30 +72,46 @@ const SAMPLE_DSA_CARDS = [
 ];
 
 const PATH_TO_TAB = {
-  '/': 'chat',
+  '/': 'home',
+  '/home': 'home',
+  '/dashboard': 'home',
   '/chat': 'chat',
   '/workspace': 'workspace',
+  '/prep': 'prep',
+  '/companies': 'prep',
+  '/leaderboard': 'leaderboard',
+  '/ranks': 'leaderboard',
   '/knowledge': 'feed',
   '/revision': 'revision',
+  '/plans': 'plans',
+  '/pricing': 'plans',
+  '/admin': 'admin',
   '/login': 'login',
   '/signup': 'signup',
 };
 
 const TAB_TO_PATH = {
   landing: '/',
-  chat: '/',
+  home: '/',
+  chat: '/chat',
   workspace: '/workspace',
+  prep: '/prep',
+  leaderboard: '/leaderboard',
   feed: '/knowledge',
   revision: '/revision',
+  plans: '/plans',
+  admin: '/admin',
   login: '/login',
   signup: '/signup',
 };
 
+const AUTHED_TABS = ['home', 'chat', 'workspace', 'prep', 'leaderboard', 'feed', 'revision', 'plans', 'admin'];
+
 function resolveTabFromPath(pathname, isAuthenticated = false) {
   const path = String(pathname || '/').toLowerCase();
   if (!isAuthenticated && path === '/') return 'landing';
-  if (isAuthenticated && (path === '/login' || path === '/signup')) return 'chat';
-  return PATH_TO_TAB[path] || (isAuthenticated ? 'chat' : 'landing');
+  if (isAuthenticated && (path === '/login' || path === '/signup')) return 'home';
+  return PATH_TO_TAB[path] || (isAuthenticated ? 'home' : 'landing');
 }
 
 export default function App() {
@@ -111,9 +133,9 @@ export default function App() {
       : '';
   });
   const [returnTab, setReturnTab] = useState(() => {
-    if (typeof window === 'undefined') return 'chat';
+    if (typeof window === 'undefined') return 'home';
     const reqTab = resolveTabFromPath(window.location.pathname, true);
-    return ['chat', 'workspace', 'feed', 'revision'].includes(reqTab) ? reqTab : 'chat';
+    return AUTHED_TABS.includes(reqTab) ? reqTab : 'home';
   });
   const [activeTab, setActiveTabState] = useState(() => {
     if (typeof window === 'undefined') return 'landing';
@@ -127,18 +149,38 @@ export default function App() {
   const [selectedCard, setSelectedCard] = useState(null);
   const [chatSeedPrompt, setChatSeedPrompt] = useState('');
   const [workspaceSeedCode, setWorkspaceSeedCode] = useState('');
+  const [selectedCompanySlug, setSelectedCompanySlug] = useState('google');
+  const [upgradeModalInfo, setUpgradeModalInfo] = useState(null);
+
+  const refreshSession = async () => {
+    if (!getStoredToken()) return;
+    try {
+      const r = await authFetch('/api/v1/auth/me');
+      if (r.ok) {
+        const data = await r.json();
+        if (data?.user) {
+          setUser(data.user);
+          try { localStorage.setItem('dsa_platform_user', JSON.stringify(data.user)); } catch {}
+        }
+      }
+    } catch {
+      // ignore transient errors
+    }
+  };
 
   const navigateTo = (nextTab) => {
     const authed = Boolean(user || getStoredUser());
     let finalTab = nextTab;
     if (!authed && !['landing', 'login', 'signup'].includes(nextTab)) {
-      if (['chat', 'workspace', 'feed', 'revision'].includes(nextTab)) {
+      if (AUTHED_TABS.includes(nextTab)) {
         setReturnTab(nextTab);
       }
       setAuthNotice('Sign in or create an account to access DSA Studio.');
       finalTab = 'login';
     } else if (nextTab === 'landing' && authed) {
-      finalTab = 'chat';
+      finalTab = 'home';
+    } else if (nextTab === 'admin' && user?.role !== 'admin') {
+      finalTab = 'home';
     } else if (nextTab !== 'login' && nextTab !== 'signup') {
       setAuthNotice('');
     }
@@ -257,7 +299,7 @@ export default function App() {
                 onAuthSuccess={(session) => {
                   setUser(session.user);
                   setAuthNotice('');
-                  const next = returnTab && !['login', 'signup', 'landing'].includes(returnTab) ? returnTab : 'chat';
+                  const next = returnTab && !['login', 'signup', 'landing'].includes(returnTab) ? returnTab : 'home';
                   setActiveTabState(next);
                   if (typeof window !== 'undefined') {
                     window.history.pushState({ tab: next }, '', TAB_TO_PATH[next] || '/');
@@ -279,12 +321,20 @@ export default function App() {
             )
           ) : (
             <>
+              {activeTab === 'home' && (
+                <DashboardHome
+                  user={user}
+                  onNavigate={navigateTo}
+                  onSelectCompany={(slug) => setSelectedCompanySlug(slug)}
+                />
+              )}
               {activeTab === 'chat' && (
                 <GeminiChatView
                   initialPrompt={chatSeedPrompt}
                   onConsumeInitialPrompt={() => setChatSeedPrompt('')}
                   user={user}
                   onOpenAuth={openAuth}
+                  onUpgradeRequired={setUpgradeModalInfo}
                 />
               )}
               {activeTab === 'workspace' && (
@@ -293,6 +343,31 @@ export default function App() {
                   user={user}
                   onOpenAuth={openAuth}
                 />
+              )}
+              {activeTab === 'prep' && (
+                <CompanyPrepHub
+                  user={user}
+                  initialCompanySlug={selectedCompanySlug}
+                  onOpenProblemInWorkspace={() => navigateTo('workspace')}
+                  onUpgradeRequired={setUpgradeModalInfo}
+                  onGoToPlans={() => navigateTo('plans')}
+                />
+              )}
+              {activeTab === 'leaderboard' && (
+                <LeaderboardPage
+                  user={user}
+                  onUserUpdated={(updated) => setUser(updated)}
+                  onUpgradeRequired={setUpgradeModalInfo}
+                />
+              )}
+              {activeTab === 'plans' && (
+                <PricingPlansPage
+                  user={user}
+                  onSessionRefreshed={refreshSession}
+                />
+              )}
+              {activeTab === 'admin' && user?.role === 'admin' && (
+                <AdminConsolePage />
               )}
               {activeTab === 'revision' && <RevisionPack user={user} onOpenAuth={openAuth} />}
               {activeTab === 'feed' && (
@@ -311,6 +386,15 @@ export default function App() {
         </ErrorBoundary>
       </main>
 
+      {upgradeModalInfo && (
+        <Suspense fallback={null}>
+          <UpgradeModal
+            info={upgradeModalInfo}
+            onClose={() => setUpgradeModalInfo(null)}
+            onGoToPlans={() => navigateTo('plans')}
+          />
+        </Suspense>
+      )}
       {selectedCard && (
         <div
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"

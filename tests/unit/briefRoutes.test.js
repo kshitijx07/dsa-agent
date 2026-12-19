@@ -33,7 +33,7 @@ const fakeService = {
 
 // AUTH_MODE=optional lets anonymous callers reach the API; with AUTH_MODE=required every route needs a login.
 async function withServer(fn, authMode = 'optional') {
-  const server = createApp(fakeService, { authService: memoryAuth, authMode }).listen(0);
+  const server = createApp(fakeService, { authService: memoryAuth, authMode, skipQuotas: true }).listen(0);
   await new Promise((r) => server.once('listening', r));
   try {
     return await fn(`http://127.0.0.1:${server.address().port}`);

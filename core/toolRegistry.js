@@ -329,6 +329,54 @@ const TOOLS = [
     output: z.object({ topics: z.array(z.any()) }),
     run: (_a, ctx) => ctx.service.buildRevisionPack({ userId: ctx.userId, traceId: ctx.traceId }),
   },
+  {
+    name: 'advise_company_prep',
+    personal: true,
+    description:
+      'Run the Company Preparation Guide Agent for a target company (google, amazon, meta, microsoft, apple, atlassian, uber, stripe) using YOUR weak topics, past solutions, and textbook context. Depth scales with your subscription tier.',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        companySlug: { type: 'string', description: 'Company slug (e.g. google, amazon, meta, microsoft, apple, atlassian, uber, stripe)' },
+        goal: { type: 'string', description: 'Optional preparation goal or interview date focus' },
+        daysAvailable: { type: 'number', description: 'Days until interview (1-30, default 7)' },
+      },
+      required: ['companySlug'],
+    },
+    input: z.object({
+      companySlug: z.string().min(2).max(60),
+      goal: z.string().max(600).optional().default(''),
+      daysAvailable: z.number().int().min(1).max(30).optional().default(7),
+    }),
+    output: z.object({ guide: z.any(), trail: z.array(z.any()) }),
+    run: (a, ctx) =>
+      ctx.service.adviseCompanyPrep({
+        user: ctx.user || { id: ctx.userId, role: ctx.role || 'user', planTier: ctx.planTier || 'free' },
+        companySlug: a.companySlug,
+        goal: sanitizeText(a.goal),
+        daysAvailable: a.daysAvailable,
+        traceId: ctx.traceId,
+      }),
+  },
+  {
+    name: 'get_cheat_sheet',
+    description:
+      'Fetch a curated DSA pattern or company-specific cheat sheet (Markdown + complexity table) respecting the caller plan tier.',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Cheat sheet slug (e.g. arrays-two-pointers-window, binary-search-invariants)' },
+      },
+      required: ['slug'],
+    },
+    input: z.object({ slug: z.string().min(2).max(120) }),
+    output: z.object({ slug: z.string(), title: z.string(), contentMd: z.string() }),
+    run: (a, ctx) =>
+      ctx.service.getCheatSheet({
+        slug: a.slug,
+        user: ctx.user || { id: ctx.userId, role: ctx.role || 'user', planTier: ctx.planTier || 'free' },
+      }),
+  },
 ];
 
 export const TOOL_REGISTRY = Object.freeze(TOOLS.map((t) => Object.freeze(t)));
@@ -349,7 +397,7 @@ export async function callTool(name, args, ctx) {
   if (!tool) throw toolError(`Tool '${name}' is not permitted by MCP Safety Policy.`, 'FORBIDDEN_TOOL');
   const parsedArgs = tool.input.parse(args || {});
 
-  const textToInspect = [parsedArgs.query, parsedArgs.codeOrDescription, parsedArgs.code, parsedArgs.problemStatement]
+  const textToInspect = [parsedArgs.query, parsedArgs.codeOrDescription, parsedArgs.code, parsedArgs.problemStatement, parsedArgs.goal]
     .filter(Boolean)
     .join('\n');
   const guard = evaluateInputGuardrail({ query: textToInspect, submittedCode: parsedArgs.code || '' });

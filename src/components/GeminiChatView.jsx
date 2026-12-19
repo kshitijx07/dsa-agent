@@ -171,7 +171,7 @@ function useChatField(userKey, field) {
   return [value, setValue];
 }
 
-export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPrompt = null, user = null, onOpenAuth = null }) {
+export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPrompt = null, user = null, onOpenAuth = null, onUpgradeRequired = null }) {
   const userKey = user?.id || user?.email || 'guest';
   const [threadId, setThreadId] = useChatField(userKey, 'threadId');
   const [conversations, setConversations] = useState([]);
@@ -519,6 +519,9 @@ export default function GeminiChatView({ initialPrompt = '', onConsumeInitialPro
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
+        if (['QUOTA_EXCEEDED', 'MESSAGE_TOO_LARGE', 'IMAGE_TOO_LARGE', 'UPGRADE_REQUIRED'].includes(errData.code)) {
+          onUpgradeRequired?.(errData);
+        }
         throw new Error(errData.error || `Request failed (${res.status})`);
       }
 

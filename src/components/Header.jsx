@@ -12,10 +12,15 @@ export default function Header({
   onLogout,
 }) {
   const navItems = [
+    { id: 'home', label: 'Home' },
     { id: 'chat', label: 'Chat' },
     { id: 'workspace', label: 'Workspace' },
+    { id: 'prep', label: 'Prep' },
+    { id: 'leaderboard', label: 'Ranks' },
     { id: 'feed', label: 'Knowledge' },
     { id: 'revision', label: 'Revise' },
+    { id: 'plans', label: 'Plans' },
+    ...(user?.role === 'admin' ? [{ id: 'admin', label: 'Admin' }] : []),
   ];
 
   return (
@@ -53,7 +58,7 @@ export default function Header({
       <div className="w-full max-w-[1720px] mx-auto px-2.5 sm:px-5 lg:px-6 h-full flex items-center justify-between gap-2 sm:gap-3 relative z-10">
         <button
           type="button"
-          onClick={() => setActiveTab(user ? 'chat' : 'landing')}
+          onClick={() => setActiveTab(user ? 'home' : 'landing')}
           className="flex items-center gap-2 text-sm font-semibold tracking-tight text-[var(--text-primary)] hover:opacity-85 transition-opacity shrink-0"
         >
           <BrandLogo size={26} />
@@ -61,7 +66,7 @@ export default function Header({
         </button>
 
         {user && (
-          <nav className="flex items-center gap-0.5 sm:gap-1 glass-subtle p-0.5 sm:p-1 rounded-full shrink-0">
+          <nav className="flex items-center gap-0.5 sm:gap-1 glass-subtle p-0.5 sm:p-1 rounded-full overflow-x-auto max-w-[58vw] sm:max-w-none">
             {navItems.map((item) => (
               <button
                 key={item.id}
@@ -85,10 +90,18 @@ export default function Header({
               <span className="hidden min-[400px]:inline text-[var(--text-primary)] max-w-[64px] sm:max-w-[110px] truncate font-medium">
                 {user.name || user.email}
               </span>
-              {user.role === 'admin' && (
+              {user.role === 'admin' ? (
                 <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-[var(--accent-red-soft)] dark:bg-[#80C9CB] text-[var(--accent-red-ink)] dark:text-[#162122] border border-[var(--accent-red)]/30 dark:border-transparent text-[10px] font-semibold">
                   admin
                 </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('plans')}
+                  className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-[var(--primary-soft)] text-[var(--primary-link)] text-[10px] font-semibold uppercase"
+                >
+                  {user.effectivePlan || user.planTier || 'free'}
+                </button>
               )}
               {onLogout && (
                 <button

@@ -136,8 +136,8 @@ describe('Unit Tests: Core Platform Modules', () => {
     assert.equal(cb.canExecute(), false);
   });
 
-  it('MCP server exposes 7 allowed tools and validates inputs via Zod', async () => {
-    assert.equal(ALLOWED_MCP_TOOLS.length, 14); // 7 shared + 5 personal (incl. find_my_similar_mistakes, build_my_revision_pack) + coach_my_attempt + brief_me_on_problem
+  it('MCP server exposes 16 allowed tools and validates inputs via Zod', async () => {
+    assert.equal(ALLOWED_MCP_TOOLS.length, 16); // 7 shared + 6 personal (incl. find_my_similar_mistakes, build_my_revision_pack, advise_company_prep) + coach_my_attempt + brief_me_on_problem + get_cheat_sheet
     const forbidden = await invokeMcpTool('exec_shell', {});
     assert.equal(forbidden.isError, true);
     assert.ok(forbidden.content[0].text.includes('not permitted'));

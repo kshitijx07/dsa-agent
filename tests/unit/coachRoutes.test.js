@@ -27,7 +27,7 @@ const fakeService = {
 };
 
 async function withServer(fn) {
-  const server = createApp(fakeService, { authService: memoryAuth }).listen(0);
+  const server = createApp(fakeService, { authService: memoryAuth, skipQuotas: true }).listen(0);
   await new Promise((r) => server.once('listening', r));
   try {
     return await fn(`http://127.0.0.1:${server.address().port}`);

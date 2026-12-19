@@ -2,6 +2,24 @@ import rateLimit from 'express-rate-limit';
 import { BoundedMap } from '../../core/utils/boundedMap.js';
 import config from '../../config/index.js';
 import { cacheService } from '../../services/cacheService.js';
+import { getPlanConfig, resolveEffectivePlan } from '../../config/plans.js';
+
+/**
+ * Shared registry of active API rate-limit stores so upgrading/downgrading/expiring
+ * a user's subscription clears their old Redis/memory counter immediately.
+ */
+const activeStores = new Set();
+
+export async function resetRateLimitForUser(userId) {
+  if (!userId) return;
+  const key = `user:${userId}`;
+  await Promise.all([...activeStores].map((store) => store.resetKey(key)));
+}
+
+export function rateLimitMaxForUser(user) {
+  const effectivePlan = resolveEffectivePlan(user);
+  return getPlanConfig(effectivePlan).limits.rateLimitPerMinute || config.rateLimitMaxRequests;
+}
 
 /**
  * Redis-backed express-rate-limit store with graceful fallback to in-memory counters
@@ -81,17 +99,29 @@ export class HybridRedisRateLimitStore {
   }
 }
 
-export function createApiRateLimiter() {
+export function createApiRateLimiter(options = {}) {
+  const windowMs = options.windowMs || config.rateLimitWindowMs;
+  const store = new HybridRedisRateLimitStore(windowMs);
+  if (!options.keyPrefix) activeStores.add(store);
   return rateLimit({
-    windowMs: config.rateLimitWindowMs,
-    max: config.rateLimitMaxRequests,
+    windowMs,
+    max: options.max
+      ? options.max
+      : (req) => rateLimitMaxForUser(req.user),
     standardHeaders: true,
     legacyHeaders: false,
-    store: new HybridRedisRateLimitStore(config.rateLimitWindowMs),
-    keyGenerator: (req) => req.tenantId || req.ip || 'anonymous',
+    store,
+    keyGenerator: (req) => options.keyPrefix ? `${options.keyPrefix}:${req.ip || 'anon'}` : (req.tenantId || req.ip || 'anonymous'),
     handler: (req, res) => {
+      const effectivePlan = resolveEffectivePlan(req.user);
+      const limit = options.max || rateLimitMaxForUser(req.user);
+      res.setHeader('X-RateLimit-Plan', effectivePlan);
       res.status(429).json({
-        error: 'Rate limit exceeded. Please slow down and retry shortly.',
+        error: `Rate limit exceeded (${limit}/min on ${effectivePlan.toUpperCase()} plan). Please slow down and retry shortly.`,
+        code: 'RATE_LIMIT_EXCEEDED',
+        planTier: effectivePlan,
+        limit,
+        upgradeUrl: effectivePlan === 'elite' ? null : '/plans',
         traceId: req.traceId,
       });
     },

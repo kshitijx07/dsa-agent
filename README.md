@@ -7,7 +7,8 @@
 [![Node.js](https://img.shields.io/badge/Node.js-22_ESM-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
 [![LangGraph](https://img.shields.io/badge/LangGraph-9--Node_StateGraph-1C3C3C?style=flat-square)](https://langchain-ai.github.io/langgraphjs/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL_16-pgvector_0.8.6_%2B_FTS-336791?style=flat-square&logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
-[![MCP](https://img.shields.io/badge/MCP-12_Zod_Tools_%2B_In--Chat-6B4FBB?style=flat-square)](https://modelcontextprotocol.io/)
+[![MCP](https://img.shields.io/badge/MCP-16_Zod_Tools_%2B_In--Chat-6B4FBB?style=flat-square)](https://modelcontextprotocol.io/)
+[![Billing](https://img.shields.io/badge/Billing-3--Tier_Razorpay_Sandbox_%2B_Stripe-0C2451?style=flat-square)](./services/billingService.js)
 [![React](https://img.shields.io/badge/React_19-Vite_6_%2B_Dual_Theme_UI-80C9CB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 [![GCP](https://img.shields.io/badge/GCP_(live)-Cloud_Run_%2B_Cloud_SQL_%2B_Secret_Manager-4285F4?style=flat-square&logo=googlecloud&logoColor=white)](./terraform-gcp)
 [![Terraform](https://img.shields.io/badge/AWS-EKS_%2B_RDS_%2B_CloudFront_%2B_WAF-FF9900?style=flat-square&logo=amazonaws&logoColor=white)](./terraform)
@@ -30,11 +31,12 @@
    - [4.2 9-Node LangGraph Multi-Agent Orchestration](#42-9-node-langgraph-multi-agent-orchestration)
    - [4.3 End-to-End Request Wiring & Lifecycle Sequence](#43-end-to-end-request-wiring--lifecycle-sequence)
    - [4.4 Complete 17-Table PostgreSQL + pgvector ER Diagram](#44-complete-17-table-postgresql--pgvector-er-diagram)
-5. [Database Structure, Schema & Migrations Reference (001–007)](#5-database-structure-schema--migrations-reference-001007)
+5. [Database Structure, Schema & Migrations Reference (001–011)](#5-database-structure-schema--migrations-reference-001011)
    - [5.1 Knowledge Corpus & Tenant-Scoped Private RAG Tables](#51-knowledge-corpus--tenant-scoped-private-rag-tables)
    - [5.2 Conversation State, LangGraph Checkpoints & Audit Tables](#52-conversation-state-langgraph-checkpoints--audit-tables)
    - [5.3 Authentication, RBAC, Learner Memory & Semantic Cache Tables](#53-authentication-rbac-learner-memory--semantic-cache-tables)
    - [5.4 Problem Catalog & Vector Similarity Table](#54-problem-catalog--vector-similarity-table)
+   - [5.5 Subscriptions, Billing, Usage Quotas, Company Prep & Leaderboard Tables](#55-subscriptions-billing-usage-quotas-company-prep--leaderboard-tables)
 6. [Backend Wiring & Service Architecture](#6-backend-wiring--service-architecture)
    - [6.1 Express Request Middleware Chain](#61-express-request-middleware-chain)
    - [6.2 Unified Service Layer (`services/dsaService.js`)](#62-unified-service-layer-servicesdsaservicejs)
@@ -63,6 +65,7 @@
 16. [RAG Triad Evaluation & Automated Test Results](#16-rag-triad-evaluation--automated-test-results)
 17. [Environment Configuration Reference](#17-environment-configuration-reference)
 18. [Operational Troubleshooting](#18-operational-troubleshooting)
+19. [3-Tier Subscriptions, RBAC, Razorpay Sandbox, Company Prep Advisor & Leaderboard](#19-3-tier-subscriptions-rbac-razorpay-sandbox-company-prep-advisor--leaderboard)
 
 ---
 
@@ -425,19 +428,23 @@ erDiagram
 
 ---
 
-## 5. Database Structure, Schema & Migrations Reference (001–007)
+## 5. Database Structure, Schema & Migrations Reference (001–011)
 
-All schema changes run idempotently via `node db/migrate.js` (`npm run migrate`) and are tracked in **`migrations_history`**. Live database verified with PostgreSQL 16 + **`pgvector 0.8.6`**, **`17` tables**, and **`12` seeded + platform problems**.
+All schema changes run idempotently via `node db/migrate.js` (`npm run migrate`) and are tracked in **`migrations_history`**. Live local database verified with PostgreSQL 16 + **`pgvector 0.8.6`**, **`11/11` applied migrations**, **`24` tables**, **`20` seeded + platform problems**, **`8` company tracks**, **`47` company-question mappings**, and **`10` cheat sheets**.
 
 | Migration | Schema Objects Added |
 | :--- | :--- |
 | [`001_init_pgvector.sql`](db/migrations/001_init_pgvector.sql) | Enables `vector` & `pgcrypto`. Creates `sources`, `documents`, `parent_sections`, `chunks` (`vector(768)`, constraint `chk_embedding_dim_768`, HNSW index `idx_chunks_embedding_hnsw` with `m=16, ef_construction=64`, stored `tsvector` + GIN `idx_chunks_tsv_gin`), `sync_checkpoints`, `ingestion_jobs`. |
 | [`002_conversations_and_audit.sql`](db/migrations/002_conversations_and_audit.sql) | Creates `conversations`, `conversation_turns`, `langgraph_checkpoints`, `audit_logs`, `dsa_problems`, `evaluation_runs`. |
-| [`003_seed_dsa_catalog.sql`](db/migrations/003_seed_dsa_catalog.sql) | Seeds 5 core catalog problems (`two-sum`, `binary-search`, `valid-parentheses`, `maximum-subarray`, `number-of-islands`) with hints and deterministic test cases. |
-| [`004_users_auth_rbac.sql`](db/migrations/004_users_auth_rbac.sql) | Creates `users` (`LOWER(email)` unique index, `role IN ('user','admin')`), `revoked_tokens`, `idx_conversations_user_updated`, `audit_logs.user_id`, `ingestion_jobs.triggered_by`. |
-| [`005_seed_platform_problems.sql`](db/migrations/005_seed_platform_problems.sql) | Seeds 7 classic/platform problems (`trapping-rain-water`, `longest-increasing-subsequence`, `course-schedule`, `cf-1899c-yarik-and-array`, `cf-1915e-romantic-glasses`, `merge-intervals`, `coin-change`). |
-| [`006_tenant_rag_memory_cache.sql`](db/migrations/006_tenant_rag_memory_cache.sql) | Adds `documents.owner_user_id`, `documents.visibility` (`'shared' | 'private'`), index `idx_documents_visibility_owner`; creates `learner_topic_memory` (composite PK `(user_id, topic)`) and `semantic_cache` (`vector(768)` HNSW + `(scope_key, expires_at)` index). |
+| [`003_seed_dsa_catalog.sql`](db/migrations/003_seed_dsa_catalog.sql) | Seeds 5 core catalog problems (`two-sum`, `binary-search`, `valid-parentheses`, `knapsack-01`, `merge-intervals`) with hints and deterministic test cases. |
+| [`004_users_auth_rbac.sql`](db/migrations/004_users_auth_rbac.sql) | Creates `users` (`LOWER(email)` unique index, `role`), `revoked_tokens`, `idx_conversations_user_updated`, `audit_logs.user_id`, `ingestion_jobs.triggered_by`. |
+| [`005_seed_platform_problems.sql`](db/migrations/005_seed_platform_problems.sql) | Seeds 5 classic/platform problems (`maximum-subarray`, `coin-change`, `longest-increasing-subsequence`, `course-schedule`, `number-of-islands`) and enriches canonical URLs. |
+| [`006_tenant_rag_memory_cache.sql`](db/migrations/006_tenant_rag_memory_cache.sql) | Adds `documents.owner_user_id`, `documents.visibility` (`'shared' \| 'private'`), index `idx_documents_visibility_owner`; creates `learner_topic_memory` (composite PK `(user_id, topic)`) and `semantic_cache` (`vector(768)` HNSW + `(scope_key, expires_at)` index). |
 | [`007_advanced_rag_usecases.sql`](db/migrations/007_advanced_rag_usecases.sql) | Adds `dsa_problems.statement_embedding vector(768)` + HNSW index `idx_dsa_problems_embedding_hnsw` for cosine problem similarity recommendations. |
+| [`008_subscriptions_rbac_companies_leaderboard.sql`](db/migrations/008_subscriptions_rbac_companies_leaderboard.sql) | Expands `users.role` to `('user','mentor','admin')`; adds `display_handle`, `show_on_leaderboard`, `target_company_slug`, `xp_total`, `streak_days`, `longest_streak`, `last_active_date`. Creates `subscriptions`, `billing_events`, `usage_daily`, `companies`, `company_questions`, `cheat_sheets`, `user_company_progress`, `user_xp_events`. |
+| [`009_seed_companies_and_cheatsheets.sql`](db/migrations/009_seed_companies_and_cheatsheets.sql) | Seeds 8 more canonical DSA problems (`trapping-rain-water`, `lru-cache`, `rotting-oranges`, `word-break`, `sliding-window-maximum`, `meeting-rooms-ii`, `kth-largest-element`, `median-of-two-sorted-arrays`), 8 company tracks (Google, Amazon, Meta, Microsoft, Apple, Atlassian, Uber, Stripe), 47 company-question mappings, and 10 Markdown cheat sheets. |
+| [`010_razorpay_sandbox_provider.sql`](db/migrations/010_razorpay_sandbox_provider.sql) | Extends `subscriptions.provider` CHECK constraint to `('demo', 'stripe', 'razorpay_sandbox', 'razorpay', 'admin_grant')`. |
+| [`011_subscription_expiry_state.sql`](db/migrations/011_subscription_expiry_state.sql) | Extends `subscriptions.status` CHECK constraint to `('active', 'trialing', 'past_due', 'canceled', 'expired')` and adds partial index `idx_subscriptions_expiring` for fast automatic expiry sweeps. |
 
 ### 5.1 Knowledge Corpus & Tenant-Scoped Private RAG Tables
 - **`sources`**: Registered ingestion origins (`source_key`, `source_type`, `connector_type`, `uri`, `license`, `attribution`, `config`, `status`, `last_synced_at`).
@@ -457,6 +464,15 @@ All schema changes run idempotently via `node db/migrate.js` (`npm run migrate`)
 
 ### 5.4 Problem Catalog & Vector Similarity Table
 - **`dsa_problems`**: Stores curated + imported LeetCode/Codeforces problems (`problem_key`, `source_platform`, `source_url`, `difficulty`, `rating`, `topics`, `statement`, `constraints_text`, `hints`, `test_cases`, and `statement_embedding vector(768)`).
+
+### 5.5 Subscriptions, Billing, Usage Quotas, Company Prep & Leaderboard Tables
+- **`subscriptions`**: One row per user (`plan_tier`: `free | pro | elite`, `billing_cycle`: `none | monthly | annual`, `status`: `active | trialing | past_due | canceled | expired`, `provider`: `demo | stripe | razorpay_sandbox | razorpay | admin_grant`, `current_period_start`, `current_period_end`, `cancel_at_period_end`).
+- **`billing_events`**: Idempotent ledger (`event_key UNIQUE`) tracking `order_created`, `checkout_completed`, `payment_failed`, `plan_downgraded`, `plan_expired`, `canceled`, `admin_grant`, and `webhook_received`.
+- **`usage_daily`**: Atomic quota counters keyed by `(user_id, usage_date, metric)` covering `chat_messages`, `vision_images`, `coach_runs`, `brief_runs`, `sandbox_runs`, `advisor_runs`, and weekly `github_syncs`.
+- **`companies` & `company_questions`**: 8 curated interview blueprints (`interview_rounds`, `topic_weights`, `time_complexity_bar`, `min_plan`) mapped to `dsa_problems` (`round_type`, `priority`, `frequency_tier`, `company_note`).
+- **`cheat_sheets`**: 10 Markdown pattern, company-specific, and checklist sheets with `complexity_table` and `min_plan`.
+- **`user_company_progress`**: Per-user problem tracking (`todo | in_progress | solved`, `confidence`, `notes`, `solved_at`).
+- **`user_xp_events`**: Anti-farming idempotent XP ledger (`event_key UNIQUE`, `xp`, `company_slug`, `created_at`) powering all-time/monthly/weekly rankings.
 
 ---
 
@@ -606,7 +622,7 @@ the source list ("the answer appeared, then turned into citations"). Covered by
 
 ## 10. Model Context Protocol (MCP): In-Chat & Stdio IDE Integration
 
-[`backend/mcp-server.js`](backend/mcp-server.js) exposes **14 Zod-validated tools** sharing `dsaService` (`40` req/min rate limiter, guardrails, output scrubbing, and `audit_logs` persistence):
+[`backend/mcp-server.js`](backend/mcp-server.js) exposes **16 Zod-validated tools** sharing `dsaService` (`40` req/min rate limiter, guardrails, output scrubbing, and `audit_logs` persistence):
 
 1. `query_dsa_knowledge_base` — Hybrid dense + lexical search
 2. `search_dsa_problems` — Catalog filter (`q`, `difficulty`, `topic`)
@@ -622,8 +638,10 @@ the source list ("the answer appeared, then turned into citations"). Covered by
 12. `brief_me_on_problem` — the Problem Brief before you code: pattern, your library, your pitfalls and a cited solve path (textbook only without a user)
 13. `find_my_similar_mistakes` — *(personal)* your earlier attempts on other problems that went wrong the same way, with what fixed them
 14. `build_my_revision_pack` — *(personal)* flashcards for due, weak and recently missed topics from your own lessons and mistakes
+15. `advise_company_prep` — *(personal)* Company Preparation Guide Agent tailoring a roadmap, drills & cheat sheets by plan tier
+16. `get_cheat_sheet` — curated DSA pattern or company-specific Markdown cheat sheet respecting plan tier
 
-All 14 tools are defined once in [`core/toolRegistry.js`](core/toolRegistry.js); the MCP server, the app and the Coach call the same code. Personal tools act only for one user: the signed-in user in the app, or `MCP_USER_ID` for the stdio server. Without it they refuse.
+All 16 tools are defined once in [`core/toolRegistry.js`](core/toolRegistry.js); the MCP server, the app and the Coach call the same code. Personal tools act only for one user: the signed-in user in the app, or `MCP_USER_ID` for the stdio server. Without it they refuse.
 
 **Resources & Prompts:** `dsa://problems/catalog`, `dsa://architecture/overview`, `dsa_hint_first_tutor`, `dsa_code_review`.
 
@@ -698,6 +716,29 @@ Mounted under `/api/v1/*` with `/api/*` compatibility aliases (`X-Trace-Id` on e
 | `POST` | `/api/v1/ingestion/sync` | **`requireRole('admin')`** | Trigger or queue connector sync (`pdf`, `markdown`, `codeforces`, `url`, `github`). |
 | `GET` | `/api/v1/ingestion/jobs` | Optional/Req | List ingestion jobs + active connectors. |
 
+### Plans, Billing, Dashboard, Leaderboard, Company Prep & Admin
+| Method | Endpoint | Auth | Purpose |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/plans` | Public | 3-tier catalog (`free`, `pro`, `elite`), limits, model tiers, billing mode & Razorpay sandbox URL. |
+| `GET` | `/api/v1/billing/subscription` | `requireAuth` | Active subscription state (triggers lazy expiry sweep if ended), rate limit & quota summary. |
+| `POST` | `/api/v1/billing/checkout` | `requireAuth` | Starts Demo / Razorpay Sandbox (`POST /v1/customers`, `/v1/orders`, `/v1/subscriptions`) or Stripe checkout. |
+| `POST` | `/api/v1/billing/razorpay/verify` | `requireAuth` | Verifies order ownership (+ HMAC signature in live mode), captures payment or records simulated failure. |
+| `POST` | `/api/v1/billing/cancel` | `requireAuth` | Schedules end-of-period cancellation (notifies Razorpay cancel API when applicable). |
+| `GET` | `/api/v1/billing/history` | `requireAuth` | User's `billing_events` ledger history. |
+| `POST` | `/api/v1/billing/webhook/stripe` | Raw HMAC | Stripe webhook receiver mounted before `express.json`. |
+| `POST` | `/api/v1/billing/webhook/razorpay` | Raw HMAC | Razorpay webhook receiver (`x-razorpay-signature`) mounted before `express.json`. |
+| `GET` | `/api/v1/dashboard` | `requireAuth` | Aggregated journey KPIs, 14-day XP sparkline, live quota bars, topic mastery, company readiness & top-5 preview. |
+| `GET` | `/api/v1/leaderboard` | `requireAuth` | Privacy-safe global rankings (`window=all\|month\|week`, optional `company` filter gated to Pro+); hides emails & `admin`/`mentor` roles. |
+| `PATCH` | `/api/v1/leaderboard/preferences` | `requireAuth` | Update display handle, target company & opt-out toggle (staff forced hidden server-side). |
+| `GET` | `/api/v1/companies`, `/:slug` | `requireAuth` | List 8 company tracks or fetch filtered training questions, progress & linked cheat sheets. |
+| `POST` | `/api/v1/companies/:slug/progress` | `requireAuth` | Update `todo \| in_progress \| solved` status and award idempotent XP (`25`/`50`/`90`). |
+| `GET` | `/api/v1/cheat-sheets`, `/:slug`, `/:slug/download` | `requireAuth` | List/read cheat sheets or download `.md` (download gated to Pro+, company sheets to Elite+). |
+| `POST` | `/api/v1/advisor`, `/advisor/stream` | `requireAuth` + quota | Company Preparation Guide LangGraph Agent (`guard -> loadCompany -> inspectLearner -> retrieveKnowledge -> buildPlan -> writeGuide`). |
+| `GET` | `/api/v1/admin/overview`, `/users` | `requireRole('admin')` | Platform totals, plan split, separated live vs. sandbox revenue, searchable user list & expiry states. |
+| `PATCH` | `/api/v1/admin/users/:id/role` | `requireRole('admin')` | Change RBAC role (`user \| mentor \| admin`); auto-hides staff from leaderboard & blocks self-demotion. |
+| `PATCH` | `/api/v1/admin/users/:id/plan` | `requireRole('admin')` | Grant/override subscription tier (optional `expiresInSeconds` for trials) & immediately reset Redis rate limits. |
+| `POST` | `/api/v1/admin/billing/expire-sweep` | `requireRole('admin')` | Run `expireEndedSubscriptions()` on demand to downgrade ended paid subscriptions to Free. |
+
 ---
 
 ## 12. Frontend Architecture (React 19 + Dual Themes & Responsive UI)
@@ -709,7 +750,12 @@ Built under [`src/`](src/App.jsx) using **React 19, Vite 6, Tailwind CSS v4, and
 
 | View / Component | File | Responsibilities & Responsive Behavior |
 | :--- | :--- | :--- |
-| **Root Router & Theme Shell** | [`src/App.jsx`](src/App.jsx), [`src/components/Header.jsx`](src/components/Header.jsx) | URL history routing (`/`, `/workspace`, `/knowledge`, `/revision`, `/login`, `/signup`), scrollable card modal (`max-h-[90dvh]`), overlap-proof responsive header (`max-w-[1720px]`, compact `< 640px` nav + Sign in pill), and twinkling fairy-light garland. |
+| **Root Router & Theme Shell** | [`src/App.jsx`](src/App.jsx), [`src/components/Header.jsx`](src/components/Header.jsx) | URL history routing (`/`, `/chat`, `/workspace`, `/prep`, `/leaderboard`, `/knowledge`, `/revision`, `/plans`, `/admin`, `/login`, `/signup`), scrollable card modal (`max-h-[90dvh]`), responsive header (`Home · Chat · Workspace · Prep · Ranks · Knowledge · Revise · Plans`, plus `Admin` for admins only), plan badge, and twinkling fairy-light garland. |
+| **Interactive Journey Dashboard** | [`src/components/DashboardHome.jsx`](src/components/DashboardHome.jsx) | Logged-in `/` command center: clean plan pill, streak/XP/rank/solved KPI cards, 14-day XP activity sparkline, live quota bars, company readiness cards, topic mastery bars, top-5 Global Leaders preview, and quick launch tiles. |
+| **Company Prep Hub & Advisor** | [`src/components/CompanyPrepHub.jsx`](src/components/CompanyPrepHub.jsx) | 8 company selector pills, round/difficulty-filtered training questions with progress toggles, Markdown cheat-sheet viewer & `.md` download, and the **Advisor Agent** tab with tailored roadmaps, weak-topic alerts, mock drills & tool trail. |
+| **Global Leaderboard** | [`src/components/LeaderboardPage.jsx`](src/components/LeaderboardPage.jsx) | All-Time / Month / Week filters, Pro+ company-track filter, pinned user rank (`Hidden (Staff)` for admin/mentor), handle editor & opt-out toggle; emails and staff accounts never appear. |
+| **Plans, Razorpay Sandbox & Upgrade UI** | [`src/components/PricingPlansPage.jsx`](src/components/PricingPlansPage.jsx), [`src/components/UpgradeModal.jsx`](src/components/UpgradeModal.jsx) | 3-tier comparison matrix, Monthly/Annual toggle, 3-card subscription status grid (`Current Plan`, `API Speed Limit`, `Renewal / Expiry`), interactive **Razorpay Virtual Sandbox** modal (*Simulate Pay / Simulate Fail*), billing history, and reusable contextual upgrade modal triggered on `403`/`413`/`429`. |
+| **Admin Console** | [`src/components/AdminConsolePage.jsx`](src/components/AdminConsolePage.jsx) | Admin-only RBAC console: user counts, plan distribution, separated live vs. sandbox revenue, searchable user table with instant Role & Plan selectors, `Status`/`Rate Limit`/`Ends` columns, and **Run Expiry Sweep** button. |
 | **Auth Pages** | [`src/components/AuthPage.jsx`](src/components/AuthPage.jsx) | Dedicated `/login` & `/signup` pages (`100dvh` centered layout, `max-w-[400px]` -> `sm:max-w-md`) with validation, password toggle, and JWT persistence in [`src/utils/apiClient.js`](src/utils/apiClient.js). |
 | **Chat Studio & In-Chat MCP** | [`src/components/GeminiChatView.jsx`](src/components/GeminiChatView.jsx), [`src/components/MarkdownRenderer.jsx`](src/components/MarkdownRenderer.jsx) | Fixed overlay thread drawer (`w-72`) with backdrop on mobile (`< md`), persistent sidebar on `md+`, non-overlapping `shrink-0` top bar, `100dvh` viewport sizing, PNG/JPEG/WEBP attach & paste, Gemini-style **Tools** popover (7 MCP tools), SSE live node/token streaming, GFM tables, and LaTeX inline math. |
 | **Problem-Solving Workspace** | [`src/components/ProblemSolverWorkspace.jsx`](src/components/ProblemSolverWorkspace.jsx), [`src/components/LivePlatformsModal.jsx`](src/components/LivePlatformsModal.jsx) | **Adaptive Live Platforms & Results IDE:** On mobile/tablet (`< 1024px`), **Live Platforms** collapses into a compact toolbar button + bottom-sheet modal drawer (`LivePlatformsModal`); on laptop/desktop (`1024px–1535px`) it docks right (`5` cols) beneath on-demand AI Results; on ultrawide (`>= 1536px`) an idle `8/4` split shifts dynamically into a **3-column IDE** (`5/4/3`) when Hints, Editorial Slice, Analysis, Validation, or Solve outputs appear. |
@@ -736,27 +782,30 @@ dsa-agent/
 ├── package.json                     # Project scripts & ESM dependencies
 ├── vite.config.js                   # Vite 6 bundler & /api /health dev proxy
 ├── DEPLOY.md                        # One-time AWS/EKS setup for the AWS pipeline
-├── config/index.js                  # Zod-validated centralized configuration loader
+├── config/
+│   ├── index.js                     # Zod-validated centralized configuration loader
+│   └── plans.js                     # Single source of truth for Free/Pro/Elite tiers, quotas, model routing & rate limits
 ├── backend/
-│   ├── server.js                    # Express API v1, Auth/RBAC, SSE streaming, SPA fallback
-│   ├── mcp-server.js                # Stdio MCP Server (12 Zod tools + resources + prompts)
-│   └── middleware/                  # auth.js, rateLimiter.js, sanitizer.js, securityHeaders.js, trace.js
+│   ├── server.js                    # Express API v1, Auth/RBAC, raw-body webhooks, expiry sweeper, SSE streaming, SPA fallback
+│   ├── mcp-server.js                # Stdio MCP Server (16 Zod tools + resources + prompts)
+│   └── middleware/                  # auth.js, entitlements.js, rateLimiter.js, sanitizer.js, securityHeaders.js, trace.js
 ├── core/
 │   ├── indexer.js                   # Seed PDF CLI indexer
 │   ├── cliQuery.js                  # Interactive terminal CLI
 │   ├── multiAgentGraph.js           # 9-node LangGraph StateGraph (Vision, Dual-Compare, Parallel, Stream)
 │   ├── coachGraph.js                # Coach agent: test -> diagnose -> recall -> ground -> remember -> report
 │   ├── briefingGraph.js             # Problem Brief agent: guard -> recall -> plan -> report (retrieval before coding)
+│   ├── companyAdvisorGraph.js       # Company Prep Advisor agent: guard -> loadCompany -> inspectLearner -> retrieveKnowledge -> buildPlan -> writeGuide
 │   ├── grounding.js                 # Coverage gate: keeps textbook passages that name the problem's topic
 │   ├── mistakeMemory.js             # Mistake Memory + Revision Pack rules (what counts as a mistake, cards)
-│   ├── toolRegistry.js              # The 14 tools (schemas + run), shared by MCP server, app, Coach and Brief
+│   ├── toolRegistry.js              # The 16 tools (schemas + run), shared by MCP server, app, Coach, Brief and Advisor
 │   ├── pgCheckpointer.js            # Conversation ownership, turns & checkpoints in PostgreSQL
 │   └── utils/                       # genaiClient.js (Gemini key vs Vertex AI client), logger.js, piiRedactor.js, safeFetch.js, boundedMap.js
 ├── db/
 │   ├── pool.js                      # pg connection pool, transactions & health check
 │   ├── migrate.js                   # Idempotent SQL migration runner
 │   ├── vectorStore.js               # PostgresPgvectorStore (tenant SQL filters, HNSW+FTS+RRF)
-│   └── migrations/                  # 001..007 SQL migrations
+│   └── migrations/                  # 001..011 SQL migrations
 ├── docs/
 │   ├── ARCHITECTURE.md              # Design specification
 │   └── dsa.pdf                      # Seed DSA textbook corpus (211 indexed chunks)
@@ -781,22 +830,25 @@ dsa-agent/
 │   ├── schemas.js                   # Zod schemas (Intent, QueryPlan, Solver, Code, Vision, Quiz, Editorial, Judge)
 │   └── templates/index.js           # Versioned system prompt templates
 ├── services/
-│   ├── authService.js               # scrypt hashing, HS256 JWT sign/verify, revoked_tokens logout
+│   ├── authService.js               # scrypt hashing, HS256 JWT sign/verify, live plan/expiry hydration, revoked_tokens
+│   ├── billingService.js            # Demo / Razorpay Sandbox (Beeceptor) / Razorpay live / Stripe adapters + expiry sweeper
 │   ├── cacheService.js              # ioredis exact cache + pgvector/LRU Semantic Cache
-│   ├── dsaService.js                # Shared core service across REST, SSE, MCP & CLI
+│   ├── companyService.js            # Company tracks, filtered questions, progress tracking & Markdown cheat sheets
+│   ├── dsaService.js                # Shared core service across REST, SSE, MCP & CLI (plan-tiered LLM + cache isolation)
+│   ├── gamificationService.js       # Anti-farming XP ledger, streaks, Dashboard aggregator & RBAC-safe leaderboard
 │   ├── learnerMemoryService.js      # SM-2 spaced repetition + DSA bug pattern tracker
 │   ├── metricsService.js            # Counters & rolling latency snapshots
 │   ├── platformService.js           # Live Codeforces API + canonical LeetCode URL importer
 │   └── templateLibrary.js           # Multi-language DSA starter template matcher
 ├── src/
 │   ├── App.jsx
-│   ├── index.css                    # Aqua Splash Light/Dark variables + aurora & twinkle animations
-│   ├── utils/apiClient.js           # authFetch, Bearer injection, platform/notes/quiz/editorial APIs
-│   └── components/                  # Header, BrandLogo, Holiday3DScene, SnowfallOverlay, AuthPage, GeminiChatView, MarkdownRenderer, ProblemSolverWorkspace, CoachReport, LivePlatformsModal, KnowledgeExplorer, PinterestCard, ErrorBoundary
+│   ├── index.css                    # Aqua Splash Dark / Pastel Christmas Light variables + aurora & twinkle animations
+│   ├── utils/apiClient.js           # authFetch, Bearer injection, billing/dashboard/leaderboard/company/admin APIs
+│   └── components/                  # Header, BrandLogo, Holiday3DScene, SnowfallOverlay, AuthPage, DashboardHome, CompanyPrepHub, LeaderboardPage, PricingPlansPage, AdminConsolePage, UpgradeModal, GeminiChatView, MarkdownRenderer, ProblemSolverWorkspace, CoachReport, LivePlatformsModal, KnowledgeExplorer, PinterestCard, ErrorBoundary
 ├── k8s/                             # Kubernetes manifests (deployment, worker, service, hpa, network-policy)
 ├── terraform/                       # AWS VPC, EKS, ECR, S3, CloudFront/ALB, WAF, ElastiCache, SQS, RDS, Secrets, OIDC
 ├── terraform-gcp/                   # GCP (live): Cloud Run service + jobs, Cloud SQL, Secret Manager, Artifact Registry; README-GCP.md
-└── tests/                           # unit, adversarial, integration, e2e, sandbox (npm test: 347 unit + adversarial)
+└── tests/                           # unit, adversarial, integration, e2e, sandbox (npm test: 363 unit + adversarial)
 ```
 
 ---
@@ -936,7 +988,17 @@ Evaluated across [`eval/goldenDataset.json`](eval/goldenDataset.json) (`6` curat
 
 ### 16.2 Test & Build Results
 
-Latest run (2026-12-16), after the GCP deploy, key rotation, Vertex AI and stream-recovery changes:
+Latest run (2026-12-19), after 3-tier subscriptions, Razorpay Sandbox, DB-driven expiry & rate limits, Company Prep Advisor, Dashboard, Leaderboard RBAC, and PostgreSQL-only vector store cleanup:
+
+| Check | Result |
+| :--- | :--- |
+| `npm test` (unit + adversarial) | 363/363 passed (`101` suites, `0` failed, `0` skipped) |
+| `npm run lint` / `npm run build` | passed (`115` JS modules) / built (`1623` modules) |
+| `npm run migrate` (local PG16 + `pgvector 0.8.6`) | `11/11` applied (`companies=8`, `company_questions=47`, `cheat_sheets=10`, `dsa_problems=20`) |
+| Live Razorpay Sandbox & expiry lifecycle | `POST /v1/customers`, `/v1/orders`, `/v1/subscriptions` returned `200 OK`; `FREE (120/min) -> PRO (300/min) -> expired -> FREE (120/min, status=expired, event=plan_expired)` verified live |
+| Live staff RBAC check | `admin`/`mentor` rows excluded from public leaderboard SQL & UI; non-admin `/api/v1/admin/*` returns `403` |
+
+Earlier GCP run (2026-12-16), after the GCP deploy, key rotation, Vertex AI and stream-recovery changes:
 
 | Check | Result |
 | :--- | :--- |
@@ -974,7 +1036,11 @@ The offline retrieval scores in 16.1 come from a small corpus written to match t
 | `DATABASE_URL` | `postgresql://postgres:postgres@localhost:5432/dsa_intelligence` | PostgreSQL 16 + `pgvector` URI |
 | `VECTOR_STORE_BACKEND` | `pgvector` | Vector backend (only `pgvector` is supported) |
 | `GEMINI_API_KEY` | `""` | Comma-separated Gemini API keys, rotated by each key's limits (section 7.4) |
-| `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL` | `gemini-2.5-flash` / `gemini-3-flash-preview` | Primary and fallback Gemini models (attempts alternate between them) |
+| `GEMINI_MODEL` / `GEMINI_PRO_MODEL` / `GEMINI_ELITE_MODEL` / `GEMINI_FALLBACK_MODEL` | `gemini-2.5-flash` / `gemini-2.5-flash` / `gemini-2.5-pro` / `gemini-3-flash-preview` | Per-tier primary and fallback Gemini models routed via `LLMHarness.forTier()` |
+| `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX_REQUESTS` | `60000` / `300` | Window & fallback max (authenticated users use `config/plans.js`: Free `120/min`, Pro `300/min`, Elite/Staff `600/min`; auth routes stay `25/min` per IP) |
+| `BILLING_MODE` / `APP_BASE_URL` | `demo` (`razorpay_sandbox` in `.env.example`) / `http://127.0.0.1:3000` | Payment mode (`demo \| razorpay_sandbox \| razorpay \| stripe`) and checkout return URL |
+| `RAZORPAY_API_BASE` / `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET` | `https://razorpay-mock-api.mock.beeceptor.com` / unset | Allowlisted HTTPS Razorpay endpoint (Beeceptor sandbox or `https://api.razorpay.com`), key credentials & webhook HMAC secret |
+| `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` / `STRIPE_PRICE_*` | unset | Optional live Stripe Checkout & raw-body webhook HMAC adapter |
 | `LLM_MAX_RETRIES` | `3` (`4` in `.env.example`) | Attempts per model call; set it to at least the number of keys |
 | `GEMINI_API_VERSION` | `v1beta` | Gemini API version for key calls (`v1` does not serve preview models) |
 | `LLM_THINKING_LEVEL` | `LOW` | Gemini 3 thinking level (`MINIMAL`/`LOW`/`MEDIUM`/`HIGH`, empty = model default) |
@@ -1006,6 +1072,39 @@ The offline retrieval scores in 16.1 come from a small corpus written to match t
 | Chat answer appears, then turns into just the source list | Fixed (section 8.4): the stream broke part-way (Gemini `503` high demand) and the rule-based answer replaced it. Now the server asks again and returns the full answer. If you still see *"stopped part-way"*, Gemini was busy on every retry; ask again. |
 | Answers are slow (15–40 s) or logs show `503 ... high demand` | `gemini-2.5-flash` is overloaded; each attempt moves to the next key and alternates to `gemini-3-flash-preview`. Making `GEMINI_MODEL=gemini-3-flash-preview` the primary (`-var llm_model=...` on GCP) avoids most of it. |
 | AI answers are only headings and sources, logs show `api_key_cooldown` on every key | All keys are rate-limited or out of daily quota. They come back on their own (per-minute: seconds; daily: within the hour); add keys to `GEMINI_API_KEY` for more headroom. |
+
+---
+
+## 19. 3-Tier Subscriptions, RBAC, Razorpay Sandbox, Company Prep Advisor & Leaderboard
+
+### 19.1 Tier Matrix (`config/plans.js`)
+| Feature / Limit | **Free** (`$0`) | **Pro** (`$12/mo` · `$115/yr`) | **Elite** (`$29/mo` · `$278/yr`) |
+| :--- | :--- | :--- | :--- |
+| **API Rate Limit** | `120` req/min | `300` req/min | `600` req/min |
+| **AI Chats / Day** | `15` (`1,500` chars) | `150` (`8,000` chars) | `1,000` (`24,000` chars) |
+| **Vision Images / Day** | `2` (max `1 MB`) | `25` (max `3 MB`) | `100` (max `4 MB`) |
+| **AI Model Tier** | `gemini-2.5-flash` (`MINIMAL`, `900` out) | `gemini-2.5-flash` (`LOW`, `2,200` out) | `gemini-2.5-pro` (`MEDIUM`, `4,500` out) |
+| **Coach / Brief / Sandbox / Day** | `2` / `5` / `10` | `25` / `50` / `100` | `100` / `200` / `300` |
+| **Private Notes / GitHub Syncs** | `3` notes / locked | `30` notes / `5` per week | `200` notes / `25` per week |
+| **Company Tracks & Cheat Sheets** | 2 preview companies (2 Qs each), 2 sheets | 4 companies, downloadable pattern sheets | All 8 companies + company cheat sheets |
+| **Prep Advisor Agent** | `1`/day (preview summary) | `10`/day (7-day personalized plan) | `50`/day (30-day roadmap + mock drills) |
+| **Analytics & Leaderboard** | Basic streak/due + Top 50 view | Full mastery + company track filter | Full mastery + verified `elite` badge |
+
+### 19.2 Subscription State Lifecycle & Rate-Limit Sync
+- **Statuses:** `active`, `trialing`, `past_due`, `canceled`, `expired`.
+- **Automatic downgrade to Free:** When `current_period_end <= NOW()`, `resolveEffectivePlan()` immediately returns `'free'` and `billingService.expireEndedSubscriptions()` transitions the DB row to `plan_tier = 'free'`, `status = 'expired'`, logs `plan_expired` in `billing_events`, and resets Redis `rl:dsa:user:<id>` so base limits (`120/min`) apply on the very next call. Runs lazily on read, every 5 minutes in background, and on demand via `POST /api/v1/admin/billing/expire-sweep`.
+- **Instant upgrade sync:** Purchasing, upgrading, downgrading, or admin-granting a plan clears the user's Redis rate-limit bucket immediately via `resetRateLimitForUser()`.
+
+### 19.3 Razorpay Virtual Sandbox Flow (`BILLING_MODE=razorpay_sandbox`)
+- Targets the allowlisted HTTPS endpoint `https://razorpay-mock-api.mock.beeceptor.com` (official `https://api.razorpay.com` allowed for live keys; arbitrary URLs rejected to prevent SSRF).
+- `POST /api/v1/billing/checkout` calls `/v1/customers`, `/v1/orders`, and `/v1/subscriptions` using Beeceptor's exact OpenAPI schema (`notes.notes_key_1/2`, string `fail_existing: "0"`, `start_at`/`expire_by`/`addons`/`offer_id`), storing a pending `order_created` record bound to `req.user.id`.
+- The UI opens the **Razorpay Sandbox Checkout Modal** clearly marked *no real money is charged* with **Simulate Pay** and **Simulate Fail** buttons hitting `POST /api/v1/billing/razorpay/verify`.
+- Live Razorpay (`BILLING_MODE=razorpay`) enforces HMAC-SHA256 payment signatures (`orderId|paymentId`), and both Stripe & Razorpay webhooks verify raw-body HMAC signatures before `express.json`.
+
+### 19.4 RBAC & Leaderboard Privacy
+- Roles: `user` (default on public sign-up), `mentor` (elite study entitlements), `admin` (full access, bypasses quotas, `/admin` console, cannot demote self).
+- **Staff exclusion:** All leaderboard SQL queries filter `AND u.role = 'user'`; `admin`/`mentor` accounts are forced `show_on_leaderboard = FALSE` at rest, cannot opt back in via API, and never shift student ranks. Emails are never returned in leaderboard responses.
+- **Anti-farming XP:** `user_xp_events` enforces unique `event_key` per solve/coach/advisor/quiz action inside a single transaction while updating `streak_days` and `longest_streak`.
 | Logs show `Access requires an eligible paid billing account` | Vertex AI mode on a billing account that is not fully paid. Upgrade the billing account, or use Gemini API keys (`use_vertex_ai = false`). |
 | Logs show `models/gemini-... is not found for API version v1` | Preview model called on `v1`. Keep `GEMINI_API_VERSION=v1beta`. `gemini-2.0-flash` is retired: do not use it as a fallback. |
 | GCP: `terraform apply` wants to delete `dsa-agent-gemini-api-key` | `TF_VAR_gemini_api_key` was not exported. Export it from `.env` and plan again. |

@@ -19,6 +19,10 @@ import { executeInSandbox } from '../execution/sandboxRunner.js';
 import { logger } from '../core/utils/logger.js';
 import { createCoachGraph } from '../core/coachGraph.js';
 import { createBriefingGraph } from '../core/briefingGraph.js';
+import { runCompanyAdvisor } from '../core/companyAdvisorGraph.js';
+import { planForUser } from '../backend/middleware/entitlements.js';
+import { companyService } from './companyService.js';
+import { gamificationService, XP_VALUES } from './gamificationService.js';
 import { assessCoverage, topicName } from '../core/grounding.js';
 import {
   attemptOutcome,
@@ -189,11 +193,13 @@ export class DsaApplicationService {
     retrievalMode = 'hybrid',
     history = [],
     imageAttachment = null,
+    user = null,
     traceId = `trace-${Date.now()}`,
     onEvent = null,
   }) {
     const start = Date.now();
     metricsService.inc('requestsTotal');
+    const tierPlan = planForUser(user || { id: userId, role: 'user', planTier: 'free' });
     threadId = resolveThreadId(threadId, userId);
     // Check thread ownership before any cache lookup or paid model call.
     await this.checkpointer.assertThreadAccess?.({ conversationId: threadId, userId });
@@ -209,7 +215,7 @@ export class DsaApplicationService {
       !problemKey &&
       evaluateInputGuardrail({ query: question }).allowed;
     const noteCountForScope = (this.privateNotesByUser.get(userId) || []).length;
-    const semanticScopeKey = `u:${userId}:lang:${adapterLang}:hint:${Boolean(hintMode)}:rev:${Boolean(revealSolution)}:ret:${retrievalMode}:n:${noteCountForScope}`;
+    const semanticScopeKey = `u:${userId}:plan:${tierPlan.id}:lang:${adapterLang}:hint:${Boolean(hintMode)}:rev:${Boolean(revealSolution)}:ret:${retrievalMode}:n:${noteCountForScope}`;
 
     let queryVectorForCache = null;
     if (cacheEligible) {
@@ -256,8 +262,11 @@ export class DsaApplicationService {
       topK: 3,
     });
 
+    const tieredLlm = typeof this.llmHarness?.forTier === 'function'
+      ? this.llmHarness.forTier(tierPlan.model)
+      : this.llmHarness;
     const swarm = createMultiAgentSwarm({
-      llmHarness: this.llmHarness,
+      llmHarness: tieredLlm,
       vectorStore: this.vectorStore,
       embeddingProvider: this.embeddingProvider,
       checkpointer: this.checkpointer,
@@ -357,6 +366,8 @@ export class DsaApplicationService {
     const responsePayload = {
       traceId,
       threadId,
+      planTier: tierPlan.id,
+      modelLabel: tierPlan.model.label,
       answer: result.finalAnswer,
       intent: result.intentClassification?.intent || 'CONCEPTUAL_DSA',
       nextRoute: result.intentClassification?.intent || 'CONCEPTUAL_DSA',
@@ -1757,6 +1768,37 @@ export class DsaApplicationService {
 
   async getConversationDetail({ conversationId, userId, role = 'user', limit = 30 }) {
     return this.checkpointer.getConversationWithTurns({ conversationId, userId, role, limit });
+  }
+
+  async adviseCompanyPrep({ user, companySlug, goal = '', daysAvailable = 7, traceId = `adv-${Date.now()}`, onEvent = null }) {
+    const out = await runCompanyAdvisor({
+      user,
+      companySlug,
+      goal,
+      daysAvailable,
+      traceId,
+      onEvent,
+      deps: {
+        llmHarness: this.llmHarness,
+        companyService,
+        service: this,
+      },
+    });
+    if (user?.id && !out?.guide?.blocked) {
+      const today = new Date().toISOString().slice(0, 10);
+      await gamificationService.awardXp({
+        userId: user.id,
+        eventKey: `advisor:${user.id}:${companySlug}:${today}`,
+        eventType: 'advisor_completed',
+        xp: XP_VALUES.advisor_completed,
+        companySlug,
+      });
+    }
+    return out;
+  }
+
+  async getCheatSheet({ slug, user, requireDownload = false }) {
+    return companyService.getCheatSheet({ slug, user, requireDownload });
   }
 
   async listIngestionJobs(limit = 20) {

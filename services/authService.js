@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import config from '../config/index.js';
 import { query as pgQuery } from '../db/pool.js';
 import { logger } from '../core/utils/logger.js';
+import { resolveEffectivePlan, getPlanConfig } from '../config/plans.js';
 
 const scryptAsync = promisify(crypto.scrypt);
 const memoryRevokedJtis = new Map(); // jti -> expiresAtMs
@@ -110,9 +111,17 @@ export function verifyJwtSignatureAndClaims(token, secret = config.jwtSecret) {
 export class PostgresUserRepository {
   async findByEmail(email) {
     const res = await pgQuery(
-      `SELECT id, email, name, password_hash, role, is_active, last_login_at, created_at
-       FROM users
-       WHERE LOWER(email) = LOWER($1)
+      `SELECT u.id, u.email, u.name, u.password_hash, u.role, u.is_active, u.last_login_at, u.created_at,
+              u.display_handle, u.show_on_leaderboard, u.target_company_slug,
+              u.xp_total, u.streak_days, u.longest_streak,
+              COALESCE(s.plan_tier, 'free') AS plan_tier,
+              COALESCE(s.status, 'active') AS plan_status,
+              COALESCE(s.billing_cycle, 'none') AS billing_cycle,
+              s.current_period_end,
+              s.cancel_at_period_end
+       FROM users u
+       LEFT JOIN subscriptions s ON s.user_id = u.id
+       WHERE LOWER(u.email) = LOWER($1)
        LIMIT 1`,
       [email]
     );
@@ -121,9 +130,17 @@ export class PostgresUserRepository {
 
   async findById(id) {
     const res = await pgQuery(
-      `SELECT id, email, name, role, is_active, last_login_at, created_at
-       FROM users
-       WHERE id = $1
+      `SELECT u.id, u.email, u.name, u.role, u.is_active, u.last_login_at, u.created_at,
+              u.display_handle, u.show_on_leaderboard, u.target_company_slug,
+              u.xp_total, u.streak_days, u.longest_streak,
+              COALESCE(s.plan_tier, 'free') AS plan_tier,
+              COALESCE(s.status, 'active') AS plan_status,
+              COALESCE(s.billing_cycle, 'none') AS billing_cycle,
+              s.current_period_end,
+              s.cancel_at_period_end
+       FROM users u
+       LEFT JOIN subscriptions s ON s.user_id = u.id
+       WHERE u.id = $1
        LIMIT 1`,
       [id]
     );
@@ -184,11 +201,37 @@ export class AuthService {
 
   sanitizeUser(row) {
     if (!row) return null;
+    const role = row.role || 'user';
+    const rawPlan = row.plan_tier || 'free';
+    const rawStatus = row.plan_status || 'active';
+    const currentPeriodEnd = row.current_period_end || null;
+    const effectivePlan = resolveEffectivePlan({
+      role,
+      planTier: rawPlan,
+      planStatus: rawStatus,
+      currentPeriodEnd,
+    });
+    const isExpired = rawPlan !== 'free' && currentPeriodEnd && new Date(currentPeriodEnd).getTime() <= Date.now();
+    const planStatus = isExpired ? 'expired' : rawStatus;
+    const planLimits = getPlanConfig(effectivePlan).limits;
     return {
       id: row.id,
       email: row.email,
       name: row.name,
-      role: row.role,
+      role,
+      planTier: isExpired ? 'free' : rawPlan,
+      planStatus,
+      effectivePlan,
+      rateLimitPerMinute: planLimits.rateLimitPerMinute,
+      billingCycle: isExpired ? 'none' : (row.billing_cycle || 'none'),
+      currentPeriodEnd: isExpired ? null : currentPeriodEnd,
+      cancelAtPeriodEnd: isExpired ? false : Boolean(row.cancel_at_period_end),
+      displayHandle: row.display_handle || row.name || null,
+      showOnLeaderboard: row.show_on_leaderboard !== false,
+      targetCompanySlug: row.target_company_slug || null,
+      xpTotal: Number(row.xp_total || 0),
+      streakDays: Number(row.streak_days || 0),
+      longestStreak: Number(row.longest_streak || 0),
       isActive: row.is_active !== false,
       lastLoginAt: row.last_login_at || null,
       createdAt: row.created_at || null,
@@ -265,12 +308,36 @@ export class AuthService {
     if (!record || record.is_active === false) {
       throw Object.assign(new Error('Account is disabled or no longer exists.'), { statusCode: 401 });
     }
+    const rawPlan = record.plan_tier || 'free';
+    const rawStatus = record.plan_status || 'active';
+    const currentPeriodEnd = record.current_period_end || null;
+    const isExpired = rawPlan !== 'free' && currentPeriodEnd && new Date(currentPeriodEnd).getTime() <= Date.now();
+    const effectivePlan = resolveEffectivePlan({
+      role: record.role || 'user',
+      planTier: rawPlan,
+      planStatus: rawStatus,
+      currentPeriodEnd,
+    });
+    const planLimits = getPlanConfig(effectivePlan).limits;
     return {
       user: {
         id: record.id,
         email: record.email,
         name: record.name,
         role: record.role || 'user',
+        planTier: isExpired ? 'free' : rawPlan,
+        planStatus: isExpired ? 'expired' : rawStatus,
+        effectivePlan,
+        rateLimitPerMinute: planLimits.rateLimitPerMinute,
+        billingCycle: isExpired ? 'none' : (record.billing_cycle || 'none'),
+        currentPeriodEnd: isExpired ? null : currentPeriodEnd,
+        cancelAtPeriodEnd: isExpired ? false : Boolean(record.cancel_at_period_end),
+        displayHandle: record.display_handle || record.name || null,
+        showOnLeaderboard: record.show_on_leaderboard !== false,
+        targetCompanySlug: record.target_company_slug || null,
+        xpTotal: Number(record.xp_total || 0),
+        streakDays: Number(record.streak_days || 0),
+        longestStreak: Number(record.longest_streak || 0),
       },
       claims,
     };

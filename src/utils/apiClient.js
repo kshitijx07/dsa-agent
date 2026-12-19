@@ -241,3 +241,127 @@ export async function sliceEditorialRequest({ problemKey, code, language, editor
 export async function getRevisionPackRequest() {
   return apiJson('/api/v1/revision-pack');
 }
+
+// --- Plans, Billing, Dashboard, Leaderboard, Company Prep & Admin APIs ---
+export async function getPlansRequest() {
+  return apiJson('/api/v1/plans');
+}
+
+export async function getSubscriptionRequest() {
+  return apiJson('/api/v1/billing/subscription');
+}
+
+export async function checkoutPlanRequest({ planTier, billingCycle = 'monthly', idempotencyKey = '' }) {
+  return apiJson('/api/v1/billing/checkout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ planTier, billingCycle, idempotencyKey }),
+  });
+}
+
+export async function verifyRazorpayPaymentRequest({ orderId, paymentId = '', signature = '', simulateResult = 'success' }) {
+  return apiJson('/api/v1/billing/razorpay/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderId, paymentId, signature, simulateResult }),
+  });
+}
+
+export async function cancelSubscriptionRequest() {
+  return apiJson('/api/v1/billing/cancel', { method: 'POST' });
+}
+
+export async function getBillingHistoryRequest() {
+  return apiJson('/api/v1/billing/history');
+}
+
+export async function getDashboardRequest() {
+  return apiJson('/api/v1/dashboard');
+}
+
+export async function getLeaderboardRequest({ window = 'all', company = '', limit = 50 } = {}) {
+  const params = new URLSearchParams({ window, limit: String(limit) });
+  if (company) params.set('company', company);
+  return apiJson(`/api/v1/leaderboard?${params.toString()}`);
+}
+
+export async function updateLeaderboardPrefsRequest(payload) {
+  return apiJson('/api/v1/leaderboard/preferences', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function listCompaniesRequest() {
+  return apiJson('/api/v1/companies');
+}
+
+export async function getCompanyDetailRequest(slug, { round = '', difficulty = '' } = {}) {
+  const params = new URLSearchParams();
+  if (round) params.set('round', round);
+  if (difficulty) params.set('difficulty', difficulty);
+  const qs = params.toString();
+  return apiJson(`/api/v1/companies/${encodeURIComponent(slug)}${qs ? `?${qs}` : ''}`);
+}
+
+export async function updateCompanyProgressRequest(slug, payload) {
+  return apiJson(`/api/v1/companies/${encodeURIComponent(slug)}/progress`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function listCheatSheetsRequest({ category = '', company = '' } = {}) {
+  const params = new URLSearchParams();
+  if (category) params.set('category', category);
+  if (company) params.set('company', company);
+  const qs = params.toString();
+  return apiJson(`/api/v1/cheat-sheets${qs ? `?${qs}` : ''}`);
+}
+
+export async function getCheatSheetRequest(slug) {
+  return apiJson(`/api/v1/cheat-sheets/${encodeURIComponent(slug)}`);
+}
+
+export async function runCompanyAdvisorRequest({ companySlug, goal = '', daysAvailable = 7 }) {
+  return apiJson('/api/v1/advisor', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ companySlug, goal, daysAvailable }),
+  });
+}
+
+export async function getAdminOverviewRequest() {
+  return apiJson('/api/v1/admin/overview');
+}
+
+export async function listAdminUsersRequest(q = '') {
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  const qs = params.toString();
+  return apiJson(`/api/v1/admin/users${qs ? `?${qs}` : ''}`);
+}
+
+export async function adminUpdateUserRoleRequest(userId, role) {
+  return apiJson(`/api/v1/admin/users/${encodeURIComponent(userId)}/role`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role }),
+  });
+}
+
+export async function adminGrantPlanRequest(userId, { planTier, billingCycle = 'monthly' }) {
+  return apiJson(`/api/v1/admin/users/${encodeURIComponent(userId)}/plan`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ planTier, billingCycle }),
+  });
+}
+
+export async function adminRunExpirySweepRequest() {
+  return apiJson('/api/v1/admin/billing/expire-sweep', {
+    method: 'POST',
+  });
+}

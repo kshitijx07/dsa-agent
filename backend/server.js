@@ -10,11 +10,16 @@ import { dsaService } from '../services/dsaService.js';
 import { authService } from '../services/authService.js';
 import { platformService } from '../services/platformService.js';
 import { cacheService } from '../services/cacheService.js';
+import { billingService } from '../services/billingService.js';
+import { gamificationService, XP_VALUES } from '../services/gamificationService.js';
+import { companyService } from '../services/companyService.js';
+import { learnerMemoryService } from '../services/learnerMemoryService.js';
 import { checkDatabaseHealth, closePool } from '../db/pool.js';
 import { requestSanitizerMiddleware } from './middleware/sanitizer.js';
 import { traceMiddleware, errorHandlerMiddleware, publicErrorMessage } from './middleware/trace.js';
 import { logger } from '../core/utils/logger.js';
 import { createAuthMiddleware, requireAuth, requireRole } from './middleware/auth.js';
+import { enforceQuota, enforceChatInputLimits, requireEntitlement } from './middleware/entitlements.js';
 import { CSP_DIRECTIVES, buildCorsOriginCheck } from './middleware/securityHeaders.js';
 import { createApiRateLimiter } from './middleware/rateLimiter.js';
 import { ALLOWED_LANGUAGES } from '../execution/languages.js';
@@ -35,7 +40,7 @@ const RetrievalFiltersSchema = z
   .strict();
 
 const ChatRequestSchema = z.object({
-  question: z.string().min(1).max(8000),
+  question: z.string().min(1).max(24000),
   submittedCode: z.string().max(32000).optional().default(''),
   language: z.enum(['cpp', 'java', 'python', 'javascript', 'agnostic']).optional().default('python'),
   hintMode: z.boolean().optional().default(false),
@@ -201,16 +206,76 @@ const PlatformImportSchema = z.object({
   hints: z.array(z.string()).optional().default([]),
 });
 
+function validateBody(schema) {
+  return (req, _res, next) => {
+    try {
+      req.body = schema.parse(req.body || {});
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+
 function parseBoundedLimit(raw, defaultVal = 20, maxVal = 100) {
   const n = Number(raw);
   if (!Number.isFinite(n) || n <= 0) return defaultVal;
   return Math.min(maxVal, Math.floor(n));
 }
 
+const CheckoutSchema = z.object({
+  planTier: z.enum(['free', 'pro', 'elite']),
+  billingCycle: z.enum(['monthly', 'annual']).optional().default('monthly'),
+  idempotencyKey: z.string().max(120).optional().default(''),
+});
+
+const RazorpayVerifySchema = z.object({
+  orderId: z.string().min(4).max(160),
+  paymentId: z.string().max(160).optional().default(''),
+  signature: z.string().max(256).optional().default(''),
+  simulateResult: z.enum(['success', 'failure']).optional().default('success'),
+});
+
+const LeaderboardPrefsSchema = z.object({
+  displayHandle: z.string().min(2).max(32).optional(),
+  showOnLeaderboard: z.boolean().optional(),
+  targetCompanySlug: z.string().max(60).nullable().optional(),
+});
+
+const CompanyProgressSchema = z.object({
+  problemKey: z.string().min(1).max(120),
+  status: z.enum(['todo', 'in_progress', 'solved']).optional().default('solved'),
+  confidence: z.coerce.number().int().min(1).max(5).optional().default(3),
+  notes: z.string().max(1000).optional().default(''),
+});
+
+const AdvisorRequestSchema = z.object({
+  companySlug: z.string().min(2).max(60),
+  goal: z.string().max(600).optional().default(''),
+  daysAvailable: z.coerce.number().int().min(1).max(30).optional().default(7),
+});
+
+const AdminRoleSchema = z.object({
+  role: z.enum(['user', 'mentor', 'admin']),
+});
+
+const AdminPlanSchema = z.object({
+  planTier: z.enum(['free', 'pro', 'elite']),
+  billingCycle: z.enum(['monthly', 'annual']).optional().default('monthly'),
+  expiresInSeconds: z.coerce.number().int().min(60).max(365 * 86400).optional(),
+});
+
 export function createApp(service = dsaService, deps = {}) {
   const checkDb = deps.checkDatabaseHealth || checkDatabaseHealth;
   const authSvc = deps.authService || authService;
   const platSvc = deps.platformService || platformService;
+  const billSvc = deps.billingService || billingService;
+  const gameSvc = deps.gamificationService || gamificationService;
+  const compSvc = deps.companyService || companyService;
+  const memSvc = deps.learnerMemoryService || learnerMemoryService;
+  const quotaOpts = deps.quotaDbQuery ? { dbQuery: deps.quotaDbQuery } : {};
+  const quotaGuard = (metric, extra = {}) =>
+    deps.skipQuotas ? (_req, _res, next) => next() : enforceQuota(metric, { ...quotaOpts, ...extra });
   const app = express();
   // Without this, behind the load balancer every client has the balancer's IP (one shared rate limit).
   app.set('trust proxy', deps.trustProxy ?? config.trustProxy);
@@ -222,6 +287,32 @@ export function createApp(service = dsaService, deps = {}) {
       credentials: true,
     })
   );
+
+  // Webhooks need exact raw request bytes for HMAC signature verification (must precede express.json).
+  app.post('/api/v1/billing/webhook/stripe', express.raw({ type: 'application/json', limit: '1mb' }), async (req, res, next) => {
+    try {
+      const result = await billSvc.handleStripeWebhook({
+        rawBody: req.body,
+        signatureHeader: req.headers['stripe-signature'],
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/v1/billing/webhook/razorpay', express.raw({ type: 'application/json', limit: '1mb' }), async (req, res, next) => {
+    try {
+      const result = await billSvc.handleRazorpayWebhook({
+        rawBody: req.body,
+        signatureHeader: req.headers['x-razorpay-signature'],
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.use(express.json({ limit: config.requestBodyLimit }));
   app.use(traceMiddleware);
   app.use(requestSanitizerMiddleware);
@@ -248,10 +339,11 @@ export function createApp(service = dsaService, deps = {}) {
   });
 
   const apiRouter = express.Router();
+  const authRateLimiter = createApiRateLimiter({ max: 25, keyPrefix: 'auth' });
   const apiRateLimiter = createApiRateLimiter();
 
-  // Authentication Endpoints (rate-limited by IP, public register/login)
-  apiRouter.post('/auth/register', apiRateLimiter, async (req, res, next) => {
+  // Authentication Endpoints (strict brute-force limit by IP, public register/login)
+  apiRouter.post('/auth/register', authRateLimiter, async (req, res, next) => {
     try {
       const payload = RegisterSchema.parse(req.body);
       const session = await authSvc.register(payload);
@@ -261,7 +353,7 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
-  apiRouter.post('/auth/login', apiRateLimiter, async (req, res, next) => {
+  apiRouter.post('/auth/login', authRateLimiter, async (req, res, next) => {
     try {
       const payload = LoginSchema.parse(req.body);
       const session = await authSvc.login(payload);
@@ -271,7 +363,17 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
+  apiRouter.get('/plans', (_req, res) => {
+    res.json(billSvc.getPublicCatalog());
+  });
+
   apiRouter.use(createAuthMiddleware(authSvc, { authMode: deps.authMode }));
+  apiRouter.use((req, res, next) => {
+    if (req.user) {
+      res.setHeader('X-RateLimit-Plan', req.user.effectivePlan || req.user.planTier || 'free');
+    }
+    next();
+  });
   apiRouter.use(apiRateLimiter);
 
   apiRouter.post('/auth/logout', async (req, res, next) => {
@@ -290,11 +392,253 @@ export function createApp(service = dsaService, deps = {}) {
     res.json({ user: req.user, authType: req.authType });
   });
 
+  // Billing & Subscriptions
+  apiRouter.get('/billing/subscription', requireAuth, async (req, res, next) => {
+    try {
+      res.json(await billSvc.getSubscriptionForUser(req.user));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/billing/checkout', requireAuth, async (req, res, next) => {
+    try {
+      const payload = CheckoutSchema.parse(req.body || {});
+      res.json(await billSvc.createCheckout({ user: req.user, ...payload }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/billing/razorpay/verify', requireAuth, async (req, res, next) => {
+    try {
+      const payload = RazorpayVerifySchema.parse(req.body || {});
+      res.json(await billSvc.verifyRazorpayCheckout({ user: req.user, ...payload }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/billing/cancel', requireAuth, async (req, res, next) => {
+    try {
+      res.json(await billSvc.cancelSubscription({ user: req.user }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/billing/history', requireAuth, async (req, res, next) => {
+    try {
+      const history = await billSvc.listBillingHistory(req.user.id, parseBoundedLimit(req.query.limit, 20, 100));
+      res.json({ history });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Interactive Journey Dashboard & Global Leaderboard
+  apiRouter.get('/dashboard', requireAuth, async (req, res, next) => {
+    try {
+      res.json(await gameSvc.getDashboardData({ user: req.user, learnerMemoryService: memSvc }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/leaderboard', requireAuth, async (req, res, next) => {
+    try {
+      const windowParam = String(req.query.window || 'all');
+      const companyParam = String(req.query.company || '');
+      if (companyParam && req.user.role !== 'admin' && req.user.role !== 'mentor' && req.user.effectivePlan === 'free') {
+        return res.status(403).json({
+          error: 'Filtering the leaderboard by company track requires Pro or Elite.',
+          code: 'UPGRADE_REQUIRED',
+          currentPlan: 'free',
+          requiredPlan: 'pro',
+          upgradeUrl: '/plans',
+          traceId: req.traceId,
+        });
+      }
+      res.json(await gameSvc.getLeaderboard({
+        userId: req.user.id,
+        window: windowParam,
+        companySlug: companyParam,
+        limit: parseBoundedLimit(req.query.limit, 50, 100),
+      }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.patch('/leaderboard/preferences', requireAuth, async (req, res, next) => {
+    try {
+      const payload = LeaderboardPrefsSchema.parse(req.body || {});
+      res.json({ preferences: await gameSvc.updatePreferences({ userId: req.user.id, role: req.user.role, ...payload }) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Company-Specific Prep Tracks & Cheat Sheets
+  apiRouter.get('/companies', requireAuth, async (req, res, next) => {
+    try {
+      res.json({ companies: await compSvc.listCompanies({ user: req.user }) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/companies/:slug', requireAuth, async (req, res, next) => {
+    try {
+      res.json(await compSvc.getCompanyDetail({
+        slug: req.params.slug,
+        user: req.user,
+        roundType: String(req.query.round || ''),
+        difficulty: String(req.query.difficulty || ''),
+      }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/companies/:slug/progress', requireAuth, async (req, res, next) => {
+    try {
+      const payload = CompanyProgressSchema.parse(req.body || {});
+      res.json(await compSvc.updateQuestionProgress({
+        user: req.user,
+        companySlug: req.params.slug,
+        ...payload,
+      }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/cheat-sheets', requireAuth, async (req, res, next) => {
+    try {
+      res.json({
+        cheatSheets: await compSvc.listCheatSheets({
+          user: req.user,
+          category: String(req.query.category || ''),
+          companySlug: String(req.query.company || ''),
+        }),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/cheat-sheets/:slug', requireAuth, async (req, res, next) => {
+    try {
+      res.json({ cheatSheet: await compSvc.getCheatSheet({ slug: req.params.slug, user: req.user }) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/cheat-sheets/:slug/download', requireAuth, async (req, res, next) => {
+    try {
+      const sheet = await compSvc.getCheatSheet({ slug: req.params.slug, user: req.user, requireDownload: true });
+      res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${sheet.slug}.md"`);
+      res.send(sheet.contentMd);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Company Preparation Guide Agent (REST + SSE)
+  apiRouter.post('/advisor', requireAuth, validateBody(AdvisorRequestSchema), quotaGuard('advisor_runs'), async (req, res, next) => {
+    try {
+      const payload = AdvisorRequestSchema.parse(req.body || {});
+      res.json(await service.adviseCompanyPrep({ user: req.user, ...payload, traceId: req.traceId }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/advisor/stream', requireAuth, validateBody(AdvisorRequestSchema), quotaGuard('advisor_runs'), async (req, res, next) => {
+    try {
+      const payload = AdvisorRequestSchema.parse(req.body || {});
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+      const writeEvent = (eventName, data) => res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+      writeEvent('start', { traceId: req.traceId });
+      const result = await service.adviseCompanyPrep({
+        user: req.user,
+        ...payload,
+        traceId: req.traceId,
+        onEvent: (evt) => writeEvent('agent_progress', evt),
+      });
+      writeEvent('complete', result);
+      res.end();
+    } catch (err) {
+      if (res.headersSent) {
+        logger.error({ event: 'advisor_stream_error', traceId: req.traceId, message: err.message });
+        res.write(`event: error\ndata: ${JSON.stringify({ error: publicErrorMessage(err), traceId: req.traceId })}\n\n`);
+        res.end();
+      } else {
+        next(err);
+      }
+    }
+  });
+
+  // Admin Console APIs (RBAC: admin role only)
+  apiRouter.get('/admin/overview', requireAuth, requireRole('admin'), async (_req, res, next) => {
+    try {
+      res.json(await billSvc.getAdminOverview());
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/admin/users', requireAuth, requireRole('admin'), async (req, res, next) => {
+    try {
+      const users = await billSvc.listAdminUsers({
+        search: String(req.query.q || ''),
+        limit: parseBoundedLimit(req.query.limit, 50, 200),
+      });
+      res.json({ users });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.patch('/admin/users/:id/role', requireAuth, requireRole('admin'), async (req, res, next) => {
+    try {
+      const { role } = AdminRoleSchema.parse(req.body || {});
+      res.json({ user: await billSvc.adminUpdateUserRole({ targetUserId: req.params.id, role, actorId: req.user.id }) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.patch('/admin/users/:id/plan', requireAuth, requireRole('admin'), async (req, res, next) => {
+    try {
+      const payload = AdminPlanSchema.parse(req.body || {});
+      res.json({ subscription: await billSvc.adminGrantPlan({ targetUserId: req.params.id, ...payload, actorId: req.user.id }) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/admin/billing/expire-sweep', requireAuth, requireRole('admin'), async (_req, res, next) => {
+    try {
+      res.json(await billSvc.expireEndedSubscriptions());
+    } catch (err) {
+      next(err);
+    }
+  });
+
   const handleChat = async (req, res, next) => {
     try {
       const payload = ChatRequestSchema.parse(req.body);
       const result = await service.chatOrSolve({
         ...payload,
+        user: req.user,
         userId: req.user?.id || 'anonymous',
         traceId: req.traceId,
       });
@@ -321,6 +665,7 @@ export function createApp(service = dsaService, deps = {}) {
       writeEvent('start', { traceId: req.traceId, threadId: payload.threadId });
       const result = await service.chatOrSolve({
         ...payload,
+        user: req.user,
         userId: req.user?.id || 'anonymous',
         traceId: req.traceId,
         onEvent: (evt) => {
@@ -416,20 +761,33 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
-  apiRouter.post('/chat', handleChat);
-  apiRouter.post('/chat/stream', handleChatStream);
+  const chatGuards = [
+    validateBody(ChatRequestSchema),
+    enforceChatInputLimits(),
+    quotaGuard('chat_messages'),
+    quotaGuard('vision_images', { shouldConsume: (req) => Boolean(req.body?.imageAttachment?.dataBase64) }),
+  ];
+  apiRouter.post('/chat', ...chatGuards, handleChat);
+  apiRouter.post('/chat/stream', ...chatGuards, handleChatStream);
 
   // Coach: one agent run over the learner's attempt. Always runs as the signed-in user.
-  apiRouter.post('/coach', requireAuth, async (req, res, next) => {
+  apiRouter.post('/coach', requireAuth, validateBody(CoachRequestSchema), quotaGuard('coach_runs'), async (req, res, next) => {
     try {
       const payload = CoachRequestSchema.parse(req.body || {});
-      res.json(await service.coachAttempt({ ...payload, userId: req.user.id, traceId: req.traceId }));
+      const out = await service.coachAttempt({ ...payload, userId: req.user.id, traceId: req.traceId });
+      await gameSvc.awardXp({
+        userId: req.user.id,
+        eventKey: `coach:${req.user.id}:${payload.problemKey || 'custom'}:${new Date().toISOString().slice(0, 10)}`,
+        eventType: 'coach_completed',
+        xp: XP_VALUES.coach_completed,
+      });
+      res.json(out);
     } catch (err) {
       next(err);
     }
   });
 
-  apiRouter.post('/coach/stream', requireAuth, async (req, res, next) => {
+  apiRouter.post('/coach/stream', requireAuth, validateBody(CoachRequestSchema), quotaGuard('coach_runs'), async (req, res, next) => {
     try {
       const payload = CoachRequestSchema.parse(req.body || {});
       res.setHeader('Content-Type', 'text/event-stream');
@@ -461,7 +819,7 @@ export function createApp(service = dsaService, deps = {}) {
 
   // Problem Brief: retrieval before coding. Works without a login (textbook only); a login adds the
   // learner's own notes, lessons, past solutions and repeated mistakes.
-  apiRouter.post('/brief', async (req, res, next) => {
+  apiRouter.post('/brief', validateBody(BriefRequestSchema), quotaGuard('brief_runs'), async (req, res, next) => {
     try {
       const payload = BriefRequestSchema.parse(req.body || {});
       res.json(await service.briefProblem({ ...payload, userId: req.user?.id || 'anonymous', traceId: req.traceId }));
@@ -470,7 +828,7 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
-  apiRouter.post('/brief/stream', async (req, res, next) => {
+  apiRouter.post('/brief/stream', validateBody(BriefRequestSchema), quotaGuard('brief_runs'), async (req, res, next) => {
     try {
       const payload = BriefRequestSchema.parse(req.body || {});
       res.setHeader('Content-Type', 'text/event-stream');
@@ -557,7 +915,7 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
-  apiRouter.post('/notes/github-sync', requireAuth, async (req, res, next) => {
+  apiRouter.post('/notes/github-sync', requireAuth, requireEntitlement('githubSync'), validateBody(GitHubSyncSchema), quotaGuard('github_syncs'), async (req, res, next) => {
     try {
       const payload = GitHubSyncSchema.parse(req.body || {});
       const result = await service.syncGitHubRepoNotes({
@@ -760,7 +1118,7 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
-  apiRouter.post('/validate', async (req, res, next) => {
+  apiRouter.post('/validate', validateBody(ValidateSchema), quotaGuard('sandbox_runs'), async (req, res, next) => {
     try {
       const payload = ValidateSchema.parse(req.body);
       const result = await service.validateSolution({
@@ -841,11 +1199,18 @@ export function createApp(service = dsaService, deps = {}) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const app = createApp();
   await authService.ensureSeedAdmin();
+  await billingService.expireEndedSubscriptions().catch(() => {});
+  const expiryTimer = setInterval(() => {
+    billingService.expireEndedSubscriptions().catch(() => {});
+  }, 5 * 60 * 1000);
+  if (typeof expiryTimer.unref === 'function') expiryTimer.unref();
+
   const server = app.listen(config.port, () => {
     console.log(`🌐 DSA Intelligence API Server running on http://localhost:${config.port}`);
   });
 
   const shutdown = async () => {
+    clearInterval(expiryTimer);
     server.close(async () => {
       await cacheService.close();
       await closePool();
