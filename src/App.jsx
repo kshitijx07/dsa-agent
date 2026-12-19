@@ -149,6 +149,7 @@ export default function App() {
   const [selectedCard, setSelectedCard] = useState(null);
   const [chatSeedPrompt, setChatSeedPrompt] = useState('');
   const [workspaceSeedCode, setWorkspaceSeedCode] = useState('');
+  const [workspaceSeedProblemKey, setWorkspaceSeedProblemKey] = useState('');
   const [selectedCompanySlug, setSelectedCompanySlug] = useState('google');
   const [upgradeModalInfo, setUpgradeModalInfo] = useState(null);
 
@@ -238,19 +239,34 @@ export default function App() {
   }, [darkMode]);
 
   useEffect(() => {
-    if (getStoredToken()) {
-      authFetch('/api/v1/auth/me')
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (data?.user) setUser(data.user);
-          else {
-            clearAuthSession();
-            setUser(null);
-          }
-        })
-        .catch(() => {});
-    }
+    if (!getStoredToken()) return undefined;
+    const ctrl = new AbortController();
+    let active = true;
+    authFetch('/api/v1/auth/me', { signal: ctrl.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active) return;
+        if (data?.user) setUser(data.user);
+        else {
+          clearAuthSession();
+          setUser(null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      ctrl.abort();
+    };
   }, []);
+
+  useEffect(() => {
+    if (!selectedCard) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setSelectedCard(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedCard]);
 
   const handleLogout = async () => {
     await logoutRequest();
@@ -340,6 +356,7 @@ export default function App() {
               {activeTab === 'workspace' && (
                 <ProblemSolverWorkspace
                   initialCode={workspaceSeedCode}
+                  initialProblemKey={workspaceSeedProblemKey}
                   user={user}
                   onOpenAuth={openAuth}
                 />
@@ -348,7 +365,12 @@ export default function App() {
                 <CompanyPrepHub
                   user={user}
                   initialCompanySlug={selectedCompanySlug}
-                  onOpenProblemInWorkspace={() => navigateTo('workspace')}
+                  onOpenProblemInWorkspace={(problemKey) => {
+                    if (typeof problemKey === 'string' && problemKey) {
+                      setWorkspaceSeedProblemKey(problemKey);
+                    }
+                    navigateTo('workspace');
+                  }}
                   onUpgradeRequired={setUpgradeModalInfo}
                   onGoToPlans={() => navigateTo('plans')}
                 />
@@ -398,6 +420,9 @@ export default function App() {
       {selectedCard && (
         <div
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={selectedCard.title}
           onClick={() => setSelectedCard(null)}
         >
           <div
@@ -408,6 +433,8 @@ export default function App() {
               <h3 className="text-base sm:text-lg font-semibold text-[var(--text-primary)]">{selectedCard.title}</h3>
               <button
                 type="button"
+                aria-label="Close card details"
+                title="Close"
                 onClick={() => setSelectedCard(null)}
                 className="p-1.5 rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] shrink-0"
               >

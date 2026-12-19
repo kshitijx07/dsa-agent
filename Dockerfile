@@ -25,6 +25,7 @@ COPY --chown=10001:10001 execution ./execution
 COPY --chown=10001:10001 services ./services
 COPY --chown=10001:10001 core ./core
 COPY --chown=10001:10001 backend ./backend
+COPY --chown=10001:10001 scripts ./scripts
 COPY --chown=10001:10001 docs ./docs
 
 USER 10001

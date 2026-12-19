@@ -96,11 +96,15 @@ keep the existing node-role entry.
 
 The workflow stops early with a clear message if a required one is missing.
 
-## Proxy setting
+## Proxy & sweeper settings
 
-`k8s/deployment.yaml` sets `TRUST_PROXY=2` (CloudFront, then the ALB). If you put the ALB behind
-something else, or remove CloudFront, change it to the number of proxies in front of the pods.
-Otherwise rate limits are counted per proxy instead of per user.
+- `k8s/deployment.yaml` sets `TRUST_PROXY=2` (CloudFront, then the ALB), `APP_BASE_URL` to `APP_ORIGIN`, and `API_RUNS_SWEEPER=false` so API pods do not duplicate background sweeps.
+- `k8s/worker-deployment.yaml` sets `WORKER_RUNS_SWEEPER=true` so the worker processes `outbox_events` (`mv_leaderboard_rankings` refresh, `plan_changed` invalidation) and expired subscriptions under a Redis leader lock.
+- Optional manifests (not auto-applied by `deploy.yml`):
+  - `k8s/expiry-cronjob.yaml` — singleton 5-minute CronJob running `node scripts/runExpirySweep.js` (included in Docker image).
+  - `k8s/pgbouncer-deployment.yaml` — transaction-mode PgBouncer pooler for high-concurrency EKS bursts.
+- Retention/archival helper: `node scripts/archiveOldLedgers.js` (safe `--dry-run` default; pass `--apply` to delete rows older than `RETENTION_DAYS`, default `180`, and refresh `mv_leaderboard_rankings` concurrently).
+- All active K8s manifests use `REPLACE_WITH_AWS_REGION` (substituted from `vars.AWS_REGION` during CI deploy).
 
 ## Local docker compose: changing the database password
 

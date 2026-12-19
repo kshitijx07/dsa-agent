@@ -50,3 +50,18 @@ export function createDraftStore({ storage = defaultStorage(), userId = 'guest' 
     markSeedApplied: (seed) => set('seed', hash(String(seed))),
   };
 }
+
+/** Removes all workspace code drafts from browser storage (called on logout / session reset). */
+export function clearWorkspaceDrafts(storage = defaultStorage()) {
+  try {
+    if (!storage) return;
+    const doomed = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const k = storage.key(i);
+      if (k && k.startsWith(`${PREFIX}:`)) doomed.push(k);
+    }
+    doomed.forEach((k) => storage.removeItem(k));
+  } catch {
+    // ignore storage errors
+  }
+}

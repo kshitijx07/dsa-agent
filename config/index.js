@@ -19,8 +19,9 @@ const ConfigSchema = z.object({
   trustProxy: z.coerce.number().int().min(0).max(5).default(0),
   logLevel: z.string().default('info'),
 
-  // PostgreSQL & Vector Store
+  // PostgreSQL & Vector Store (+ optional Read Replica for OLAP/vector reads & PgBouncer)
   databaseUrl: z.string().default('postgresql://postgres:postgres@localhost:5432/dsa_intelligence'),
+  databaseReadUrl: z.string().optional().default(''),
   pgPoolMax: z.coerce.number().int().positive().default(15),
   // In AWS the database is given in parts and the password is read from a file on every new connection,
   // so an RDS password rotation needs no restart. When DB_HOST is set these win over DATABASE_URL.
@@ -89,8 +90,10 @@ const ConfigSchema = z.object({
   enableRerank: z.boolean().default(true),
   enableParentExpansion: z.boolean().default(true),
 
-  // Code Execution Sandbox
-  sandboxMode: z.enum(['disabled', 'docker']).default('disabled'),
+  // Code Execution Sandbox (disabled | docker | remote)
+  sandboxMode: z.enum(['disabled', 'docker', 'remote']).default('disabled'),
+  sandboxRemoteUrl: z.string().optional().default(''),
+  sandboxRemoteToken: z.string().optional().default(''),
   sandboxTimeoutMs: z.coerce.number().int().positive().default(5000),
   sandboxMemoryMb: z.coerce.number().int().positive().default(128),
   sandboxCpuLimit: z.string().default('0.5'),
@@ -104,8 +107,17 @@ const ConfigSchema = z.object({
 
   // Auth, RBAC, CORS & Rate Limiting
   authMode: z.enum(['optional', 'required']).default('required'),
+  jwtAlgorithm: z.enum(['HS256', 'RS256']).default('HS256'),
   jwtSecret: z.string().min(16).default('dev-insecure-change-me-32-chars-minimum!'),
+  jwtPrivateKey: z.string().optional().default(''),
+  jwtPublicKey: z.string().optional().default(''),
+  jwtKeyId: z.string().default('dsa-key-1'),
   jwtExpiresInSeconds: z.coerce.number().int().positive().default(86400),
+  refreshTokenExpiresInSeconds: z.coerce.number().int().positive().default(14 * 86400),
+  metricsToken: z.string().optional().default(''),
+  workerRunsSweeper: z.boolean().default(false),
+  apiRunsSweeper: z.boolean().default(true),
+  adminStepUpSeconds: z.coerce.number().int().min(0).default(0),
   defaultAdminEmail: z.string().optional().default(''),
   defaultAdminPassword: z.string().optional().default(''),
   corsOrigins: z.array(z.string()).default([]),
@@ -147,6 +159,7 @@ export function loadConfig(env = process.env) {
     logLevel: env.LOG_LEVEL,
 
     databaseUrl: env.DATABASE_URL,
+    databaseReadUrl: env.DATABASE_READ_URL || '',
     pgPoolMax: env.PG_POOL_MAX,
     dbHost: env.DB_HOST || undefined,
     dbPort: env.DB_PORT,
@@ -197,6 +210,8 @@ export function loadConfig(env = process.env) {
     enableParentExpansion: env.ENABLE_PARENT_EXPANSION !== 'false',
 
     sandboxMode: env.SANDBOX_MODE,
+    sandboxRemoteUrl: env.SANDBOX_REMOTE_URL || '',
+    sandboxRemoteToken: env.SANDBOX_REMOTE_TOKEN || '',
     sandboxTimeoutMs: env.SANDBOX_TIMEOUT_MS,
     sandboxMemoryMb: env.SANDBOX_MEMORY_MB,
     sandboxCpuLimit: env.SANDBOX_CPU_LIMIT,
@@ -208,8 +223,17 @@ export function loadConfig(env = process.env) {
     awsRegion: env.AWS_REGION,
 
     authMode: env.AUTH_MODE || 'required',
+    jwtAlgorithm: env.JWT_ALGORITHM === 'RS256' ? 'RS256' : 'HS256',
     jwtSecret: env.JWT_SECRET,
+    jwtPrivateKey: env.JWT_PRIVATE_KEY ? env.JWT_PRIVATE_KEY.replace(/\\n/g, '\n') : '',
+    jwtPublicKey: env.JWT_PUBLIC_KEY ? env.JWT_PUBLIC_KEY.replace(/\\n/g, '\n') : '',
+    jwtKeyId: env.JWT_KEY_ID || 'dsa-key-1',
     jwtExpiresInSeconds: env.JWT_EXPIRES_IN_SECONDS,
+    refreshTokenExpiresInSeconds: env.REFRESH_TOKEN_EXPIRES_IN_SECONDS,
+    metricsToken: env.METRICS_TOKEN || '',
+    workerRunsSweeper: String(env.WORKER_RUNS_SWEEPER || '').toLowerCase() === 'true',
+    apiRunsSweeper: String(env.API_RUNS_SWEEPER ?? 'true').toLowerCase() !== 'false',
+    adminStepUpSeconds: env.ADMIN_STEP_UP_SECONDS ?? 0,
     defaultAdminEmail: env.DEFAULT_ADMIN_EMAIL,
     defaultAdminPassword: env.DEFAULT_ADMIN_PASSWORD,
     corsOrigins: parseList(env.CORS_ORIGINS),

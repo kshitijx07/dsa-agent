@@ -36,7 +36,7 @@ resource "aws_wafv2_web_acl" "cloudfront_waf" {
     }
   }
 
-  # Rule 2: IP Rate Limiting (100 req / 5 min per IP)
+  # Rule 2: IP Rate Limiting (1500 req / 5 min per IP — accommodates SPA assets + Elite API tier)
   rule {
     name     = "IPRateLimitingRule"
     priority = 2
@@ -47,7 +47,7 @@ resource "aws_wafv2_web_acl" "cloudfront_waf" {
 
     statement {
       rate_based_statement {
-        limit              = 100
+        limit              = 1500
         aggregate_key_type = "IP"
       }
     }

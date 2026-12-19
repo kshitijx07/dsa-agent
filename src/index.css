@@ -110,6 +110,7 @@ body {
    The top highlight is a background gradient, so shadow utilities do not remove it. */
 @layer components {
   .surface-card,
+  .glass,
   .glass-strong {
     border: 1px solid var(--glass-border);
     background-image: linear-gradient(180deg, var(--glass-highlight), transparent 42%);
@@ -117,6 +118,11 @@ body {
     box-shadow: var(--glass-shadow);
   }
   .surface-card {
+    background-color: var(--glass-bg);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+    backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  }
+  .glass {
     background-color: var(--glass-bg);
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
     backdrop-filter: blur(var(--glass-blur)) saturate(140%);
@@ -135,6 +141,7 @@ body {
 /* Old browsers without backdrop-filter: solid surfaces, as before. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .surface-card,
+  .glass,
   .glass-strong {
     background-color: var(--bg-surface);
   }
@@ -146,6 +153,7 @@ body {
 /* People who ask their system for less transparency get solid surfaces and no moving background. */
 @media (prefers-reduced-transparency: reduce) {
   .surface-card,
+  .glass,
   .glass-strong {
     background-color: var(--bg-surface);
     -webkit-backdrop-filter: none;

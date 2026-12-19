@@ -7,6 +7,7 @@ import {
   verifyRazorpayPaymentRequest,
   cancelSubscriptionRequest,
   getBillingHistoryRequest,
+  safeExternalUrl,
 } from '../utils/apiClient';
 
 function formatPrice(cents) {
@@ -51,7 +52,12 @@ export default function PricingPlansPage({ user, onSessionRefreshed }) {
     try {
       const res = await checkoutPlanRequest({ planTier, billingCycle: cycle });
       if (res.mode === 'stripe' && res.checkoutUrl) {
-        window.location.href = res.checkoutUrl;
+        const safeUrl = safeExternalUrl(res.checkoutUrl);
+        if (!safeUrl) {
+          setError('Invalid checkout URL returned by payment provider.');
+          return;
+        }
+        window.location.href = safeUrl;
         return;
       }
       if (res.mode === 'razorpay_sandbox' && res.orderId) {

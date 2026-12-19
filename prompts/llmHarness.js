@@ -1,15 +1,42 @@
 import { credentialKeys, createGenAiClient, thinkingConfigFor } from '../core/utils/genaiClient.js';
 import config from '../config/index.js';
 import { KeyRotator, classifyKeyFailure } from '../ingestion/embeddings/embeddingProvider.js';
+import { cacheService } from '../services/cacheService.js';
+import { governanceService } from '../services/governanceService.js';
+import { metricsService } from '../services/metricsService.js';
 import { logger } from '../core/utils/logger.js';
 
 export class CircuitBreaker {
-  constructor({ failureThreshold = 5, resetTimeoutMs = 30000 } = {}) {
+  constructor({ failureThreshold = 5, resetTimeoutMs = 30000, redisKey = 'dsa:cb:gemini_llm', cache = cacheService } = {}) {
     this.failureThreshold = failureThreshold;
     this.resetTimeoutMs = resetTimeoutMs;
+    this.redisKey = redisKey;
+    this.cache = cache;
     this.failures = 0;
     this.state = 'CLOSED'; // CLOSED | OPEN | HALF_OPEN
     this.openedAt = 0;
+    this._lastSyncAt = 0;
+  }
+
+  async syncFromRedis() {
+    if (process.env.NODE_TEST_CONTEXT || !this.cache?.getRedisClient?.()) return;
+    if (Date.now() - this._lastSyncAt < 2000) return;
+    this._lastSyncAt = Date.now();
+    try {
+      const remote = await this.cache.get(this.redisKey);
+      if (remote && remote.state === 'OPEN' && Number(remote.openedAt) > this.openedAt) {
+        this.state = 'OPEN';
+        this.openedAt = Number(remote.openedAt);
+        this.failures = Math.max(this.failures, Number(remote.failures) || this.failureThreshold);
+      }
+    } catch { /* non-fatal */ }
+  }
+
+  _persistAsync() {
+    if (process.env.NODE_TEST_CONTEXT || !this.cache?.getRedisClient?.()) return;
+    this.cache
+      .set(this.redisKey, { state: this.state, failures: this.failures, openedAt: this.openedAt }, 120)
+      .catch(() => {});
   }
 
   canExecute() {
@@ -25,8 +52,11 @@ export class CircuitBreaker {
   }
 
   recordSuccess() {
+    const changed = this.state !== 'CLOSED' || this.failures !== 0;
     this.failures = 0;
     this.state = 'CLOSED';
+    this.openedAt = 0;
+    if (changed) this._persistAsync();
   }
 
   recordFailure() {
@@ -35,6 +65,7 @@ export class CircuitBreaker {
       this.state = 'OPEN';
       this.openedAt = Date.now();
     }
+    this._persistAsync();
   }
 }
 
@@ -95,7 +126,10 @@ function correctionMessage(schema, requiredFields, err) {
 
 export class LLMHarness {
   constructor(opts = {}) {
-    this.rotator = new KeyRotator(opts.apiKeys || credentialKeys());
+    this.rotator = new KeyRotator(opts.apiKeys || credentialKeys(), {
+      poolName: 'gemini_llm',
+      onCooldownSet: opts.onCooldownSet || ((pool, idx, until) => cacheService.setKeyCooldown(pool, idx, until)),
+    });
     this.primaryModel = opts.primaryModel || config.geminiModel;
     this.fallbackModel = opts.fallbackModel || config.geminiFallbackModel;
     this.thinkingLevel = opts.thinkingLevel ?? config.llmThinkingLevel;
@@ -104,6 +138,19 @@ export class LLMHarness {
     this.maxRetries = opts.maxRetries || config.llmMaxRetries;
     this.breaker = opts.breaker || new CircuitBreaker({ failureThreshold: 6, resetTimeoutMs: 25000 });
     this.usageTotals = opts.usageTotals || { calls: 0, tokens: 0, failures: 0 };
+    this._lastCooldownPullAt = 0;
+  }
+
+  async _syncSharedResilienceState() {
+    if (process.env.NODE_TEST_CONTEXT) return;
+    await this.breaker.syncFromRedis?.();
+    if (Date.now() - this._lastCooldownPullAt >= 2000) {
+      this._lastCooldownPullAt = Date.now();
+      const remoteCooldowns = await cacheService.getKeyCooldowns('gemini_llm');
+      if (remoteCooldowns && Object.keys(remoteCooldowns).length > 0) {
+        this.rotator.applyRemoteCooldowns(remoteCooldowns);
+      }
+    }
   }
 
   /**
@@ -124,11 +171,22 @@ export class LLMHarness {
     return view;
   }
 
-  async _callGemini({ model, contents, systemInstruction, maxOutputTokens = 1200, temperature = 0.2 }) {
+  async _callGemini({
+    model,
+    contents,
+    systemInstruction,
+    maxOutputTokens = 1200,
+    temperature = 0.2,
+    traceId = 'N/A',
+    userId = null,
+    planTier = 'free',
+    nodeName = 'general',
+  }) {
     if (this.rotator.keys.length === 0) {
       throw new Error('LLM is not configured: set GEMINI_API_KEY or GOOGLE_GENAI_USE_VERTEXAI=true.');
     }
 
+    await this._syncSharedResilienceState();
     const { key, index } = this.rotator.next();
     const ai = this.clientFactory(key);
 
@@ -143,11 +201,31 @@ export class LLMHarness {
       },
     });
 
+    const callStart = Date.now();
     try {
       const response = await withTimeout(callPromise, this.timeoutMs, `LLM request timed out after ${this.timeoutMs}ms`);
-      const tokens = response.usageMetadata?.totalTokenCount || 0;
+      const latencyMs = Date.now() - callStart;
+      const inputTokens = response.usageMetadata?.promptTokenCount || 0;
+      const outputTokens = response.usageMetadata?.candidatesTokenCount || 0;
+      const cachedTokens = response.usageMetadata?.cachedContentTokenCount || 0;
+      const tokens = response.usageMetadata?.totalTokenCount || (inputTokens + outputTokens);
       this.usageTotals.calls += 1;
       this.usageTotals.tokens += tokens;
+      metricsService.observe('llm', latencyMs);
+      governanceService.recordAiUsage({
+        traceId,
+        userId,
+        planTier,
+        nodeName,
+        model,
+        provider: 'gemini',
+        inputTokens,
+        outputTokens,
+        cachedTokens,
+        totalTokens: tokens,
+        latencyMs,
+        status: 'ok',
+      }).catch(() => {});
       return {
         text: response.text || '',
         tokens,
@@ -156,6 +234,7 @@ export class LLMHarness {
         keyIndex: index,
       };
     } catch (err) {
+      metricsService.observe('llm', Date.now() - callStart);
       err.keyIndex = index;
       throw err;
     }
@@ -215,7 +294,17 @@ export class LLMHarness {
     return { text, tokens, model: config.openaiCompatibleModel, provider: 'openai-compatible' };
   }
 
-  async generate({ contents, systemInstruction, maxOutputTokens = 1200, temperature = 0.2, traceId = 'N/A' }) {
+  async generate({
+    contents,
+    systemInstruction,
+    maxOutputTokens = 1200,
+    temperature = 0.2,
+    traceId = 'N/A',
+    userId = null,
+    planTier = 'free',
+    nodeName = 'general',
+  }) {
+    await this._syncSharedResilienceState();
     if (!this.breaker.canExecute()) {
       throw new Error('LLM CircuitBreaker is OPEN due to repeated upstream failures.');
     }
@@ -232,6 +321,10 @@ export class LLMHarness {
           systemInstruction,
           maxOutputTokens,
           temperature,
+          traceId,
+          userId,
+          planTier,
+          nodeName,
         });
         this.breaker.recordSuccess();
         return result;

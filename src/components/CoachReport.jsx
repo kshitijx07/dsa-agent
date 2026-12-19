@@ -72,9 +72,9 @@ export default function CoachReport({ data, onOpenProblem = null, onSaveLesson =
   const { verdict } = report;
   const tone = verdictTone(verdict);
   const VerdictIcon = tone === 'good' ? CheckCircle2 : tone === 'bad' ? XCircle : CircleDashed;
-  const shownSource = report.sources.find((s) => s.citationId === openSource) || null;
+  const shownSource = (report.sources || []).find((s) => s.citationId === openSource) || null;
   const reviewWhen = report.nextReview ? reviewDateLabel(report.nextReview.nextReviewAt) : '';
-  const badge = coverageBadge(report.bookCoverage, report.sources);
+  const badge = coverageBadge(report.bookCoverage, report.sources || []);
   const pastMistakes = report.pastMistakes || [];
 
   return (
@@ -157,7 +157,7 @@ export default function CoachReport({ data, onOpenProblem = null, onSaveLesson =
         </div>
       )}
 
-      {report.sources.length > 0 && (
+      {(report.sources || []).length > 0 && (
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1">
@@ -207,7 +207,7 @@ export default function CoachReport({ data, onOpenProblem = null, onSaveLesson =
         </div>
       )}
 
-      {report.repeatedMistakes.length > 0 && (
+      {(report.repeatedMistakes || []).length > 0 && (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs flex items-start gap-2">
           <Repeat className="w-4 h-4 mt-0.5 shrink-0 text-amber-600 dark:text-amber-300" />
           <div className="text-[var(--text-primary)]">
@@ -237,7 +237,7 @@ export default function CoachReport({ data, onOpenProblem = null, onSaveLesson =
             </button>
           </div>
           {showPast && (
-            <pre className="p-2.5 rounded-lg bg-[var(--code-bg)] border border-[var(--border-subtle)] text-[11px] font-mono overflow-x-auto whitespace-pre-wrap break-words">
+            <pre className="p-2.5 rounded-lg bg-[var(--code-bg)] text-[#EEF2F2] border border-[var(--border-subtle)] text-[11px] font-mono overflow-x-auto whitespace-pre-wrap break-words">
               {report.similarPastSolution.snippet}
             </pre>
           )}
@@ -245,7 +245,7 @@ export default function CoachReport({ data, onOpenProblem = null, onSaveLesson =
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-        {(report.complexity.time || report.complexity.space) && (
+        {(report.complexity?.time || report.complexity?.space) && (
           <div className="rounded-xl border border-[var(--border-subtle)] px-3 py-2 flex items-center gap-2 text-[var(--text-primary)]">
             <Clock className="w-4 h-4 text-[var(--primary-link)] shrink-0" />
             <span>
@@ -287,7 +287,7 @@ export default function CoachReport({ data, onOpenProblem = null, onSaveLesson =
       {report.fullSolution && (
         <details className="text-xs">
           <summary className="cursor-pointer font-semibold text-[var(--primary-link)]">Full solution (you asked for it)</summary>
-          <pre className="mt-2 p-2.5 rounded-lg bg-[var(--code-bg)] border border-[var(--border-subtle)] text-[11px] font-mono overflow-x-auto">
+          <pre className="mt-2 p-2.5 rounded-lg bg-[var(--code-bg)] text-[#EEF2F2] border border-[var(--border-subtle)] text-[11px] font-mono overflow-x-auto">
             {report.fullSolution}
           </pre>
         </details>

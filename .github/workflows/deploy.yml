@@ -9,7 +9,6 @@ on:
       - main
 
 permissions:
-  id-token: write
   contents: read
 
 concurrency:
@@ -61,6 +60,9 @@ jobs:
     needs: quality-and-eval
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
 
     steps:
       - name: Checkout Code
@@ -164,11 +166,11 @@ jobs:
               -e "s|REPLACE_WITH_DB_MASTER_SECRET_ARN|$DB_MASTER_SECRET_ARN|g" k8s/external-secrets.yaml | kubectl apply -f -
           kubectl wait --for=condition=Ready externalsecret/dsa-swarm-secrets externalsecret/dsa-db-credentials --timeout=120s
           kubectl delete job dsa-db-migrate --ignore-not-found
-          sed -e "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" -e "s|REPLACE_WITH_DB_HOST|$DB_HOST|g" k8s/migrate-job.yaml | kubectl apply -f -
+          sed -e "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" -e "s|REPLACE_WITH_DB_HOST|$DB_HOST|g" -e "s|REPLACE_WITH_AWS_REGION|$AWS_REGION|g" k8s/migrate-job.yaml | kubectl apply -f -
           kubectl wait --for=condition=complete job/dsa-db-migrate --timeout=180s
           # Put the real image into the manifests before applying them (never roll out the placeholder).
-          sed -e "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" -e "s|REPLACE_WITH_APP_ORIGIN|$APP_ORIGIN|g" -e "s|REPLACE_WITH_DB_HOST|$DB_HOST|g" k8s/deployment.yaml | kubectl apply -f -
-          sed -e "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" -e "s|REPLACE_WITH_DB_HOST|$DB_HOST|g" k8s/worker-deployment.yaml | kubectl apply -f -
+          sed -e "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" -e "s|REPLACE_WITH_APP_ORIGIN|$APP_ORIGIN|g" -e "s|REPLACE_WITH_DB_HOST|$DB_HOST|g" -e "s|REPLACE_WITH_AWS_REGION|$AWS_REGION|g" k8s/deployment.yaml | kubectl apply -f -
+          sed -e "s|REPLACE_WITH_ECR_IMAGE_URI|$IMAGE_URI|g" -e "s|REPLACE_WITH_DB_HOST|$DB_HOST|g" -e "s|REPLACE_WITH_AWS_REGION|$AWS_REGION|g" k8s/worker-deployment.yaml | kubectl apply -f -
           kubectl apply -f k8s/service.yaml
           sed "s|REPLACE_WITH_API_TARGET_GROUP_ARN|$API_TARGET_GROUP_ARN|g" k8s/target-group-binding.yaml | kubectl apply -f -
           kubectl apply -f k8s/hpa.yaml

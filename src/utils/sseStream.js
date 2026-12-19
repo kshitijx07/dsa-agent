@@ -5,12 +5,23 @@ export const STREAM_INTERRUPTED_MESSAGE = 'The connection was interrupted before
  * Resolves with the 'complete' payload. Rejects with the server's message on an 'error' event, or with
  * STREAM_INTERRUPTED_MESSAGE (and err.partialText) when the stream ends without 'complete'.
  */
-export async function readChatStream(body, { onToken, onProgress } = {}) {
+export async function readChatStream(body, { onToken, onProgress, signal } = {}) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   let partialText = '';
   let finalPayload = null;
+
+  const onAbort = () => {
+    reader.cancel().catch(() => {});
+  };
+  if (signal) {
+    if (signal.aborted) {
+      onAbort();
+      throw Object.assign(new Error(STREAM_INTERRUPTED_MESSAGE), { partialText, aborted: true });
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
 
   const handle = (chunk) => {
     const lines = chunk.split('\n');
@@ -33,6 +44,7 @@ export async function readChatStream(body, { onToken, onProgress } = {}) {
 
   try {
     while (true) {
+      if (signal?.aborted) break;
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
@@ -42,12 +54,15 @@ export async function readChatStream(body, { onToken, onProgress } = {}) {
     }
   } catch (err) {
     if (err.partialText !== undefined) throw err; // server 'error' event
-    // Network dropped mid-read.
-    throw Object.assign(new Error(STREAM_INTERRUPTED_MESSAGE), { partialText, cause: err });
+    // Network dropped or aborted mid-read.
+    throw Object.assign(new Error(STREAM_INTERRUPTED_MESSAGE), { partialText, cause: err, aborted: Boolean(signal?.aborted) });
+  } finally {
+    if (signal) signal.removeEventListener('abort', onAbort);
+    reader.releaseLock?.();
   }
 
   if (!finalPayload) {
-    throw Object.assign(new Error(STREAM_INTERRUPTED_MESSAGE), { partialText });
+    throw Object.assign(new Error(STREAM_INTERRUPTED_MESSAGE), { partialText, aborted: Boolean(signal?.aborted) });
   }
   return finalPayload;
 }

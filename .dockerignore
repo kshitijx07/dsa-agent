@@ -15,5 +15,4 @@ tests
 reports
 eval
 k8s
-scripts
 terraform-gcp

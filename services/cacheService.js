@@ -32,6 +32,9 @@ export function cosineSimilarity(a = [], b = []) {
 class CacheService {
   constructor() {
     this.redis = null;
+    this.redisSub = null;
+    this.invalidationHandlers = new Set();
+    this.localLocks = new BoundedMap({ maxEntries: 1000 });
     if (config.redisUrl) {
       try {
         this.redis = new Redis(config.redisUrl, {
@@ -85,6 +88,126 @@ class CacheService {
       }
     }
     memoryCache.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
+  }
+
+  async del(key) {
+    memoryCache.delete(key);
+    if (this.redis) {
+      try {
+        await this.redis.del(key);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  /**
+   * Distributed leader lock using Redis SET NX PX + Lua compare-and-delete.
+   * Ensures scheduled sweeps or singleton jobs execute on exactly ONE replica at a time.
+   */
+  async acquireLock(lockKey, ttlMs = 60000) {
+    const token = crypto.randomUUID();
+    if (this.redis) {
+      try {
+        const res = await this.redis.set(`lock:${lockKey}`, token, 'PX', ttlMs, 'NX');
+        if (res !== 'OK') {
+          return { acquired: false, release: async () => {} };
+        }
+        return {
+          acquired: true,
+          release: async () => {
+            try {
+              const lua = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`;
+              await this.redis.eval(lua, 1, `lock:${lockKey}`, token);
+            } catch {
+              // ignore
+            }
+          },
+        };
+      } catch {
+        // fall through to local memory lock
+      }
+    }
+    const now = Date.now();
+    const existing = this.localLocks.get(lockKey);
+    if (existing && existing.expiresAt > now) {
+      return { acquired: false, release: async () => {} };
+    }
+    this.localLocks.set(lockKey, { token, expiresAt: now + ttlMs });
+    return {
+      acquired: true,
+      release: async () => {
+        if (this.localLocks.get(lockKey)?.token === token) {
+          this.localLocks.delete(lockKey);
+        }
+      },
+    };
+  }
+
+  /**
+   * Cross-replica invalidation bus via Redis Pub/Sub (dsa:bus:invalidate).
+   * Always invokes local handlers immediately as well so single-node setups stay consistent.
+   */
+  async publishInvalidation(type, payload = {}) {
+    const msg = { type, payload, ts: Date.now() };
+    for (const handler of this.invalidationHandlers) {
+      try { handler(msg); } catch { /* ignore handler errors */ }
+    }
+    if (this.redis) {
+      try {
+        await this.redis.publish('dsa:bus:invalidate', JSON.stringify(msg));
+      } catch {
+        // non-fatal
+      }
+    }
+  }
+
+  subscribeInvalidation(handler) {
+    this.invalidationHandlers.add(handler);
+    if (this.redis && !this.redisSub && !process.env.NODE_TEST_CONTEXT && typeof this.redis.duplicate === 'function') {
+      try {
+        this.redisSub = this.redis.duplicate();
+        this.redisSub.on('error', () => {});
+        this.redisSub.on('message', (_ch, raw) => {
+          try {
+            const parsed = JSON.parse(raw);
+            for (const h of this.invalidationHandlers) {
+              try { h(parsed); } catch { /* ignore */ }
+            }
+          } catch { /* ignore malformed */ }
+        });
+        this.redisSub.subscribe('dsa:bus:invalidate').catch(() => {});
+      } catch {
+        this.redisSub = null;
+      }
+    }
+    return () => this.invalidationHandlers.delete(handler);
+  }
+
+  /**
+   * Shared API key cooldown sync across replicas (Redis hash dsa:key_cooldowns).
+   */
+  async setKeyCooldown(poolName, keyIndex, untilMs) {
+    if (!this.redis || process.env.NODE_TEST_CONTEXT) return;
+    try {
+      await this.redis.hset(`dsa:cooldowns:${poolName}`, String(keyIndex), String(untilMs));
+      await this.redis.pexpire(`dsa:cooldowns:${poolName}`, 2 * 60 * 60 * 1000);
+    } catch { /* non-fatal */ }
+  }
+
+  async getKeyCooldowns(poolName) {
+    if (!this.redis || process.env.NODE_TEST_CONTEXT) return {};
+    try {
+      const raw = await this.redis.hgetall(`dsa:cooldowns:${poolName}`);
+      const out = {};
+      for (const [k, v] of Object.entries(raw || {})) {
+        const ts = Number(v);
+        if (Number.isFinite(ts) && ts > Date.now()) out[k] = ts;
+      }
+      return out;
+    } catch {
+      return {};
+    }
   }
 
   /**
@@ -226,6 +349,10 @@ class CacheService {
   }
 
   async close() {
+    if (this.redisSub) {
+      try { await this.redisSub.quit(); } catch { this.redisSub.disconnect(); }
+      this.redisSub = null;
+    }
     if (this.redis) {
       try {
         await this.redis.quit();

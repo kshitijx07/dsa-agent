@@ -6,6 +6,7 @@ import { logger } from '../core/utils/logger.js';
 const { Pool } = pg;
 
 let pool = null;
+let readPool = null;
 
 /** During test runs, refuse any database that is not a dedicated *_test database (see config). */
 export function assertDatabaseAllowed(cfg = config) {
@@ -54,8 +55,68 @@ export function getPool() {
   return pool;
 }
 
+export function getReadPool() {
+  if (!config.databaseReadUrl) return getPool();
+  if (!readPool) {
+    assertDatabaseAllowed();
+    readPool = new Pool({
+      connectionString: config.databaseReadUrl,
+      max: config.pgPoolMax,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 5000,
+    });
+    readPool.on('error', (err) => {
+      logger.error({ event: 'pg_read_pool_error', message: err.message });
+    });
+  }
+  return readPool;
+}
+
 export async function query(text, params = []) {
   return getPool().query(text, params);
+}
+
+/**
+ * Routes read-only OLAP/vector/leaderboard queries to DATABASE_READ_URL when configured,
+ * falling back transparently to the primary pool on single-DB setups.
+ */
+export async function queryRead(text, params = []) {
+  return getReadPool().query(text, params);
+}
+
+export function getPoolStats() {
+  return {
+    totalCount: pool?.totalCount || 0,
+    idleCount: pool?.idleCount || 0,
+    waitingCount: pool?.waitingCount || 0,
+    readReplicaEnabled: Boolean(config.databaseReadUrl),
+  };
+}
+
+/**
+ * Runs a transaction with PostgreSQL Row-Level Security (RLS) strictly enabled via SET LOCAL.
+ * Even a buggy query inside fn() cannot read or mutate another tenant's rows.
+ */
+export async function withTenantTransaction(userId, role = 'user', fn) {
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('app.current_user_id', $1, true)`, [String(userId || '')]);
+    await client.query(`SELECT set_config('app.current_role', $1, true)`, [String(role || 'user')]);
+    await client.query(`SELECT set_config('app.enforce_rls', 'on', true)`);
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // Preserve original error
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 export async function withTransaction(fn) {
@@ -98,6 +159,10 @@ export async function checkDatabaseHealth() {
 }
 
 export async function closePool() {
+  if (readPool) {
+    await readPool.end();
+    readPool = null;
+  }
   if (pool) {
     await pool.end();
     pool = null;

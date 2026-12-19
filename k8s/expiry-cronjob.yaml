@@ -1,0 +1,76 @@
+# Singleton scheduled job replacing per-pod setInterval expiry sweeps in EKS production.
+# Aligns with default namespace, non-root UID 10001 (Dockerfile), and ESO secret names.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: dsa-expiry-and-outbox-sweep
+  namespace: default
+  labels:
+    app: dsa-expiry-and-outbox-sweep
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 180
+      template:
+        metadata:
+          labels:
+            app: dsa-expiry-and-outbox-sweep
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: sweeper
+              image: REPLACE_WITH_ECR_IMAGE_URI
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+              command: ["node", "scripts/runExpirySweep.js"]
+              envFrom:
+                - secretRef:
+                    name: dsa-swarm-secrets
+              env:
+                - name: NODE_ENV
+                  value: "production"
+                - name: AWS_REGION
+                  value: "REPLACE_WITH_AWS_REGION"
+                - name: DB_HOST
+                  value: "REPLACE_WITH_DB_HOST"
+                - name: DB_NAME
+                  value: "dsa_intelligence"
+                - name: DB_SSL
+                  value: "require"
+                - name: DB_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: dsa-db-credentials
+                      key: DB_USER
+                - name: DB_PASSWORD_FILE
+                  value: "/var/run/secrets/db/DB_PASSWORD"
+              volumeMounts:
+                - name: db-credentials
+                  mountPath: /var/run/secrets/db
+                  readOnly: true
+              resources:
+                requests:
+                  cpu: "100m"
+                  memory: "128Mi"
+                limits:
+                  cpu: "250m"
+                  memory: "256Mi"
+          volumes:
+            - name: db-credentials
+              secret:
+                secretName: dsa-db-credentials

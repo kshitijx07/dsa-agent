@@ -6,11 +6,13 @@ on:
       - main
     paths:
       - 'terraform/**'
+      - 'terraform-gcp/**'
   pull_request:
     branches:
       - main
     paths:
       - 'terraform/**'
+      - 'terraform-gcp/**'
 
 permissions:
   contents: read
@@ -29,11 +31,19 @@ jobs:
         with:
           terraform_version: 1.9.8
 
-      - name: Terraform Format Check
-        run: terraform fmt -check -recursive terraform/
+      - name: Terraform Format Check (AWS + GCP)
+        run: |
+          terraform fmt -check -recursive terraform/
+          terraform fmt -check -recursive terraform-gcp/
 
-      - name: Terraform Init (Offline Backend-Free)
+      - name: Terraform Init (AWS, Offline Backend-Free)
         run: terraform -chdir=terraform init -backend=false -lockfile=readonly
 
-      - name: Terraform Validate
+      - name: Terraform Validate (AWS)
         run: terraform -chdir=terraform validate
+
+      - name: Terraform Init (GCP, Offline Backend-Free)
+        run: terraform -chdir=terraform-gcp init -backend=false -lockfile=readonly
+
+      - name: Terraform Validate (GCP)
+        run: terraform -chdir=terraform-gcp validate

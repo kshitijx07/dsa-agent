@@ -12,6 +12,8 @@ import {
 } from '../config/plans.js';
 import { ACTIVE_PLANS, readUsageSummary } from '../backend/middleware/entitlements.js';
 import { resetRateLimitForUser } from '../backend/middleware/rateLimiter.js';
+import { cacheService } from './cacheService.js';
+import { governanceService } from './governanceService.js';
 import { logger } from '../core/utils/logger.js';
 
 export const ALLOWED_RAZORPAY_ORIGINS = Object.freeze([
@@ -99,6 +101,7 @@ function periodEndForCycle(cycle, now = new Date()) {
 export class BillingService {
   constructor(deps = {}) {
     this.dbQuery = deps.dbQuery || pgQuery;
+    this.isMockDb = Boolean(deps.dbQuery);
     this.withTx = deps.withTransaction || (deps.dbQuery ? (fn) => fn({ query: deps.dbQuery }) : withTransaction);
     this.plans = deps.plans || ACTIVE_PLANS;
     this.billingMode = deps.billingMode || config.billingMode || 'demo';
@@ -109,7 +112,12 @@ export class BillingService {
     this.stripeSecretKey = deps.stripeSecretKey ?? config.stripeSecretKey;
     this.stripeWebhookSecret = deps.stripeWebhookSecret ?? config.stripeWebhookSecret;
     this.fetchImpl = deps.fetchImpl || globalThis.fetch;
-    this.onPlanChanged = deps.onPlanChanged || ((uid) => resetRateLimitForUser(uid));
+    this.governance = deps.governanceService || governanceService;
+    this.onPlanChanged = deps.onPlanChanged || (async (uid) => {
+      await resetRateLimitForUser(uid);
+      await cacheService.del(`auth:user:${uid}`);
+      await cacheService.publishInvalidation('auth_cache_invalidate', { userId: uid });
+    });
   }
 
   _isSandboxMode() {
@@ -213,6 +221,17 @@ export class BillingService {
             JSON.stringify({ previousPlanTier: row.plan_tier, previousPeriodEnd: row.current_period_end }),
           ]
         );
+        if (!this.isMockDb) {
+          await this.governance.enqueueOutboxEvent(
+            {
+              eventKey: `plan_changed:${eventKey}`,
+              eventType: 'plan_changed',
+              aggregateId: row.user_id,
+              payload: { userId: row.user_id, previousPlanTier: row.plan_tier, planTier: 'free', reason: 'expired' },
+            },
+            client
+          );
+        }
         downgraded.push({ userId: row.user_id, previousPlanTier: row.plan_tier });
       }
       return downgraded;
@@ -220,6 +239,16 @@ export class BillingService {
 
     for (const item of expired) {
       await Promise.resolve(this.onPlanChanged(item.userId)).catch(() => {});
+      if (!this.isMockDb) {
+        await this.governance.appendAuditLog({
+          actorId: 'system:expiry_sweeper',
+          action: 'subscription_expired',
+          targetType: 'subscription',
+          targetId: item.userId,
+          beforeState: { planTier: item.previousPlanTier },
+          afterState: { planTier: 'free', status: 'expired' },
+        });
+      }
       logger.info({ event: 'subscription_expired_to_free', userId: item.userId, previousPlanTier: item.previousPlanTier });
     }
     return { expiredCount: expired.length, users: expired };
@@ -919,6 +948,13 @@ export class BillingService {
     }
     logger.info({ event: 'admin_role_updated', actorId, targetUserId, role });
     await Promise.resolve(this.onPlanChanged(targetUserId)).catch(() => {});
+    await this.governance.appendAuditLog({
+      actorId,
+      action: 'admin_role_updated',
+      targetType: 'user',
+      targetId: targetUserId,
+      afterState: { role, showOnLeaderboard: res.rows[0]?.showOnLeaderboard },
+    });
     return res.rows[0];
   }
 
@@ -945,7 +981,97 @@ export class BillingService {
       periodEndOverride,
     });
     logger.info({ event: 'admin_plan_granted', actorId, targetUserId, planTier: cleanTier });
+    if (!this.isMockDb) {
+      await this.governance.enqueueOutboxEvent({
+        eventKey: `plan_changed:admin:${actorId}:${targetUserId}:${cleanTier}:${Date.now()}`,
+        eventType: 'plan_changed',
+        aggregateId: targetUserId,
+        payload: { userId: targetUserId, planTier: cleanTier, reason: 'admin_grant' },
+      }).catch(() => {});
+    }
+    await this.governance.appendAuditLog({
+      actorId,
+      action: 'admin_plan_granted',
+      targetType: 'subscription',
+      targetId: targetUserId,
+      afterState: { planTier: cleanTier, billingCycle: cleanCycle, expiresInSeconds: expiresInSeconds || null },
+    });
     return sub;
+  }
+
+  /**
+   * Daily Billing Reconciliation: compares local active paid subscriptions against
+   * live Stripe/Razorpay provider APIs (never mutates local tiers automatically without operator review).
+   */
+  async reconcileSubscriptions() {
+    const res = await this.dbQuery(
+      `SELECT id, user_id, plan_tier, status, provider, provider_subscription_id, current_period_end
+       FROM subscriptions
+       WHERE plan_tier <> 'free'
+       ORDER BY updated_at DESC
+       LIMIT 200`
+    );
+    const rows = res.rows || [];
+    const report = {
+      checkedAt: new Date().toISOString(),
+      totalPaid: rows.length,
+      synced: 0,
+      skipped: 0,
+      drifted: [],
+    };
+    for (const row of rows) {
+      if (row.provider === 'demo' || row.provider === 'admin_grant' || !row.provider_subscription_id) {
+        report.skipped += 1;
+        continue;
+      }
+      if (row.provider === 'stripe' && this.stripeSecretKey) {
+        try {
+          const r = await this.fetchImpl(
+            `https://api.stripe.com/v1/subscriptions/${encodeURIComponent(row.provider_subscription_id)}`,
+            { headers: { Authorization: `Bearer ${this.stripeSecretKey}` } }
+          );
+          if (!r.ok) {
+            report.drifted.push({ userId: row.user_id, provider: 'stripe', localStatus: row.status, remoteStatus: `http_${r.status}` });
+            continue;
+          }
+          const remote = await r.json();
+          if (remote.status !== row.status) {
+            report.drifted.push({ userId: row.user_id, provider: 'stripe', localStatus: row.status, remoteStatus: remote.status });
+          } else {
+            report.synced += 1;
+          }
+        } catch (err) {
+          report.drifted.push({ userId: row.user_id, provider: 'stripe', localStatus: row.status, remoteStatus: `error:${err.message}` });
+        }
+      } else if ((row.provider === 'razorpay' || row.provider === 'razorpay_sandbox') && this.razorpayKeyId) {
+        try {
+          const authHeader =
+            this.razorpayKeySecret
+              ? { Authorization: `Basic ${Buffer.from(`${this.razorpayKeyId}:${this.razorpayKeySecret}`).toString('base64')}` }
+              : {};
+          const r = await this.fetchImpl(
+            `${this.razorpayApiBase}/v1/subscriptions/${encodeURIComponent(row.provider_subscription_id)}`,
+            { headers: authHeader }
+          );
+          if (!r.ok) {
+            report.drifted.push({ userId: row.user_id, provider: row.provider, localStatus: row.status, remoteStatus: `http_${r.status}` });
+            continue;
+          }
+          const remote = await r.json();
+          const remoteStatus = String(remote.status || 'unknown').toLowerCase();
+          if (remoteStatus !== 'unknown' && remoteStatus !== row.status) {
+            report.drifted.push({ userId: row.user_id, provider: row.provider, localStatus: row.status, remoteStatus });
+          } else {
+            report.synced += 1;
+          }
+        } catch (err) {
+          report.drifted.push({ userId: row.user_id, provider: row.provider, localStatus: row.status, remoteStatus: `error:${err.message}` });
+        }
+      } else {
+        report.skipped += 1;
+      }
+    }
+    return report;
   }
 }
 

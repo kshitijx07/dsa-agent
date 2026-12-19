@@ -31,7 +31,7 @@
    - [4.2 9-Node LangGraph Multi-Agent Orchestration](#42-9-node-langgraph-multi-agent-orchestration)
    - [4.3 End-to-End Request Wiring & Lifecycle Sequence](#43-end-to-end-request-wiring--lifecycle-sequence)
    - [4.4 Complete 17-Table PostgreSQL + pgvector ER Diagram](#44-complete-17-table-postgresql--pgvector-er-diagram)
-5. [Database Structure, Schema & Migrations Reference (001–011)](#5-database-structure-schema--migrations-reference-001011)
+5. [Database Structure, Schema & Migrations Reference (001–013)](#5-database-structure-schema--migrations-reference-001013)
    - [5.1 Knowledge Corpus & Tenant-Scoped Private RAG Tables](#51-knowledge-corpus--tenant-scoped-private-rag-tables)
    - [5.2 Conversation State, LangGraph Checkpoints & Audit Tables](#52-conversation-state-langgraph-checkpoints--audit-tables)
    - [5.3 Authentication, RBAC, Learner Memory & Semantic Cache Tables](#53-authentication-rbac-learner-memory--semantic-cache-tables)
@@ -66,6 +66,7 @@
 17. [Environment Configuration Reference](#17-environment-configuration-reference)
 18. [Operational Troubleshooting](#18-operational-troubleshooting)
 19. [3-Tier Subscriptions, RBAC, Razorpay Sandbox, Company Prep Advisor & Leaderboard](#19-3-tier-subscriptions-rbac-razorpay-sandbox-company-prep-advisor--leaderboard)
+20. [Production System Design, Scaling, Governance & SRE Controls](#20-production-system-design-scaling-governance--sre-controls)
 
 ---
 
@@ -74,7 +75,7 @@
 The **DSA Multi-Agent LangGraph Intelligence Platform** (`v3.0.0`) is a full-stack GenAI engineering assistant focused on **Data Structures & Algorithms (DSA)** mastery, interview preparation, code analysis, and source-grounded retrieval.
 
 Instead of a single-prompt LLM wrapper, it wires together:
-- **PostgreSQL 16 + `pgvector` (`0.8.6`) Unified Store (`17` tables):** Combines `768`-dim HNSW cosine embeddings, generated `tsvector` GIN lexical indexes, JSONB topic/difficulty metadata, `parent_sections -> chunks` context expansion, user-scoped `visibility` isolation, SM-2 learner memory, vector `semantic_cache`, problem `statement_embedding` similarity, LangGraph checkpoints, RBAC auth/revocation, and audit trails.
+- **PostgreSQL 16 + `pgvector` (`0.8.6`) Unified Store (`34` base tables incl. `migrations_history` + `mv_leaderboard_rankings`):** Combines `768`-dim shared/private partial HNSW cosine indexes, generated `tsvector` GIN lexical indexes, JSONB topic/difficulty metadata, `parent_sections -> chunks` context expansion, user-scoped `visibility` isolation + expand-contract RLS policies on 6 tables, SM-2 learner memory, vector `semantic_cache`, problem `statement_embedding` similarity, LangGraph checkpoints, RBAC auth/revocation/rotating refresh tokens, scoped `mcp_tokens`, `organizations` cohorts, FinOps AI usage ledger (`cached_tokens`), transactional outbox, webhook DLQ, feature flags, and tamper-evident hash-chained audit trail.
 - **9-Node LangGraph `StateGraph`:** Selectively routes requests across `inputGuardrail -> visionExtractor (optional) -> intentClassifier -> queryPlanner -> [retrievalAgent (single or dual-compare) || codeAnalyzer] -> problemSolver -> validator -> synthesizer`.
 - **19 Production RAG & Agentic Flows:** From user-uploaded private notes, GitHub DSA repo sync, past solved submissions and a memory of your own wrong attempts to anti-spoiler editorial slicing, similar problem ladders, starter template injection, parallel "X vs Y" concept comparison, and spaced-repetition micro-quizzes.
 - **Unified Interface Layer:** Express REST API v1 + Server-Sent Events (SSE) token/node streaming (`backend/server.js`), Gemini-style **in-chat MCP Tools** + external **stdio MCP server** (`backend/mcp-server.js`), and interactive CLI (`core/cliQuery.js`) all share `services/dsaService.js`.
@@ -428,9 +429,9 @@ erDiagram
 
 ---
 
-## 5. Database Structure, Schema & Migrations Reference (001–011)
+## 5. Database Structure, Schema & Migrations Reference (001–013)
 
-All schema changes run idempotently via `node db/migrate.js` (`npm run migrate`) and are tracked in **`migrations_history`**. Live local database verified with PostgreSQL 16 + **`pgvector 0.8.6`**, **`11/11` applied migrations**, **`24` tables**, **`20` seeded + platform problems**, **`8` company tracks**, **`47` company-question mappings**, and **`10` cheat sheets**.
+All schema changes run idempotently via `node db/migrate.js` (`npm run migrate`) and are tracked in **`migrations_history`**. Live local database verified with PostgreSQL 16 + **`pgvector 0.8.6`**, **`13/13` applied migrations**, **`34` base tables** (`33` application tables + `migrations_history`) + **`mv_leaderboard_rankings`**, **`20` seeded + platform problems**, **`8` company tracks**, **`47` company-question mappings**, and **`10` cheat sheets**.
 
 | Migration | Schema Objects Added |
 | :--- | :--- |
@@ -445,6 +446,8 @@ All schema changes run idempotently via `node db/migrate.js` (`npm run migrate`)
 | [`009_seed_companies_and_cheatsheets.sql`](db/migrations/009_seed_companies_and_cheatsheets.sql) | Seeds 8 more canonical DSA problems (`trapping-rain-water`, `lru-cache`, `rotting-oranges`, `word-break`, `sliding-window-maximum`, `meeting-rooms-ii`, `kth-largest-element`, `median-of-two-sorted-arrays`), 8 company tracks (Google, Amazon, Meta, Microsoft, Apple, Atlassian, Uber, Stripe), 47 company-question mappings, and 10 Markdown cheat sheets. |
 | [`010_razorpay_sandbox_provider.sql`](db/migrations/010_razorpay_sandbox_provider.sql) | Extends `subscriptions.provider` CHECK constraint to `('demo', 'stripe', 'razorpay_sandbox', 'razorpay', 'admin_grant')`. |
 | [`011_subscription_expiry_state.sql`](db/migrations/011_subscription_expiry_state.sql) | Extends `subscriptions.status` CHECK constraint to `('active', 'trialing', 'past_due', 'canceled', 'expired')` and adds partial index `idx_subscriptions_expiring` for fast automatic expiry sweeps. |
+| [`012_production_system_design.sql`](db/migrations/012_production_system_design.sql) | Adds `ai_usage_ledger` (exact integer micro-USD FinOps), `outbox_events` (`SKIP LOCKED` + backoff/DLQ), `webhook_dlq`, `admin_audit_trail` (SHA-256 hash chain + immutable `BEFORE UPDATE OR DELETE` trigger), `system_feature_flags` (6 kill switches), `refresh_tokens` (RFC 9700 rotating tokens + `family_id`), `organizations` + `org_memberships`, and expand-contract RLS helper `app_tenant_allows()` + policies on `documents`, `conversations`, `user_company_progress`, and `learner_topic_memory`. |
+| [`013_system_design_completion.sql`](db/migrations/013_system_design_completion.sql) | Completes RLS on `chunks` and `conversation_turns`; adds `chunks.visibility` sync trigger + partial HNSW indexes (`idx_chunks_embedding_shared_hnsw`, `idx_chunks_embedding_private_hnsw`); adds `ai_usage_ledger.cached_tokens`, `mcp_tokens` (SHA-256 hashed scoped remote MCP tokens), and `mv_leaderboard_rankings` materialized view with unique index for concurrent refresh. |
 
 ### 5.1 Knowledge Corpus & Tenant-Scoped Private RAG Tables
 - **`sources`**: Registered ingestion origins (`source_key`, `source_type`, `connector_type`, `uri`, `license`, `attribution`, `config`, `status`, `last_synced_at`).
@@ -1012,10 +1015,11 @@ Earlier full run (2026-12-14; integration, e2e and sandbox suites were not re-ru
 
 | Check | Result |
 | :--- | :--- |
-| `npm test` (unit + adversarial) | 322/322 passed |
-| `npm run test:integration` (isolated `dsa_intelligence_test` DB, Redis DB 15) | 40/40 passed |
-| `npm run test:e2e` | 1/1 passed |
-| `npm run lint` (syntax check, 96 modules) / `npm run build` | passed / built (`1614` modules, no chunk-size warning) |
+| `npm test` (unit + adversarial, 2026-12-19) | 379/379 passed (`0` failed, `8.25s`) |
+| `npm run lint` / `npm run build` (2026-12-19) | passed (`126` JS modules) / built (`1623` modules, `6.51s`) |
+| Live local system-design verification (2026-12-19) | Passed: JWKS, `/metrics` 401/403/200 Prometheus, `SameSite=Strict` refresh rotation + `TOKEN_REUSE_DETECTED`, feature-flag `503` kill switch, FinOps, audit chain verify + immutable trigger, 6-table non-superuser RLS isolation, partial HNSW split + visibility sync trigger, Streamable HTTP MCP scoped tokens (`initialize`/`tools/list`/`tools/call`/`403`/revoke/`401`), B2B mentor cohort isolation, billing reconcile, live `refundQuota`, `runExpirySweep.js`, `archiveOldLedgers.js` dry-run + concurrent MV refresh |
+| `npm run test:integration` (earlier 2026-12-14, isolated `dsa_intelligence_test` DB, Redis DB 15) | 40/40 passed |
+| `npm run test:e2e` (earlier 2026-12-14) | 1/1 passed |
 | `npm audit --omit=dev --audit-level=critical` (CI gate) | passes (0 critical; 5 high, 7 moderate remaining in `@langchain/core`, `@langchain/langgraph`, `langsmith`, `zod`, `qs`, `semver`, `uuid`) |
 | `terraform fmt -check` / `validate` (`hashicorp/aws v5.100.0`) | passed |
 | Browser check (headless Chromium, 320–1280 px, dark and light) | no console errors, no sideways scrolling, every form field named, visible keyboard focus |
@@ -1033,7 +1037,10 @@ The offline retrieval scores in 16.1 come from a small corpus written to match t
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `PORT` / `LOG_LEVEL` | `3001` / `info` | Express HTTP port and Winston log level |
-| `DATABASE_URL` | `postgresql://postgres:postgres@localhost:5432/dsa_intelligence` | PostgreSQL 16 + `pgvector` URI |
+| `DATABASE_URL` / `DATABASE_READ_URL` | `postgresql://postgres:postgres@localhost:5432/dsa_intelligence` / `""` | Primary PostgreSQL 16 + `pgvector` URI and optional read-replica URI for `queryRead()` |
+| `SANDBOX_MODE` / `SANDBOX_REMOTE_URL` / `SANDBOX_REMOTE_TOKEN` | `disabled` / `""` / `""` | `disabled`, local ephemeral `docker`, or HTTPS `remote` Firecracker/gVisor execution service |
+| `JWT_ALGORITHM` / `JWT_PRIVATE_KEY` / `JWT_PUBLIC_KEY` / `JWT_KEY_ID` | `HS256` / `""` / `""` / `dsa-key-1` | Default `HS256`; set `RS256` + PEM pair to enable `/.well-known/jwks.json` |
+| `REFRESH_TOKEN_EXPIRES_IN_SECONDS` / `METRICS_TOKEN` / `WORKER_RUNS_SWEEPER` / `API_RUNS_SWEEPER` / `ADMIN_STEP_UP_SECONDS` | `1209600` / `""` / `false` / `true` / `0` | Rotating `SameSite=Strict` refresh TTL (14d), Prometheus `/metrics` bearer token, worker/API sweeper toggles, optional admin step-up recency window |
 | `VECTOR_STORE_BACKEND` | `pgvector` | Vector backend (only `pgvector` is supported) |
 | `GEMINI_API_KEY` | `""` | Comma-separated Gemini API keys, rotated by each key's limits (section 7.4) |
 | `GEMINI_MODEL` / `GEMINI_PRO_MODEL` / `GEMINI_ELITE_MODEL` / `GEMINI_FALLBACK_MODEL` | `gemini-2.5-flash` / `gemini-2.5-flash` / `gemini-2.5-pro` / `gemini-3-flash-preview` | Per-tier primary and fallback Gemini models routed via `LLMHarness.forTier()` |
@@ -1110,6 +1117,29 @@ The offline retrieval scores in 16.1 come from a small corpus written to match t
 | GCP: `terraform apply` wants to delete `dsa-agent-gemini-api-key` | `TF_VAR_gemini_api_key` was not exported. Export it from `.env` and plan again. |
 | GCP: site returns CORS errors | Use the `https://dsa-agent-api-<project-number>.asia-south1.run.app` URL; it is the one in `CORS_ORIGINS`. |
 | Node test runner hangs after suite finishes | It should not: every suite closes its database pool and Redis client. A hang means a test left a connection open, so fix the teardown rather than adding `--test-force-exit`. |
+
+---
+
+## 20. Production System Design, Scaling, Governance & SRE Controls
+
+### Live-Implemented & Verified Locally
+- **Read/Write Pool Separation & Pool Telemetry:** `db/pool.js` exposes `queryRead()` (wired into `gamificationService.getLeaderboard()`, `db/vectorStore.js` `denseSearch`/`lexicalSearch`, and `orgService`), `getPoolStats()`, and `withTenantTransaction(userId, role, fn)` (`SET LOCAL app.enforce_rls = 'on'`). RLS policies cover **6 tables**: `documents`, `chunks`, `conversations`, `conversation_turns`, `user_company_progress`, and `learner_topic_memory`. *Note:* local Docker connects as superuser `postgres` (`rolsuper=true, rolbypassrls=true`), which bypasses PostgreSQL RLS; all policies were verified using a non-superuser `NOBYPASSRLS` role where User B saw `0` rows of User A's private data. Production deployments must connect with a least-privilege non-superuser app role to enforce RLS engine-side.
+- **Shared vs. Private HNSW Partitions & Leaderboard MV (`013`):** `chunks.visibility` syncs via trigger from `documents`, backed by separate partial HNSW indexes (`idx_chunks_embedding_shared_hnsw`, `idx_chunks_embedding_private_hnsw`). `mv_leaderboard_rankings` supports lock-free `REFRESH MATERIALIZED VIEW CONCURRENTLY` via `scripts/archiveOldLedgers.js` and worker outbox handlers.
+- **Cross-Replica Resilience (`services/cacheService.js`, `prompts/llmHarness.js`):** Redis `SET NX PX` + Lua compare-and-delete leader locks (`expiry_sweep_job`), `dsa:bus:invalidate` Pub/Sub invalidation (auth identity cache, feature flags, plan rate-limit resets), shared API key cooldown hashes (`dsa:cooldowns:<pool>` pulled via `applyRemoteCooldowns()`), and Redis-synced `CircuitBreaker` state (`dsa:cb:gemini_llm`).
+- **Auth Hardening, Step-Up & Zero-Trust Sessions (`services/authService.js`, `backend/server.js`):** Rotating opaque `dsa_refresh` `HttpOnly; SameSite=Strict` cookies (`POST /api/v1/auth/refresh`) with full `family_id` revocation on reuse (`401 TOKEN_REUSE_DETECTED`), optional `RS256` signing + `GET /.well-known/jwks.json`, optional `ADMIN_STEP_UP_SECONDS` recent-login guard on admin role/plan mutations, and 30s Redis identity/plan cache invalidated on plan/role/logout mutations.
+- **Streamable HTTP Remote MCP (`services/mcpTokenService.js`):** JSON-RPC 2.0 `POST /api/v1/mcp/http` (`initialize`, `tools/list`, `tools/call`) authenticated by SHA-256 hashed scoped tokens (`mcp:read`, `mcp:coach`, `mcp:private_notes`) managed at `/api/v1/mcp/tokens`, decoupled from browser sessions.
+- **B2B Multi-Org Cohorts (`services/orgService.js`):** `/api/v1/orgs`, `/api/v1/orgs/:orgId/members`, and `/api/v1/orgs/:orgId/summary` enforce strict org-scoped ABAC so mentors see only anonymized mastery/topic aggregates for assigned students (zero emails, zero billing, zero cross-org access).
+- **Transactional Outbox, Billing Reconciliation & DLQ Replay:** `gamificationService.awardXp()` writes `xp_awarded` and `billingService` writes `plan_changed` into `outbox_events` consumed by `ingestion/worker.js` handlers; `POST /api/v1/admin/billing/reconcile` detects Stripe/Razorpay status drift; `POST /api/v1/admin/webhook-dlq/:id/replay` replays failed webhooks.
+- **Automatic Quota Refunds & FinOps (`backend/middleware/entitlements.js`, `prompts/llmHarness.js`):** `refundQuota()` returns consumed credits on upstream `5xx` errors; `ai_usage_ledger` records `user_id`, `plan_tier`, `trace_id`, `node_name`, `cached_tokens`, and exact integer micro-USD cost.
+- **Observability, Kill Switches & Resumable SSE:** Protected Prometheus `GET /metrics` (`0.0.4`), SHA-256 hash-chained `admin_audit_trail` with immutable trigger, 6 runtime feature flags + `maintenance_mode`, and Redis Streams SSE buffering with live `id:` frame headers + `GET /api/v1/streams/:runId?lastEventId=...`.
+- **Admin SRE Console (`src/components/AdminConsolePage.jsx`):** Live controls for Feature Flags, 30d FinOps table, Audit Chain verify, Reconcile Billing, Outbox processing, and Webhook DLQ replay.
+
+### Production Infrastructure Blueprints (Not Deployed to Cloud)
+- [`execution/remoteSandboxClient.js`](execution/remoteSandboxClient.js) + [`execution/sandboxServer.js`](execution/sandboxServer.js) — standalone HTTP execution-plane client & server (`POST /v1/execute`, `GET /healthz`, timing-safe bearer auth, zero DB imports) ready to host behind Firecracker/gVisor/Kata.
+- [`scripts/runExpirySweep.js`](scripts/runExpirySweep.js) + [`k8s/expiry-cronjob.yaml`](k8s/expiry-cronjob.yaml) — singleton leader-locked `CronJob` running every 5 minutes (pair with `API_RUNS_SWEEPER=false`).
+- [`scripts/archiveOldLedgers.js`](scripts/archiveOldLedgers.js) — safe `--dry-run` retention/archival helper for append-only ledgers + concurrent materialized view refresh (pair with `pg_partman` monthly partitions + S3/GCS Parquet exports at multi-million-row scale).
+- [`k8s/pgbouncer-deployment.yaml`](k8s/pgbouncer-deployment.yaml) — transaction-mode PgBouncer blueprint for connection pooling at replica scale.
+- CI offline golden-set eval gate (`npm run eval -- --offline`) already runs blocking in [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml).
 
 ---
 

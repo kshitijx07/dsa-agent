@@ -1,5 +1,7 @@
-import { describe, it } from 'node:test';
+import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { closePool } from '../../db/pool.js';
+import { cacheService } from '../../services/cacheService.js';
 
 import { DETERMINISTIC_TEST_SUITES, generateConstraintEdgeCases } from '../../execution/testSuites.js';
 import { chunkStructuredDocument } from '../../ingestion/chunkers/structureChunker.js';
@@ -329,5 +331,10 @@ describe('Phase 15: Regression Tests for Audited & Fixed Defects', () => {
     const aliceRead = await cp.loadLatestCheckpoint(thread, '', 'user-alice');
     assert.equal(bobRead, null);
     assert.equal(aliceRead?.state_payload?.summary, 'Alice private secret');
+  });
+
+  after(async () => {
+    await cacheService.close();
+    await closePool();
   });
 });

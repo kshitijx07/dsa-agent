@@ -13,14 +13,20 @@ export function traceMiddleware(req, res, next) {
   const start = Date.now();
 
   res.on('finish', () => {
+    const durationMs = Date.now() - start;
     if (req.path.startsWith('/api') || req.path.startsWith('/health')) {
+      metricsService.inc('requestsTotal');
+      if (res.statusCode >= 500) metricsService.inc('http5xx');
+      else if (res.statusCode >= 400) metricsService.inc('http4xx');
+      else if (res.statusCode >= 200) metricsService.inc('http2xx');
+      metricsService.observe('http', durationMs);
       logger.info({
         event: 'http_request',
         traceId,
         method: req.method,
         path: req.path,
         statusCode: res.statusCode,
-        durationMs: Date.now() - start,
+        durationMs,
         tenantId: req.tenantId || 'anonymous',
       });
     }

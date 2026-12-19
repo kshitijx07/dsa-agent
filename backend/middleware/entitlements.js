@@ -10,9 +10,41 @@ import {
   usagePeriodKey,
   usageResetAtIso,
 } from '../../config/plans.js';
-import config from '../../config/index.js';
+import { config } from '../../config/index.js';
+import { metricsService } from '../../services/metricsService.js';
 
 export const ACTIVE_PLANS = buildPlans(config);
+
+/**
+ * Refunds a consumed quota unit when an upstream dependency fails (5xx / LLM outage / timeout)
+ * so Free / Pro / Elite users are never penalized for server-side failures.
+ */
+export async function refundQuota({
+  user,
+  metric,
+  amount = 1,
+  dbQuery = pgQuery,
+  now = new Date(),
+} = {}) {
+  if (!user?.id || user.role === 'admin' || String(user.id).startsWith('service:')) return false;
+  const periodKey = usagePeriodKey(metric, now);
+  try {
+    const res = await dbQuery(
+      `UPDATE usage_daily
+       SET used = GREATEST(0, used - $4), updated_at = NOW()
+       WHERE user_id = $1 AND usage_date = $2::date AND metric = $3
+       RETURNING used`,
+      [user.id, periodKey, metric, Math.max(1, Number(amount) || 1)]
+    );
+    if (res.rowCount > 0) {
+      metricsService.inc('quotaRefunds');
+      return true;
+    }
+  } catch {
+    // Non-fatal
+  }
+  return false;
+}
 
 /**
  * Resolve the effective plan config object for an Express req.user (or anonymous caller).

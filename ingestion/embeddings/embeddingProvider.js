@@ -44,10 +44,24 @@ export function classifyKeyFailure(err) {
 }
 
 export class KeyRotator {
-  constructor(keys = []) {
+  constructor(keys = [], opts = {}) {
     this.keys = keys.filter(Boolean);
     this.index = 0;
     this.cooldowns = new Map(); // index -> timestamp ms
+    this.poolName = opts.poolName || 'default';
+    this.onCooldownSet = opts.onCooldownSet || null; // async (poolName, keyIndex, untilMs)
+  }
+
+  /** Merges newer remote cooldown timestamps (e.g. pulled from Redis) into local state. */
+  applyRemoteCooldowns(mapObj = {}) {
+    const now = Date.now();
+    for (const [idxStr, untilMs] of Object.entries(mapObj || {})) {
+      const idx = Number(idxStr);
+      const ts = Number(untilMs);
+      if (Number.isInteger(idx) && ts > now && ts > (this.cooldowns.get(idx) || 0)) {
+        this.cooldowns.set(idx, ts);
+      }
+    }
   }
 
   current() {
@@ -85,8 +99,12 @@ export class KeyRotator {
 
   markRateLimited(keyIndex, cooldownMs = 20000, reason = 'rate_limit') {
     if (keyIndex >= 0 && keyIndex < this.keys.length) {
-      this.cooldowns.set(keyIndex, Date.now() + cooldownMs);
-      logger.warn({ event: 'api_key_cooldown', keyIndex, cooldownMs, reason });
+      const untilMs = Date.now() + cooldownMs;
+      this.cooldowns.set(keyIndex, untilMs);
+      if (typeof this.onCooldownSet === 'function') {
+        Promise.resolve(this.onCooldownSet(this.poolName, keyIndex, untilMs)).catch(() => {});
+      }
+      logger.warn({ event: 'api_key_cooldown', pool: this.poolName, keyIndex, cooldownMs, reason });
     }
     // No extra rotate(): next() already moved past this key and skips benched keys. Rotating again here
     // would skip the next healthy key as well.

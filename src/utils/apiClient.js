@@ -1,7 +1,18 @@
 import { clearChatSessions } from './chatSession';
+import { clearWorkspaceDrafts } from './workspaceDrafts';
 
 const TOKEN_KEY = 'dsa_platform_jwt';
 const USER_KEY = 'dsa_platform_user';
+
+export function safeExternalUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  try {
+    const parsed = new URL(rawUrl, typeof window !== 'undefined' ? window.location.origin : 'https://localhost');
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : '';
+  } catch {
+    return '';
+  }
+}
 
 export function getStoredToken() {
   try {
@@ -36,8 +47,9 @@ export function clearAuthSession() {
   } catch {
     // ignore
   }
-  // The chat kept in this browser belongs to the account that signed out (the server keeps the history).
+  // The chat and workspace drafts kept in this browser belong to the account that signed out.
   clearChatSessions();
+  clearWorkspaceDrafts();
 }
 
 export function buildAuthHeaders(extra = {}) {
@@ -48,19 +60,59 @@ export function buildAuthHeaders(extra = {}) {
   };
 }
 
-export async function authFetch(url, options = {}) {
+let refreshInFlight = null;
+
+export async function authFetch(url, options = {}, _retried = false) {
   const token = getStoredToken();
   const headers = buildAuthHeaders(options.headers || {});
   const res = await fetch(url, {
     ...options,
     headers,
   });
-  if (
-    res.status === 401 &&
-    token &&
-    !String(url).includes('/auth/login') &&
-    !String(url).includes('/auth/register')
-  ) {
+  const urlStr = String(url);
+  const isAuthRoute =
+    urlStr.includes('/auth/login') ||
+    urlStr.includes('/auth/register') ||
+    urlStr.includes('/auth/refresh') ||
+    urlStr.includes('/auth/logout');
+
+  if (res.status === 401 && token && !isAuthRoute) {
+    // Do NOT log out an admin when an endpoint asks for step-up re-authentication.
+    const peek = await res.clone().json().catch(() => ({}));
+    if (peek?.code === 'STEP_UP_REQUIRED') {
+      return res;
+    }
+
+    // Attempt one silent rotation using the HttpOnly SameSite=Strict refresh cookie.
+    if (!_retried) {
+      try {
+        if (!refreshInFlight) {
+          refreshInFlight = fetch('/api/v1/auth/refresh', {
+            method: 'POST',
+            credentials: 'include',
+          })
+            .then(async (rr) => {
+              if (!rr.ok) return null;
+              const data = await rr.json().catch(() => null);
+              if (data?.token) {
+                saveAuthSession(data);
+                return data;
+              }
+              return null;
+            })
+            .finally(() => {
+              refreshInFlight = null;
+            });
+        }
+        const refreshed = await refreshInFlight;
+        if (refreshed?.token) {
+          return authFetch(url, options, true);
+        }
+      } catch {
+        // Fall through to logout cleanup below
+      }
+    }
+
     clearAuthSession();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('auth:unauthorized'));
@@ -364,4 +416,62 @@ export async function adminRunExpirySweepRequest() {
   return apiJson('/api/v1/admin/billing/expire-sweep', {
     method: 'POST',
   });
+}
+
+// --- Admin SRE: Feature Flags, FinOps, Audit Chain, Outbox & Webhook DLQ ---
+export async function getAdminFlagsRequest() {
+  return apiJson('/api/v1/admin/flags');
+}
+
+export async function setAdminFlagRequest(flagKey, { enabled, description }) {
+  return apiJson(`/api/v1/admin/flags/${encodeURIComponent(flagKey)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled, ...(description !== undefined ? { description } : {}) }),
+  });
+}
+
+export async function getAdminFinopsRequest() {
+  return apiJson('/api/v1/admin/finops');
+}
+
+export async function getAdminAuditTrailRequest(limit = 20) {
+  return apiJson(`/api/v1/admin/audit-trail?limit=${encodeURIComponent(limit)}`);
+}
+
+export async function verifyAdminAuditChainRequest() {
+  return apiJson('/api/v1/admin/audit-trail/verify');
+}
+
+export async function getAdminWebhookDlqRequest(limit = 20) {
+  return apiJson(`/api/v1/admin/webhook-dlq?limit=${encodeURIComponent(limit)}`);
+}
+
+export async function runAdminOutboxProcessRequest(batchSize = 25) {
+  return apiJson('/api/v1/admin/outbox/process', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ batchSize }),
+  });
+}
+
+export async function reconcileAdminBillingRequest() {
+  return apiJson('/api/v1/admin/billing/reconcile', {
+    method: 'POST',
+  });
+}
+
+export async function replayAdminWebhookDlqRequest(id) {
+  return apiJson(`/api/v1/admin/webhook-dlq/${encodeURIComponent(id)}/replay`, {
+    method: 'POST',
+  });
+}
+
+export async function refreshSessionRequest() {
+  const data = await apiJson('/api/v1/auth/refresh', {
+    method: 'POST',
+    credentials: 'include',
+  });
+  if (data?.token) saveAuthSession(data);
+  return data;
 }

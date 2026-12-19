@@ -67,8 +67,13 @@ spec:
             # The API refuses to start in production without it.
             - name: CORS_ORIGINS
               value: "REPLACE_WITH_APP_ORIGIN"
+            - name: APP_BASE_URL
+              value: "REPLACE_WITH_APP_ORIGIN"
+            # Multi-replica EKS delegates expiry & outbox sweeps to dsa-ingestion-worker / CronJob.
+            - name: API_RUNS_SWEEPER
+              value: "false"
             - name: AWS_REGION
-              value: "us-east-1"
+              value: "REPLACE_WITH_AWS_REGION"
             # Database in parts; the password is a mounted file that updates when RDS rotates it.
             - name: DB_HOST
               value: "REPLACE_WITH_DB_HOST"

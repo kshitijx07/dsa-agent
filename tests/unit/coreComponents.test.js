@@ -1,5 +1,6 @@
-import { describe, it } from 'node:test';
+import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { closePool } from '../../db/pool.js';
 
 import { chunkStructuredDocument } from '../../ingestion/chunkers/structureChunker.js';
 import { chunkCodeDocument } from '../../ingestion/chunkers/codeChunker.js';
@@ -360,5 +361,10 @@ describe('Unit Tests: Core Platform Modules', () => {
     const parsedGh = parseGitHubRepoUrl('https://github.com/kshitijx07/dsa-agent/tree/main');
     assert.deepEqual(parsedGh, { owner: 'kshitijx07', repo: 'dsa-agent', branch: 'main' });
     assert.throws(() => parseGitHubRepoUrl('https://localhost/owner/repo'), /github\.com/i);
+  });
+
+  after(async () => {
+    await cacheService.close();
+    await closePool();
   });
 });

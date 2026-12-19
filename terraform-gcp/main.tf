@@ -430,6 +430,7 @@ resource "google_cloud_run_v2_job" "task" {
     google_project_iam_member.run_vertex_user,
     google_secret_manager_secret_version.db_password,
     google_secret_manager_secret_version.jwt,
+    google_secret_manager_secret_version.gemini,
     google_sql_user.app,
     google_sql_database.app,
   ]

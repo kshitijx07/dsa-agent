@@ -16,6 +16,7 @@ import {
 } from './harness.js';
 
 import { DETERMINISTIC_TEST_SUITES } from './testSuites.js';
+import { executeInRemoteSandbox } from './remoteSandboxClient.js';
 import { logger } from '../core/utils/logger.js';
 
 export { EXEC_SCRATCH_DIR, buildHarnessFiles, parseHarnessOutput, compareResults, inferSignature, describeType };
@@ -203,6 +204,10 @@ export async function executeInSandbox({
 
   if (!code || typeof code !== 'string' || code.length > MAX_CODE_CHARS) {
     throw new Error(`Code must be a non-empty string under ${MAX_CODE_CHARS} characters.`);
+  }
+
+  if (config.sandboxMode === 'remote') {
+    return executeInRemoteSandbox({ code, language, problemKey, testCases, stdin, traceId });
   }
 
   if (config.sandboxMode !== 'docker') {

@@ -1,25 +1,33 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { fileURLToPath } from 'node:url';
 import config from '../config/index.js';
 import { dsaService } from '../services/dsaService.js';
-import { authService } from '../services/authService.js';
+import { authService, getPublicJwks } from '../services/authService.js';
 import { platformService } from '../services/platformService.js';
 import { cacheService } from '../services/cacheService.js';
 import { billingService } from '../services/billingService.js';
 import { gamificationService, XP_VALUES } from '../services/gamificationService.js';
 import { companyService } from '../services/companyService.js';
 import { learnerMemoryService } from '../services/learnerMemoryService.js';
-import { checkDatabaseHealth, closePool } from '../db/pool.js';
+import { featureFlagService } from '../services/featureFlagService.js';
+import { governanceService } from '../services/governanceService.js';
+import { streamBufferService } from '../services/streamBufferService.js';
+import { metricsService } from '../services/metricsService.js';
+import { mcpTokenService, VALID_MCP_SCOPES } from '../services/mcpTokenService.js';
+import { orgService } from '../services/orgService.js';
+import { TOOL_REGISTRY, callTool } from '../core/toolRegistry.js';
+import { checkDatabaseHealth, closePool, getPoolStats } from '../db/pool.js';
 import { requestSanitizerMiddleware } from './middleware/sanitizer.js';
 import { traceMiddleware, errorHandlerMiddleware, publicErrorMessage } from './middleware/trace.js';
 import { logger } from '../core/utils/logger.js';
 import { createAuthMiddleware, requireAuth, requireRole } from './middleware/auth.js';
-import { enforceQuota, enforceChatInputLimits, requireEntitlement } from './middleware/entitlements.js';
+import { enforceQuota, enforceChatInputLimits, requireEntitlement, refundQuota } from './middleware/entitlements.js';
 import { CSP_DIRECTIVES, buildCorsOriginCheck } from './middleware/securityHeaders.js';
 import { createApiRateLimiter } from './middleware/rateLimiter.js';
 import { ALLOWED_LANGUAGES } from '../execution/languages.js';
@@ -265,6 +273,94 @@ const AdminPlanSchema = z.object({
   expiresInSeconds: z.coerce.number().int().min(60).max(365 * 86400).optional(),
 });
 
+const AdminFlagUpdateSchema = z.object({
+  enabled: z.boolean(),
+  description: z.string().max(300).optional(),
+});
+
+const McpTokenCreateSchema = z.object({
+  name: z.string().min(2).max(80),
+  scopes: z.array(z.enum(VALID_MCP_SCOPES)).min(1).max(3).default(['mcp:read']),
+  expiresInDays: z.coerce.number().int().min(1).max(365).optional().default(30),
+});
+
+const OrgCreateSchema = z.object({
+  slug: z.string().min(2).max(64),
+  name: z.string().min(2).max(120),
+  planTier: z.enum(['free', 'pro', 'elite']).optional().default('elite'),
+  seatLimit: z.coerce.number().int().min(1).max(5000).optional().default(50),
+});
+
+const OrgMemberSchema = z.object({
+  userId: z.string().uuid(),
+  orgRole: z.enum(['owner', 'mentor', 'student']).optional().default('student'),
+});
+
+const REFRESH_COOKIE_NAME = 'dsa_refresh';
+
+function parseCookies(cookieHeader) {
+  const out = {};
+  if (!cookieHeader || typeof cookieHeader !== 'string') return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    try {
+      out[k] = decodeURIComponent(v);
+    } catch {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function buildRefreshCookieHeader(token, maxAgeSeconds) {
+  const parts = [
+    `${REFRESH_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'HttpOnly',
+    'SameSite=Strict',
+    'Path=/api/v1/auth',
+    `Max-Age=${Math.max(0, Math.floor(Number(maxAgeSeconds) || 0))}`,
+  ];
+  if (config.nodeEnv === 'production') parts.push('Secure');
+  return parts.join('; ');
+}
+
+function stepUpGuard(req, res, next) {
+  const maxAgeSec = Number(config.adminStepUpSeconds || 0);
+  if (maxAgeSec <= 0) return next();
+  const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '';
+  const parts = bearer.split('.');
+  let iat = 0;
+  try {
+    if (parts.length === 3) iat = Number(JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')).iat || 0);
+  } catch { iat = 0; }
+  if (!iat || Math.floor(Date.now() / 1000) - iat > maxAgeSec) {
+    return res.status(401).json({
+      error: `Recent authentication required (within ${maxAgeSec}s) for sensitive admin changes.`,
+      code: 'STEP_UP_REQUIRED',
+      traceId: req.traceId,
+    });
+  }
+  return next();
+}
+
+function clearRefreshCookieHeader() {
+  return buildRefreshCookieHeader('', 0);
+}
+
+function timingSafeMatch(a, b) {
+  const ba = Buffer.from(String(a || ''), 'utf8');
+  const bb = Buffer.from(String(b || ''), 'utf8');
+  if (ba.length === 0 || ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
+function httpErrorStatus(err) {
+  return err?.statusCode || err?.status || (err?.name === 'ZodError' ? 400 : 500);
+}
+
 export function createApp(service = dsaService, deps = {}) {
   const checkDb = deps.checkDatabaseHealth || checkDatabaseHealth;
   const authSvc = deps.authService || authService;
@@ -273,9 +369,41 @@ export function createApp(service = dsaService, deps = {}) {
   const gameSvc = deps.gamificationService || gamificationService;
   const compSvc = deps.companyService || companyService;
   const memSvc = deps.learnerMemoryService || learnerMemoryService;
+  const flagSvc = deps.featureFlagService || featureFlagService;
+  const govSvc = deps.governanceService || governanceService;
+  const streamSvc = deps.streamBufferService || streamBufferService;
+  const metricsSvc = deps.metricsService || metricsService;
+  const mcpTokSvc = deps.mcpTokenService || mcpTokenService;
+  const orgSvc = deps.orgService || orgService;
   const quotaOpts = deps.quotaDbQuery ? { dbQuery: deps.quotaDbQuery } : {};
   const quotaGuard = (metric, extra = {}) =>
     deps.skipQuotas ? (_req, _res, next) => next() : enforceQuota(metric, { ...quotaOpts, ...extra });
+  const refundIfServerError = async (req, metricsList, err) => {
+    if (deps.skipQuotas || httpErrorStatus(err) < 500) return;
+    for (const metric of metricsList) {
+      if (req.quota?.[metric]?.allowed && !req.quota[metric].bypassed) {
+        await refundQuota({ user: req.user, metric, ...quotaOpts });
+      }
+    }
+  };
+  const issueRefreshCookie = async (req, res, userId) => {
+    if (!userId || typeof authSvc.issueRefreshToken !== 'function') return;
+    try {
+      const rt = await authSvc.issueRefreshToken({
+        userId,
+        userAgent: req.headers['user-agent'] || '',
+        ipAddress: req.ip || '',
+      });
+      if (rt?.refreshToken) {
+        res.append(
+          'Set-Cookie',
+          buildRefreshCookieHeader(rt.refreshToken, authSvc.refreshExpiresInSeconds || config.refreshTokenExpiresInSeconds)
+        );
+      }
+    } catch {
+      // Non-fatal in unit tests or deployments before migration 012 is applied
+    }
+  };
   const app = express();
   // Without this, behind the load balancer every client has the balancer's IP (one shared rate limit).
   app.set('trust proxy', deps.trustProxy ?? config.trustProxy);
@@ -297,6 +425,14 @@ export function createApp(service = dsaService, deps = {}) {
       });
       res.json(result);
     } catch (err) {
+      await govSvc.recordWebhookDlq({
+        provider: 'stripe',
+        eventId: req.headers['stripe-signature'] ? String(req.headers['stripe-signature']).slice(0, 64) : null,
+        eventType: 'webhook_error',
+        headers: req.headers,
+        rawBody: req.body,
+        errorMessage: err.message,
+      });
       next(err);
     }
   });
@@ -309,6 +445,14 @@ export function createApp(service = dsaService, deps = {}) {
       });
       res.json(result);
     } catch (err) {
+      await govSvc.recordWebhookDlq({
+        provider: 'razorpay',
+        eventId: req.headers['x-razorpay-event-id'] ? String(req.headers['x-razorpay-event-id']).slice(0, 80) : null,
+        eventType: 'webhook_error',
+        headers: req.headers,
+        rawBody: req.body,
+        errorMessage: err.message,
+      });
       next(err);
     }
   });
@@ -338,33 +482,169 @@ export function createApp(service = dsaService, deps = {}) {
     });
   });
 
+  // Public JWKS endpoint for asymmetric RS256 JWT verification across services/gateways.
+  app.get('/.well-known/jwks.json', (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json(getPublicJwks());
+  });
+
+  // Prometheus metrics endpoint (protected by METRICS_TOKEN or admin JWT).
+  app.get('/metrics', async (req, res) => {
+    const bearer = req.headers.authorization?.startsWith('Bearer ')
+      ? req.headers.authorization.slice(7).trim()
+      : '';
+    const headerToken = String(req.headers['x-metrics-token'] || '');
+    const tokenOk =
+      Boolean(config.metricsToken) &&
+      (timingSafeMatch(headerToken, config.metricsToken) || timingSafeMatch(bearer, config.metricsToken));
+    if (!tokenOk) {
+      if (!bearer) {
+        return res.status(401).json({ error: 'Metrics authentication required.' });
+      }
+      try {
+        const verified = await authSvc.verifyAccessToken(bearer);
+        if (verified?.user?.role !== 'admin') {
+          return res.status(403).json({ error: 'Forbidden: admin role or metrics token required.' });
+        }
+      } catch {
+        return res.status(401).json({ error: 'Invalid metrics credentials.' });
+      }
+    }
+    res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(metricsSvc.toPrometheusText({ poolStats: getPoolStats() }));
+  });
+
   const apiRouter = express.Router();
   const authRateLimiter = createApiRateLimiter({ max: 25, keyPrefix: 'auth' });
   const apiRateLimiter = createApiRateLimiter();
 
-  // Authentication Endpoints (strict brute-force limit by IP, public register/login)
-  apiRouter.post('/auth/register', authRateLimiter, async (req, res, next) => {
-    try {
-      const payload = RegisterSchema.parse(req.body);
-      const session = await authSvc.register(payload);
-      res.status(201).json(session);
-    } catch (err) {
-      next(err);
+  // Authentication Endpoints (strict brute-force limit by IP, public register/login/refresh)
+  apiRouter.post(
+    '/auth/register',
+    authRateLimiter,
+    flagSvc.middleware('new_signups_enabled', {
+      allowAdminBypass: false,
+      message: 'New sign-ups are temporarily paused.',
+    }),
+    async (req, res, next) => {
+      try {
+        const payload = RegisterSchema.parse(req.body);
+        const session = await authSvc.register(payload);
+        await issueRefreshCookie(req, res, session?.user?.id);
+        res.status(201).json(session);
+      } catch (err) {
+        next(err);
+      }
     }
-  });
+  );
 
   apiRouter.post('/auth/login', authRateLimiter, async (req, res, next) => {
     try {
       const payload = LoginSchema.parse(req.body);
       const session = await authSvc.login(payload);
+      await issueRefreshCookie(req, res, session?.user?.id);
       res.json(session);
     } catch (err) {
       next(err);
     }
   });
 
+  // Rotating opaque refresh token (RFC 9700) with reuse detection & family revocation.
+  apiRouter.post('/auth/refresh', authRateLimiter, async (req, res, next) => {
+    try {
+      const cookies = parseCookies(req.headers.cookie);
+      const rawRefresh = cookies[REFRESH_COOKIE_NAME] || req.body?.refreshToken || '';
+      const rotated = await authSvc.rotateRefreshToken({
+        rawRefreshToken: rawRefresh,
+        userAgent: req.headers['user-agent'] || '',
+        ipAddress: req.ip || '',
+      });
+      res.append(
+        'Set-Cookie',
+        buildRefreshCookieHeader(rotated.refreshToken, authSvc.refreshExpiresInSeconds || config.refreshTokenExpiresInSeconds)
+      );
+      res.json({
+        user: rotated.user,
+        token: rotated.token,
+        expiresInSeconds: rotated.expiresInSeconds,
+      });
+    } catch (err) {
+      if (err?.code === 'TOKEN_REUSE_DETECTED') {
+        res.append('Set-Cookie', clearRefreshCookieHeader());
+        return res.status(401).json({ error: err.message, code: err.code, traceId: req.traceId });
+      }
+      next(err);
+    }
+  });
+
   apiRouter.get('/plans', (_req, res) => {
     res.json(billSvc.getPublicCatalog());
+  });
+
+  // Streamable HTTP Remote MCP endpoint (JSON-RPC 2.0, authenticated via scoped dsa_mcp_... bearer tokens)
+  apiRouter.post('/mcp/http', async (req, res) => {
+    const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '';
+    let tokenRecord;
+    try {
+      tokenRecord = await mcpTokSvc.verifyBearerToken(bearer);
+    } catch (err) {
+      return res.status(err.statusCode || 401).json({
+        jsonrpc: '2.0',
+        id: req.body?.id ?? null,
+        error: { code: -32001, message: err.message },
+      });
+    }
+
+    const { id = null, method, params = {} } = req.body || {};
+    if (method === 'initialize') {
+      return res.json({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion: '2025-03-26',
+          capabilities: { tools: {} },
+          serverInfo: { name: 'dsa-intelligence-mcp-http', version: '3.0.0' },
+          scopes: tokenRecord.scopes,
+        },
+      });
+    }
+    if (method === 'tools/list') {
+      const tools = TOOL_REGISTRY
+        .filter((t) => {
+          try { mcpTokSvc.assertScopeForTool(tokenRecord, t.name); return true; } catch { return false; }
+        })
+        .map((t) => ({ name: t.name, description: t.description, inputSchema: t.jsonSchema }));
+      return res.json({ jsonrpc: '2.0', id, result: { tools } });
+    }
+    if (method === 'tools/call') {
+      const toolName = String(params?.name || '');
+      try {
+        mcpTokSvc.assertScopeForTool(tokenRecord, toolName);
+        metricsSvc.inc('mcpToolCalls');
+        const { result } = await callTool(toolName, params?.arguments || {}, {
+          service,
+          userId: tokenRecord.userId,
+          traceId: req.traceId,
+        });
+        return res.json({
+          jsonrpc: '2.0',
+          id,
+          result: { content: [{ type: 'text', text: JSON.stringify(result) }] },
+        });
+      } catch (err) {
+        return res.status(err.statusCode || 400).json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: err.statusCode === 403 ? -32003 : -32000, message: err.message },
+        });
+      }
+    }
+    return res.status(400).json({
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32601, message: `Unsupported MCP method: ${String(method || '')}` },
+    });
   });
 
   apiRouter.use(createAuthMiddleware(authSvc, { authMode: deps.authMode }));
@@ -376,11 +656,34 @@ export function createApp(service = dsaService, deps = {}) {
   });
   apiRouter.use(apiRateLimiter);
 
+  // Global read-only maintenance switch (blocks non-admin mutations while allowing reads & admin ops).
+  apiRouter.use(async (req, res, next) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+    if (req.path.startsWith('/admin') || req.path.startsWith('/auth')) return next();
+    if (req.user?.role === 'admin') return next();
+    const maintenance = await flagSvc.isEnabled('maintenance_mode');
+    if (maintenance) {
+      metricsSvc.inc('featureFlagBlocks');
+      return res.status(503).json({
+        error: 'Platform is temporarily in read-only maintenance mode. Please retry shortly.',
+        code: 'MAINTENANCE_MODE',
+        traceId: req.traceId,
+      });
+    }
+    return next();
+  });
+
   apiRouter.post('/auth/logout', async (req, res, next) => {
     try {
       const bearer = req.headers.authorization?.startsWith('Bearer ')
         ? req.headers.authorization.slice(7).trim()
         : '';
+      const cookies = parseCookies(req.headers.cookie);
+      const rawRefresh = cookies[REFRESH_COOKIE_NAME] || req.body?.refreshToken || '';
+      if (rawRefresh && typeof authSvc.revokeRefreshToken === 'function') {
+        await authSvc.revokeRefreshToken(rawRefresh);
+      }
+      res.append('Set-Cookie', clearRefreshCookieHeader());
       const result = await authSvc.logout(bearer);
       res.json(result);
     } catch (err) {
@@ -548,25 +851,39 @@ export function createApp(service = dsaService, deps = {}) {
   });
 
   // Company Preparation Guide Agent (REST + SSE)
-  apiRouter.post('/advisor', requireAuth, validateBody(AdvisorRequestSchema), quotaGuard('advisor_runs'), async (req, res, next) => {
+  const advisorFlag = flagSvc.middleware('advisor_enabled', { message: 'Company Prep Advisor is temporarily paused.' });
+  apiRouter.post('/advisor', requireAuth, advisorFlag, validateBody(AdvisorRequestSchema), quotaGuard('advisor_runs'), async (req, res, next) => {
     try {
       const payload = AdvisorRequestSchema.parse(req.body || {});
       res.json(await service.adviseCompanyPrep({ user: req.user, ...payload, traceId: req.traceId }));
     } catch (err) {
+      await refundIfServerError(req, ['advisor_runs'], err);
       next(err);
     }
   });
 
-  apiRouter.post('/advisor/stream', requireAuth, validateBody(AdvisorRequestSchema), quotaGuard('advisor_runs'), async (req, res, next) => {
+  apiRouter.post('/advisor/stream', requireAuth, advisorFlag, validateBody(AdvisorRequestSchema), quotaGuard('advisor_runs'), async (req, res, next) => {
+    const runId = streamSvc.createRunId('adv');
+    const ownerUserId = req.user?.id || 'anonymous';
+    let bufChain = Promise.resolve();
+    const recordFrame = (eventName, data) => {
+      bufChain = bufChain.then(() => streamSvc.append({ runId, ownerUserId, event: eventName, data })).catch(() => null);
+    };
     try {
       const payload = AdvisorRequestSchema.parse(req.body || {});
       res.setHeader('Content-Type', 'text/event-stream');
       res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('Connection', 'keep-alive');
       res.setHeader('X-Accel-Buffering', 'no');
+      res.setHeader('X-Stream-Run-Id', runId);
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
-      const writeEvent = (eventName, data) => res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
-      writeEvent('start', { traceId: req.traceId });
+      const writeEvent = (eventName, data) => {
+        const frameSeq = `${Date.now()}-${++frameNum}`;
+        recordFrame(eventName, data);
+        res.write(`id: ${frameSeq}\nevent: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+      };
+      let frameNum = 0;
+      writeEvent('start', { traceId: req.traceId, runId });
       const result = await service.adviseCompanyPrep({
         user: req.user,
         ...payload,
@@ -574,11 +891,16 @@ export function createApp(service = dsaService, deps = {}) {
         onEvent: (evt) => writeEvent('agent_progress', evt),
       });
       writeEvent('complete', result);
+      await bufChain;
       res.end();
     } catch (err) {
+      await refundIfServerError(req, ['advisor_runs'], err);
       if (res.headersSent) {
         logger.error({ event: 'advisor_stream_error', traceId: req.traceId, message: err.message });
-        res.write(`event: error\ndata: ${JSON.stringify({ error: publicErrorMessage(err), traceId: req.traceId })}\n\n`);
+        const errPayload = { error: publicErrorMessage(err), traceId: req.traceId };
+        recordFrame('error', errPayload);
+        await bufChain;
+        res.write(`event: error\ndata: ${JSON.stringify(errPayload)}\n\n`);
         res.end();
       } else {
         next(err);
@@ -607,7 +929,7 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
-  apiRouter.patch('/admin/users/:id/role', requireAuth, requireRole('admin'), async (req, res, next) => {
+  apiRouter.patch('/admin/users/:id/role', requireAuth, requireRole('admin'), stepUpGuard, async (req, res, next) => {
     try {
       const { role } = AdminRoleSchema.parse(req.body || {});
       res.json({ user: await billSvc.adminUpdateUserRole({ targetUserId: req.params.id, role, actorId: req.user.id }) });
@@ -616,7 +938,7 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
-  apiRouter.patch('/admin/users/:id/plan', requireAuth, requireRole('admin'), async (req, res, next) => {
+  apiRouter.patch('/admin/users/:id/plan', requireAuth, requireRole('admin'), stepUpGuard, async (req, res, next) => {
     try {
       const payload = AdminPlanSchema.parse(req.body || {});
       res.json({ subscription: await billSvc.adminGrantPlan({ targetUserId: req.params.id, ...payload, actorId: req.user.id }) });
@@ -625,9 +947,206 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
+  apiRouter.post('/admin/billing/reconcile', requireAuth, requireRole('admin'), async (_req, res, next) => {
+    try {
+      res.json(await billSvc.reconcileSubscriptions());
+    } catch (err) {
+      next(err);
+    }
+  });
+
   apiRouter.post('/admin/billing/expire-sweep', requireAuth, requireRole('admin'), async (_req, res, next) => {
     try {
       res.json(await billSvc.expireEndedSubscriptions());
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Admin SRE: Runtime Feature Flags / Kill Switches, FinOps, Immutable Audit Chain, Outbox & Webhook DLQ
+  apiRouter.get('/admin/flags', requireAuth, requireRole('admin'), async (_req, res, next) => {
+    try {
+      res.json({ flags: await flagSvc.listFlags() });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.patch('/admin/flags/:flagKey', requireAuth, requireRole('admin'), async (req, res, next) => {
+    try {
+      const payload = AdminFlagUpdateSchema.parse(req.body || {});
+      const flag = await flagSvc.setFlag({
+        flagKey: req.params.flagKey,
+        enabled: payload.enabled,
+        description: payload.description ?? null,
+        actorId: req.user.id,
+      });
+      await govSvc.appendAuditLog({
+        actorId: req.user.id,
+        action: 'feature_flag_updated',
+        targetType: 'system_feature_flags',
+        targetId: flag.flagKey,
+        afterState: { enabled: flag.enabled },
+        ipAddress: req.ip || null,
+        traceId: req.traceId,
+      });
+      res.json({ flag });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/admin/finops', requireAuth, requireRole('admin'), async (_req, res, next) => {
+    try {
+      res.json(await govSvc.getUnitEconomics());
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/admin/audit-trail', requireAuth, requireRole('admin'), async (req, res, next) => {
+    try {
+      res.json({ entries: await govSvc.listAuditTrail(parseBoundedLimit(req.query.limit, 30, 200)) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/admin/audit-trail/verify', requireAuth, requireRole('admin'), async (req, res, next) => {
+    try {
+      res.json(await govSvc.verifyAuditChain(parseBoundedLimit(req.query.limit, 500, 5000)));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/admin/webhook-dlq', requireAuth, requireRole('admin'), async (req, res, next) => {
+    try {
+      res.json({ items: await govSvc.listWebhookDlq(parseBoundedLimit(req.query.limit, 25, 100)) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/admin/webhook-dlq/:id/replay', requireAuth, requireRole('admin'), async (req, res, next) => {
+    try {
+      const out = await govSvc.replayWebhookDlqEntry({
+        id: req.params.id,
+        handler: async (entry) => {
+          const rawBuf = Buffer.from(String(entry.rawBody || ''), 'utf8');
+          const sigHeader =
+            entry.provider === 'stripe'
+              ? entry.headersRedacted?.['stripe-signature'] || ''
+              : entry.headersRedacted?.['x-razorpay-signature'] || '';
+          if (entry.provider === 'stripe') {
+            return billSvc.handleStripeWebhook({ rawBody: rawBuf, signatureHeader: sigHeader });
+          }
+          return billSvc.handleRazorpayWebhook({ rawBody: rawBuf, signatureHeader: sigHeader });
+        },
+      });
+      await govSvc.appendAuditLog({
+        actorId: req.user.id,
+        action: 'webhook_dlq_replayed',
+        targetType: 'webhook_dlq',
+        targetId: req.params.id,
+        afterState: { provider: out.provider, status: out.status },
+        ipAddress: req.ip || null,
+        traceId: req.traceId,
+      });
+      res.json(out);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Scoped Remote MCP Token Management (user-owned, SHA-256 hashed at rest)
+  apiRouter.get('/mcp/tokens', requireAuth, async (req, res, next) => {
+    try {
+      res.json({ tokens: await mcpTokSvc.listTokens(req.user.id), validScopes: VALID_MCP_SCOPES });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/mcp/tokens', requireAuth, async (req, res, next) => {
+    try {
+      const payload = McpTokenCreateSchema.parse(req.body || {});
+      res.status(201).json(await mcpTokSvc.createToken({ userId: req.user.id, ...payload }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.delete('/mcp/tokens/:id', requireAuth, async (req, res, next) => {
+    try {
+      res.json(await mcpTokSvc.revokeToken({ userId: req.user.id, tokenId: req.params.id }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // B2B Multi-Org Cohort APIs (Scoped RBAC+ABAC: mentors read anonymized summaries of assigned org only)
+  apiRouter.get('/orgs', requireAuth, async (req, res, next) => {
+    try {
+      res.json({ orgs: await orgSvc.listOrgsForUser({ userId: req.user.id, role: req.user.role }) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/orgs', requireAuth, requireRole('admin'), async (req, res, next) => {
+    try {
+      const payload = OrgCreateSchema.parse(req.body || {});
+      res.status(201).json({ org: await orgSvc.createOrg({ ...payload, creatorUserId: req.user.id }) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/orgs/:orgId/members', requireAuth, requireRole('admin'), async (req, res, next) => {
+    try {
+      const payload = OrgMemberSchema.parse(req.body || {});
+      res.status(201).json({ membership: await orgSvc.addMember({ orgId: req.params.orgId, ...payload }) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.get('/orgs/:orgId/summary', requireAuth, async (req, res, next) => {
+    try {
+      res.json(await orgSvc.getAnonymizedCohortSummary({
+        orgId: req.params.orgId,
+        actorUserId: req.user.id,
+        actorRole: req.user.role,
+      }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  apiRouter.post('/admin/outbox/process', requireAuth, requireRole('admin'), async (req, res, next) => {
+    try {
+      const batchSize = parseBoundedLimit(req.body?.batchSize, 25, 50);
+      res.json(await govSvc.processOutboxBatch({ batchSize }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Resumable SSE stream replay (backed by Redis Streams with memory fallback & tenant check)
+  apiRouter.get('/streams/:runId', requireAuth, async (req, res, next) => {
+    try {
+      const lastEventId = String(req.headers['last-event-id'] || req.query.lastEventId || '0-0');
+      const out = await streamSvc.readSince({
+        runId: req.params.runId,
+        ownerUserId: req.user.id,
+        role: req.user.role,
+        lastEventId,
+      });
+      if (!out.found) {
+        return res.status(404).json({ error: 'Stream not found or expired.', traceId: req.traceId });
+      }
+      res.json({ runId: req.params.runId, lastEventId, events: out.events });
     } catch (err) {
       next(err);
     }
@@ -644,29 +1163,41 @@ export function createApp(service = dsaService, deps = {}) {
       });
       res.json(result);
     } catch (err) {
+      await refundIfServerError(req, ['chat_messages', 'vision_images'], err);
       next(err);
     }
   };
 
   const handleChatStream = async (req, res, next) => {
+    const runId = streamSvc.createRunId('chat');
+    const ownerUserId = req.user?.id || 'anonymous';
+    let bufChain = Promise.resolve();
+    const recordFrame = (eventName, data) => {
+      bufChain = bufChain.then(() => streamSvc.append({ runId, ownerUserId, event: eventName, data })).catch(() => null);
+    };
     try {
       const payload = ChatRequestSchema.parse(req.body);
       res.setHeader('Content-Type', 'text/event-stream');
       res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('Connection', 'keep-alive');
       res.setHeader('X-Accel-Buffering', 'no');
+      res.setHeader('X-Stream-Run-Id', runId);
       if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
+      let chatFrameNum = 0;
       const writeEvent = (eventName, data) => {
+        const frameSeq = `${Date.now()}-${++chatFrameNum}`;
+        recordFrame(eventName, data);
+        res.write(`id: ${frameSeq}\n`);
         res.write(`event: ${eventName}\n`);
         res.write(`data: ${JSON.stringify(data)}\n\n`);
       };
 
-      writeEvent('start', { traceId: req.traceId, threadId: payload.threadId });
+      writeEvent('start', { traceId: req.traceId, threadId: payload.threadId, runId });
       const result = await service.chatOrSolve({
         ...payload,
         user: req.user,
-        userId: req.user?.id || 'anonymous',
+        userId: ownerUserId,
         traceId: req.traceId,
         onEvent: (evt) => {
           if (evt?.type === 'token') {
@@ -677,11 +1208,16 @@ export function createApp(service = dsaService, deps = {}) {
         },
       });
       writeEvent('complete', result);
+      await bufChain;
       res.end();
     } catch (err) {
+      await refundIfServerError(req, ['chat_messages', 'vision_images'], err);
       if (res.headersSent) {
         logger.error({ event: 'chat_stream_error', traceId: req.traceId, message: err.message });
-        res.write(`event: error\ndata: ${JSON.stringify({ error: publicErrorMessage(err), traceId: req.traceId })}\n\n`);
+        const errPayload = { error: publicErrorMessage(err), traceId: req.traceId };
+        recordFrame('error', errPayload);
+        await bufChain;
+        res.write(`event: error\ndata: ${JSON.stringify(errPayload)}\n\n`);
         res.end();
       } else {
         next(err);
@@ -761,9 +1297,25 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
+  const visionFlagGuard = async (req, res, next) => {
+    if (!req.body?.imageAttachment?.dataBase64 || req.user?.role === 'admin') return next();
+    const on = await flagSvc.isEnabled('vision_enabled');
+    if (!on) {
+      metricsSvc.inc('featureFlagBlocks');
+      return res.status(503).json({
+        error: 'Image vision extraction is temporarily paused by operations.',
+        code: 'FEATURE_DISABLED',
+        flagKey: 'vision_enabled',
+        traceId: req.traceId,
+      });
+    }
+    return next();
+  };
+
   const chatGuards = [
     validateBody(ChatRequestSchema),
     enforceChatInputLimits(),
+    visionFlagGuard,
     quotaGuard('chat_messages'),
     quotaGuard('vision_images', { shouldConsume: (req) => Boolean(req.body?.imageAttachment?.dataBase64) }),
   ];
@@ -783,6 +1335,7 @@ export function createApp(service = dsaService, deps = {}) {
       });
       res.json(out);
     } catch (err) {
+      await refundIfServerError(req, ['coach_runs'], err);
       next(err);
     }
   });
@@ -807,6 +1360,7 @@ export function createApp(service = dsaService, deps = {}) {
       writeEvent('complete', result);
       res.end();
     } catch (err) {
+      await refundIfServerError(req, ['coach_runs'], err);
       if (res.headersSent) {
         logger.error({ event: 'coach_stream_error', traceId: req.traceId, message: err.message });
         res.write(`event: error\ndata: ${JSON.stringify({ error: publicErrorMessage(err), traceId: req.traceId })}\n\n`);
@@ -824,6 +1378,7 @@ export function createApp(service = dsaService, deps = {}) {
       const payload = BriefRequestSchema.parse(req.body || {});
       res.json(await service.briefProblem({ ...payload, userId: req.user?.id || 'anonymous', traceId: req.traceId }));
     } catch (err) {
+      await refundIfServerError(req, ['brief_runs'], err);
       next(err);
     }
   });
@@ -848,6 +1403,7 @@ export function createApp(service = dsaService, deps = {}) {
       writeEvent('complete', result);
       res.end();
     } catch (err) {
+      await refundIfServerError(req, ['brief_runs'], err);
       if (res.headersSent) {
         logger.error({ event: 'brief_stream_error', traceId: req.traceId, message: err.message });
         res.write(`event: error\ndata: ${JSON.stringify({ error: publicErrorMessage(err), traceId: req.traceId })}\n\n`);
@@ -925,6 +1481,7 @@ export function createApp(service = dsaService, deps = {}) {
       });
       res.status(201).json(result);
     } catch (err) {
+      await refundIfServerError(req, ['github_syncs'], err);
       next(err);
     }
   });
@@ -1118,19 +1675,26 @@ export function createApp(service = dsaService, deps = {}) {
     }
   });
 
-  apiRouter.post('/validate', validateBody(ValidateSchema), quotaGuard('sandbox_runs'), async (req, res, next) => {
-    try {
-      const payload = ValidateSchema.parse(req.body);
-      const result = await service.validateSolution({
-        ...payload,
-        userId: req.user?.id || 'anonymous',
-        traceId: req.traceId,
-      });
-      res.json(result);
-    } catch (err) {
-      next(err);
+  apiRouter.post(
+    '/validate',
+    flagSvc.middleware('sandbox_enabled', { message: 'Code sandbox validation is temporarily paused.' }),
+    validateBody(ValidateSchema),
+    quotaGuard('sandbox_runs'),
+    async (req, res, next) => {
+      try {
+        const payload = ValidateSchema.parse(req.body);
+        const result = await service.validateSolution({
+          ...payload,
+          userId: req.user?.id || 'anonymous',
+          traceId: req.traceId,
+        });
+        res.json(result);
+      } catch (err) {
+        await refundIfServerError(req, ['sandbox_runs'], err);
+        next(err);
+      }
     }
-  });
+  );
 
   apiRouter.post('/ingestion/sync', requireRole('admin'), async (req, res, next) => {
     try {
@@ -1199,18 +1763,30 @@ export function createApp(service = dsaService, deps = {}) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const app = createApp();
   await authService.ensureSeedAdmin();
-  await billingService.expireEndedSubscriptions().catch(() => {});
-  const expiryTimer = setInterval(() => {
-    billingService.expireEndedSubscriptions().catch(() => {});
-  }, 5 * 60 * 1000);
-  if (typeof expiryTimer.unref === 'function') expiryTimer.unref();
+  const runLockedSweep = async () => {
+    const lock = await cacheService.acquireLock('expiry_sweep_job', 120_000);
+    if (!lock.acquired) return;
+    try {
+      await billingService.expireEndedSubscriptions().catch(() => {});
+    } finally {
+      await lock.release();
+    }
+  };
+  let expiryTimer = null;
+  if (config.apiRunsSweeper) {
+    await runLockedSweep();
+    expiryTimer = setInterval(() => {
+      runLockedSweep().catch(() => {});
+    }, 5 * 60 * 1000);
+    if (typeof expiryTimer.unref === 'function') expiryTimer.unref();
+  }
 
   const server = app.listen(config.port, () => {
     console.log(`🌐 DSA Intelligence API Server running on http://localhost:${config.port}`);
   });
 
   const shutdown = async () => {
-    clearInterval(expiryTimer);
+    if (expiryTimer) clearInterval(expiryTimer);
     server.close(async () => {
       await cacheService.close();
       await closePool();

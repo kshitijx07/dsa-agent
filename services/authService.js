@@ -2,18 +2,39 @@ import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import config from '../config/index.js';
 import { query as pgQuery } from '../db/pool.js';
+import { BoundedMap } from '../core/utils/boundedMap.js';
 import { logger } from '../core/utils/logger.js';
 import { resolveEffectivePlan, getPlanConfig } from '../config/plans.js';
+import { cacheService } from './cacheService.js';
+import { metricsService } from './metricsService.js';
+
+function hashOpaqueToken(raw) {
+  return crypto.createHash('sha256').update(String(raw || ''), 'utf8').digest('hex');
+}
+
+export function getPublicJwks(cfg = config) {
+  if (cfg.jwtAlgorithm !== 'RS256' || !cfg.jwtPublicKey) {
+    return { keys: [] };
+  }
+  const keyObj = crypto.createPublicKey(cfg.jwtPublicKey);
+  const jwk = keyObj.export({ format: 'jwk' });
+  return {
+    keys: [{
+      ...jwk,
+      use: 'sig',
+      alg: 'RS256',
+      kid: cfg.jwtKeyId || 'dsa-key-1',
+    }],
+  };
+}
 
 const scryptAsync = promisify(crypto.scrypt);
-const memoryRevokedJtis = new Map(); // jti -> expiresAtMs
+// Hard-capped LRU cache so logout storms never leak memory indefinitely.
+const memoryRevokedJtis = new BoundedMap({ maxEntries: 10000 });
 
 function pruneExpiredMemoryJtis() {
-  if (memoryRevokedJtis.size < 256) return;
-  const now = Date.now();
-  for (const [k, exp] of memoryRevokedJtis.entries()) {
-    if (exp <= now) memoryRevokedJtis.delete(k);
-  }
+  // BoundedMap automatically evicts least-recently-used entries at maxEntries.
+  return memoryRevokedJtis.size;
 }
 
 function base64UrlEncode(input) {
@@ -50,9 +71,14 @@ export function signJwt(
   {
     secret = config.jwtSecret,
     expiresInSeconds = config.jwtExpiresInSeconds,
+    algorithm = config.jwtAlgorithm,
+    privateKey = config.jwtPrivateKey,
+    keyId = config.jwtKeyId,
   } = {}
 ) {
   const now = Math.floor(Date.now() / 1000);
+  const useRsa = algorithm === 'RS256' && Boolean(privateKey);
+  const alg = useRsa ? 'RS256' : 'HS256';
   const claims = {
     sub: payload.sub || payload.id,
     email: payload.email,
@@ -62,14 +88,21 @@ export function signJwt(
     iat: now,
     exp: now + expiresInSeconds,
   };
-  const headerB64 = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const headerObj = useRsa ? { alg, typ: 'JWT', kid: keyId || 'dsa-key-1' } : { alg, typ: 'JWT' };
+  const headerB64 = base64UrlEncode(JSON.stringify(headerObj));
   const payloadB64 = base64UrlEncode(JSON.stringify(claims));
   const signingInput = `${headerB64}.${payloadB64}`;
-  const sigB64 = crypto.createHmac('sha256', secret).update(signingInput).digest('base64url');
+  const sigB64 = useRsa
+    ? crypto.sign('RSA-SHA256', Buffer.from(signingInput), privateKey).toString('base64url')
+    : crypto.createHmac('sha256', secret).update(signingInput).digest('base64url');
   return `${signingInput}.${sigB64}`;
 }
 
-export function verifyJwtSignatureAndClaims(token, secret = config.jwtSecret) {
+export function verifyJwtSignatureAndClaims(
+  token,
+  secret = config.jwtSecret,
+  { algorithm = config.jwtAlgorithm, publicKey = config.jwtPublicKey } = {}
+) {
   if (typeof token !== 'string') {
     throw Object.assign(new Error('Invalid token format.'), { statusCode: 401 });
   }
@@ -87,17 +120,28 @@ export function verifyJwtSignatureAndClaims(token, secret = config.jwtSecret) {
     throw Object.assign(new Error('Unparseable JWT token.'), { statusCode: 401 });
   }
 
-  if (header?.alg !== 'HS256') {
+  const signingInput = `${headerB64}.${payloadB64}`;
+  if (header?.alg === 'RS256' && publicKey && algorithm === 'RS256') {
+    const ok = crypto.verify(
+      'RSA-SHA256',
+      Buffer.from(signingInput),
+      publicKey,
+      Buffer.from(sigB64, 'base64url')
+    );
+    if (!ok) {
+      throw Object.assign(new Error('Invalid JWT signature.'), { statusCode: 401 });
+    }
+  } else if (header?.alg === 'HS256' && !(algorithm === 'RS256' && publicKey)) {
+    const expectedSig = crypto
+      .createHmac('sha256', secret)
+      .update(signingInput)
+      .digest();
+    const actualSig = Buffer.from(sigB64, 'base64url');
+    if (expectedSig.length !== actualSig.length || !crypto.timingSafeEqual(expectedSig, actualSig)) {
+      throw Object.assign(new Error('Invalid JWT signature.'), { statusCode: 401 });
+    }
+  } else {
     throw Object.assign(new Error('Unsupported JWT algorithm.'), { statusCode: 401 });
-  }
-
-  const expectedSig = crypto
-    .createHmac('sha256', secret)
-    .update(`${headerB64}.${payloadB64}`)
-    .digest();
-  const actualSig = Buffer.from(sigB64, 'base64url');
-  if (expectedSig.length !== actualSig.length || !crypto.timingSafeEqual(expectedSig, actualSig)) {
-    throw Object.assign(new Error('Invalid JWT signature.'), { statusCode: 401 });
   }
 
   const now = Math.floor(Date.now() / 1000);
@@ -193,10 +237,95 @@ export class PostgresUserRepository {
 export class AuthService {
   constructor(deps = {}) {
     this.repo = deps.repo || new PostgresUserRepository();
+    this.dbQuery = deps.dbQuery || pgQuery;
     this.secret = deps.secret || config.jwtSecret;
     this.expiresInSeconds = deps.expiresInSeconds || config.jwtExpiresInSeconds;
+    this.refreshExpiresInSeconds = deps.refreshExpiresInSeconds || config.refreshTokenExpiresInSeconds || 14 * 86400;
     this.defaultAdminEmail = 'defaultAdminEmail' in deps ? deps.defaultAdminEmail : config.defaultAdminEmail;
     this.defaultAdminPassword = 'defaultAdminPassword' in deps ? deps.defaultAdminPassword : config.defaultAdminPassword;
+    this.enableIdentityCache = deps.enableIdentityCache ?? (!deps.repo);
+    this.cache = deps.cacheService || cacheService;
+
+    if (this.enableIdentityCache && typeof this.cache?.subscribeInvalidation === 'function') {
+      this.cache.subscribeInvalidation((msg) => {
+        if (msg?.type === 'auth_cache_invalidate' && msg.payload?.userId) {
+          this.cache.del?.(`auth:user:${msg.payload.userId}`);
+        }
+      });
+    }
+  }
+
+  async invalidateUserCache(userId) {
+    if (!userId) return;
+    await this.cache?.del?.(`auth:user:${userId}`);
+    await this.cache?.publishInvalidation?.('auth_cache_invalidate', { userId });
+  }
+
+  async issueRefreshToken({ userId, familyId = null, userAgent = '', ipAddress = '' }) {
+    const rawToken = crypto.randomBytes(32).toString('base64url');
+    const tokenHash = hashOpaqueToken(rawToken);
+    const fam = familyId || crypto.randomUUID();
+    const expiresAt = new Date(Date.now() + this.refreshExpiresInSeconds * 1000);
+    await this.dbQuery(
+      `INSERT INTO refresh_tokens (user_id, family_id, token_hash, expires_at, user_agent, ip_address)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [userId, fam, tokenHash, expiresAt.toISOString(), String(userAgent || '').slice(0, 200), String(ipAddress || '').slice(0, 80)]
+    );
+    return { refreshToken: rawToken, familyId: fam, expiresAt: expiresAt.toISOString() };
+  }
+
+  /**
+   * RFC 9700 rotating refresh token with reuse detection:
+   * Presenting a previously rotated/revoked token revokes the ENTIRE family_id immediately.
+   */
+  async rotateRefreshToken({ rawRefreshToken, userAgent = '', ipAddress = '' }) {
+    if (!rawRefreshToken || typeof rawRefreshToken !== 'string') {
+      throw Object.assign(new Error('Refresh token required.'), { statusCode: 401 });
+    }
+    const tokenHash = hashOpaqueToken(rawRefreshToken);
+    const foundRes = await this.dbQuery(
+      `SELECT id, user_id, family_id, expires_at, revoked_at, replaced_by_hash
+       FROM refresh_tokens WHERE token_hash = $1 LIMIT 1`,
+      [tokenHash]
+    );
+    const row = foundRes.rows[0];
+    if (!row) {
+      throw Object.assign(new Error('Invalid refresh token.'), { statusCode: 401 });
+    }
+    if (row.revoked_at || row.replaced_by_hash) {
+      // Token reuse detected! Revoke entire family to stop stolen-token replay.
+      metricsService.inc('refreshTokenReuseDetected');
+      await this.dbQuery(`UPDATE refresh_tokens SET revoked_at = NOW() WHERE family_id = $1 AND revoked_at IS NULL`, [row.family_id]);
+      await this.invalidateUserCache(row.user_id);
+      logger.warn({ event: 'refresh_token_reuse_detected', userId: row.user_id, familyId: row.family_id });
+      throw Object.assign(new Error('Refresh token reuse detected. Please sign in again.'), { statusCode: 401, code: 'TOKEN_REUSE_DETECTED' });
+    }
+    if (new Date(row.expires_at).getTime() <= Date.now()) {
+      throw Object.assign(new Error('Refresh token expired.'), { statusCode: 401 });
+    }
+
+    const record = await this.repo.findById(row.user_id);
+    if (!record || record.is_active === false) {
+      throw Object.assign(new Error('Account disabled or missing.'), { statusCode: 401 });
+    }
+
+    const next = await this.issueRefreshToken({ userId: row.user_id, familyId: row.family_id, userAgent, ipAddress });
+    await this.dbQuery(
+      `UPDATE refresh_tokens SET revoked_at = NOW(), replaced_by_hash = $2 WHERE id = $1`,
+      [row.id, hashOpaqueToken(next.refreshToken)]
+    );
+    const user = this.sanitizeUser(record);
+    const token = signJwt(user, { secret: this.secret, expiresInSeconds: this.expiresInSeconds });
+    return { user, token, expiresInSeconds: this.expiresInSeconds, refreshToken: next.refreshToken };
+  }
+
+  async revokeRefreshToken(rawRefreshToken) {
+    if (!rawRefreshToken) return;
+    try {
+      await this.dbQuery(`UPDATE refresh_tokens SET revoked_at = NOW() WHERE token_hash = $1 AND revoked_at IS NULL`, [
+        hashOpaqueToken(rawRefreshToken),
+      ]);
+    } catch { /* idempotent */ }
   }
 
   sanitizeUser(row) {
@@ -302,9 +431,16 @@ export class AuthService {
     if (claims.jti && (await this.repo.isTokenRevoked(claims.jti))) {
       throw Object.assign(new Error('Session token has been revoked.'), { statusCode: 401 });
     }
-    // Role and account status are read from the database on every request, so demoting
-    // or disabling a user takes effect immediately instead of when the token expires.
-    const record = await this.repo.findById(claims.sub);
+
+    // Short-TTL Redis identity & plan cache (invalidated immediately on upgrade/expiry/role change/logout).
+    const cacheKey = `auth:user:${claims.sub}`;
+    let record = this.enableIdentityCache ? await this.cache?.get?.(cacheKey) : null;
+    if (!record) {
+      record = await this.repo.findById(claims.sub);
+      if (record && record.is_active !== false && this.enableIdentityCache) {
+        await this.cache?.set?.(cacheKey, record, 30);
+      }
+    }
     if (!record || record.is_active === false) {
       throw Object.assign(new Error('Account is disabled or no longer exists.'), { statusCode: 401 });
     }
@@ -352,6 +488,7 @@ export class AuthService {
           userId: claims.sub,
           expiresAt: new Date(claims.exp * 1000).toISOString(),
         });
+        await this.invalidateUserCache(claims.sub);
       }
     } catch {
       // Idempotent logout if token is already invalid/expired

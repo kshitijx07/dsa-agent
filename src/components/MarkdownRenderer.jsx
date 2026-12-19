@@ -91,7 +91,7 @@ function CodeBlock({ language, code }) {
   );
 }
 
-export default function MarkdownRenderer({ content = '' }) {
+function MarkdownRendererBase({ content = '' }) {
   const text = String(content || '');
   const parts = [];
   const fenceRegex = /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g;
@@ -245,3 +245,6 @@ export default function MarkdownRenderer({ content = '' }) {
     </div>
   );
 }
+
+const MarkdownRenderer = React.memo(MarkdownRendererBase);
+export default MarkdownRenderer;

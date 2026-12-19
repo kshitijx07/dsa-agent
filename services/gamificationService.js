@@ -1,6 +1,7 @@
-import { query as pgQuery, withTransaction } from '../db/pool.js';
+import { query as pgQuery, queryRead as pgQueryRead, withTransaction } from '../db/pool.js';
 import { resolveEffectivePlan } from '../config/plans.js';
 import { ACTIVE_PLANS, readUsageSummary } from '../backend/middleware/entitlements.js';
+import { governanceService } from './governanceService.js';
 import { logger } from '../core/utils/logger.js';
 
 export const XP_VALUES = Object.freeze({
@@ -59,9 +60,12 @@ function isUuid(val) {
 
 export class GamificationService {
   constructor(deps = {}) {
+    this.isMockDb = Boolean(deps.dbQuery);
     this.dbQuery = deps.dbQuery || pgQuery;
+    this.dbReadQuery = deps.dbQuery || pgQueryRead;
     this.withTx = deps.withTransaction || (deps.dbQuery ? (fn) => fn({ query: deps.dbQuery }) : withTransaction);
     this.plans = deps.plans || ACTIVE_PLANS;
+    this.governance = deps.governanceService || governanceService;
   }
 
   /**
@@ -115,6 +119,19 @@ export class GamificationService {
           [userId, newXpTotal, streak.streakDays, streak.longestStreak, streak.lastActiveDate]
         );
 
+        // Transactional Outbox write inside the same SQL transaction (at-least-once async fan-out)
+        if (!this.isMockDb) {
+          await this.governance.enqueueOutboxEvent(
+            {
+              eventKey: `xp_awarded:${eventKey}`,
+              eventType: 'xp_awarded',
+              aggregateId: userId,
+              payload: { userId, eventType, xpDelta: clampedXp, xpTotal: newXpTotal, companySlug: companySlug || null },
+            },
+            client
+          );
+        }
+
         return {
           awarded: true,
           xpDelta: clampedXp,
@@ -149,7 +166,7 @@ export class GamificationService {
       }
       const whereClause = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
       params.push(cleanLimit);
-      const res = await this.dbQuery(
+      const res = await this.dbReadQuery(
         `WITH ranked AS (
            SELECT u.id,
                   COALESCE(NULLIF(u.display_handle, ''), u.name) AS handle,
@@ -171,7 +188,7 @@ export class GamificationService {
       );
       rows = res.rows || [];
     } else {
-      const res = await this.dbQuery(
+      const res = await this.dbReadQuery(
         `SELECT u.id,
                 COALESCE(NULLIF(u.display_handle, ''), u.name) AS handle,
                 u.role,
@@ -210,7 +227,7 @@ export class GamificationService {
 
     let myRank = entries.find((e) => e.isCurrentUser) || null;
     if (!myRank && isUuid(userId)) {
-      const meRes = await this.dbQuery(
+      const meRes = await this.dbReadQuery(
         `SELECT u.id,
                 COALESCE(NULLIF(u.display_handle, ''), u.name) AS handle,
                 u.show_on_leaderboard,

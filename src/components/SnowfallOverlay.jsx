@@ -41,6 +41,10 @@ export default function SnowfallOverlay({ enabled = true, darkMode = true }) {
     }));
 
     const render = () => {
+      if (document.hidden) {
+        animationId = 0;
+        return;
+      }
       const darkMode = darkModeRef.current;
       ctx.clearRect(0, 0, width, height);
       for (const f of flakes) {
@@ -82,9 +86,16 @@ export default function SnowfallOverlay({ enabled = true, darkMode = true }) {
       animationId = requestAnimationFrame(render);
     };
 
+    const handleVisibility = () => {
+      if (!document.hidden && !animationId) {
+        animationId = requestAnimationFrame(render);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
     animationId = requestAnimationFrame(render);
     return () => {
-      cancelAnimationFrame(animationId);
+      if (animationId) cancelAnimationFrame(animationId);
+      document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('resize', handleResize);
     };
   }, [enabled]);

@@ -22,7 +22,8 @@ import {
   listCheatSheetsRequest,
   getCheatSheetRequest,
   runCompanyAdvisorRequest,
-  buildAuthHeaders,
+  authFetch,
+  safeExternalUrl,
 } from '../utils/apiClient';
 
 const ROUND_LABELS = {
@@ -141,9 +142,7 @@ export default function CompanyPrepHub({
 
   const downloadSheet = async (sheet) => {
     try {
-      const res = await fetch(`/api/v1/cheat-sheets/${encodeURIComponent(sheet.slug)}/download`, {
-        headers: buildAuthHeaders(),
-      });
+      const res = await authFetch(`/api/v1/cheat-sheets/${encodeURIComponent(sheet.slug)}/download`);
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         if (data.code === 'UPGRADE_REQUIRED') onUpgradeRequired?.(data);
@@ -366,7 +365,7 @@ export default function CompanyPrepHub({
                         {q.difficulty}
                       </span>
                       <span className="text-[10px] text-[var(--text-muted)]">
-                        {ROUND_LABELS[q.roundType] || q.roundType} · {q.priority.replace('_', ' ')}
+                        {ROUND_LABELS[q.roundType] || q.roundType} · {(q.priority || '').replace('_', ' ')}
                       </span>
                     </div>
                     <p className="text-xs text-[var(--text-secondary)]">{q.companyNote}</p>
@@ -390,13 +389,14 @@ export default function CompanyPrepHub({
                       >
                         <Code2 className="w-3.5 h-3.5" /> Solve
                       </button>
-                      {q.sourceUrl && (
+                      {safeExternalUrl(q.sourceUrl) && (
                         <a
-                          href={q.sourceUrl}
+                          href={safeExternalUrl(q.sourceUrl)}
                           target="_blank"
                           rel="noreferrer"
                           className="p-1.5 rounded-full glass-subtle text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           title="Open external problem"
+                          aria-label={`Open ${q.title} on external platform`}
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                         </a>

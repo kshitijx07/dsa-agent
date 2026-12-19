@@ -10,10 +10,25 @@ import { getPlanConfig, resolveEffectivePlan } from '../../config/plans.js';
  */
 const activeStores = new Set();
 
+// Subscribe once to cross-replica rate-limit resets published via Redis Pub/Sub.
+cacheService.subscribeInvalidation((msg) => {
+  if (msg?.type === 'rate_limit_reset' && msg.payload?.userId) {
+    const key = `user:${msg.payload.userId}`;
+    for (const store of activeStores) {
+      store.memoryHits?.delete(key);
+    }
+  }
+});
+
 export async function resetRateLimitForUser(userId) {
   if (!userId) return;
   const key = `user:${userId}`;
   await Promise.all([...activeStores].map((store) => store.resetKey(key)));
+  const redis = cacheService.getRedisClient();
+  if (redis) {
+    try { await redis.del(`rl:dsa:${key}`); } catch { /* non-fatal */ }
+  }
+  await cacheService.publishInvalidation('rate_limit_reset', { userId });
 }
 
 export function rateLimitMaxForUser(user) {

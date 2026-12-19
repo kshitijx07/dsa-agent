@@ -36,11 +36,13 @@ function freshSession() {
   };
 }
 
-/** What is safe and useful to keep: no blob: image previews (dead after a reload), newest messages only. */
+/** What is safe and useful to keep: no blob: or large data: image previews, newest messages only. */
 export function toStoredMessages(messages = []) {
   return messages.slice(-MAX_SAVED_MESSAGES).map((m) => {
     const { imagePreviewUrl, ...rest } = m || {};
-    return imagePreviewUrl && !String(imagePreviewUrl).startsWith('blob:') ? { ...rest, imagePreviewUrl } : rest;
+    const urlStr = String(imagePreviewUrl || '');
+    const keepUrl = urlStr && !urlStr.startsWith('blob:') && !urlStr.startsWith('data:');
+    return keepUrl ? { ...rest, imagePreviewUrl: urlStr } : rest;
   });
 }
 

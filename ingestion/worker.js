@@ -3,10 +3,14 @@ import config from '../config/index.js';
 import { query as pgQuery, closePool } from '../db/pool.js';
 import { createJobQueue, MAX_JOB_ATTEMPTS } from './queue/jobQueue.js';
 import { runIngestionForSource } from './pipeline.js';
+import { governanceService } from '../services/governanceService.js';
+import { billingService } from '../services/billingService.js';
+import { cacheService } from '../services/cacheService.js';
 import { logger } from '../core/utils/logger.js';
 
 const POLL_INTERVAL_MS = Number(process.env.WORKER_POLL_MS || 4000);
 const HEARTBEAT_MS = Number(process.env.WORKER_HEARTBEAT_MS || 60000);
+const SWEEP_INTERVAL_MS = Number(process.env.WORKER_SWEEP_INTERVAL_MS || 5 * 60 * 1000);
 export { MAX_JOB_ATTEMPTS };
 
 async function resolveSourceConfig(job) {
@@ -134,8 +138,54 @@ async function main() {
   process.on('SIGINT', () => stop('SIGINT'));
   process.on('SIGTERM', () => stop('SIGTERM'));
 
+  const outboxHandlers = {
+    xp_awarded: async (evt) => {
+      try {
+        await pgQuery('REFRESH MATERIALIZED VIEW CONCURRENTLY mv_leaderboard_rankings');
+      } catch {
+        // View may not exist on older schemas before migration 013
+      }
+      logger.info({ event: 'outbox_xp_awarded_processed', eventKey: evt.event_key, aggregateId: evt.aggregate_id });
+    },
+    plan_changed: async (evt) => {
+      const uid = evt.payload?.userId || evt.aggregate_id;
+      if (uid) {
+        await cacheService.del(`auth:user:${uid}`);
+        await cacheService.publishInvalidation('auth_cache_invalidate', { userId: uid });
+        await cacheService.publishInvalidation('rate_limit_reset', { userId: uid });
+      }
+      logger.info({ event: 'outbox_plan_changed_processed', eventKey: evt.event_key, userId: uid });
+    },
+    audit_export: async (evt) => {
+      logger.info({ event: 'outbox_audit_export_processed', eventKey: evt.event_key });
+    },
+  };
+
+  let lastSweepAt = 0;
+  const runMaintenanceSweep = async () => {
+    const lock = await cacheService.acquireLock('expiry_sweep_job', 120_000);
+    if (!lock.acquired) return;
+    try {
+      const expired = await billingService.expireEndedSubscriptions().catch((err) => {
+        logger.warn({ event: 'worker_expiry_sweep_error', error: err.message });
+        return null;
+      });
+      const outbox = await governanceService.processOutboxBatch({ batchSize: 25, handlers: outboxHandlers }).catch((err) => {
+        logger.warn({ event: 'worker_outbox_error', error: err.message });
+        return null;
+      });
+      logger.info({ event: 'worker_maintenance_sweep', expired, outbox });
+    } finally {
+      await lock.release();
+    }
+  };
+
   while (running) {
     try {
+      if (config.workerRunsSweeper && Date.now() - lastSweepAt >= SWEEP_INTERVAL_MS) {
+        lastSweepAt = Date.now();
+        await runMaintenanceSweep();
+      }
       const worked = await processNextJob(queue);
       if (!worked) {
         await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
@@ -145,6 +195,7 @@ async function main() {
       await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
     }
   }
+  await cacheService.close().catch(() => {});
   await closePool();
   logger.info({ event: 'worker_stopped' });
   process.exit(0);

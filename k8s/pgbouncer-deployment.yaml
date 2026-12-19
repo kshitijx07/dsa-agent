@@ -1,0 +1,91 @@
+# Optional transaction-mode PgBouncer pooler blueprint for high-concurrency EKS bursts
+# protecting PostgreSQL 16 + pgvector from connection exhaustion.
+# Not applied automatically by deploy.yml; apply manually when scaling past single-RDS connection limits.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dsa-pgbouncer
+  namespace: default
+  labels:
+    app: dsa-pgbouncer
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: dsa-pgbouncer
+  template:
+    metadata:
+      labels:
+        app: dsa-pgbouncer
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pgbouncer
+          image: edoburu/pgbouncer:v1.23.1-p3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: 5432
+              name: postgres
+          env:
+            - name: POOL_MODE
+              value: "transaction"
+            - name: MAX_CLIENT_CONN
+              value: "1000"
+            - name: DEFAULT_POOL_SIZE
+              value: "25"
+            - name: RESERVE_POOL_SIZE
+              value: "5"
+            - name: DB_HOST
+              value: "REPLACE_WITH_DB_HOST"
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: dsa-db-credentials
+                  key: DB_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: dsa-db-credentials
+                  key: DB_PASSWORD
+          livenessProbe:
+            tcpSocket:
+              port: 5432
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            tcpSocket:
+              port: 5432
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "64Mi"
+            limits:
+              cpu: "500m"
+              memory: "128Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dsa-pgbouncer
+  namespace: default
+  labels:
+    app: dsa-pgbouncer
+spec:
+  selector:
+    app: dsa-pgbouncer
+  ports:
+    - port: 5432
+      targetPort: 5432
+      name: postgres

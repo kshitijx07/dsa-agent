@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import config from '../config/index.js';
-import { query as pgQuery, withTransaction } from './pool.js';
+import { query as pgQuery, queryRead as pgQueryRead, withTransaction } from './pool.js';
 
 export function formatPgVector(vector) {
   if (!Array.isArray(vector) || vector.length === 0) {
@@ -112,14 +112,18 @@ export function buildMetadataFilterSql(filters = {}, startIdx = 1) {
   const params = [];
   let idx = startIdx;
 
-  // Strict tenant-scoped visibility enforcement: shared corpus OR owned private notes
+  // Strict tenant-scoped visibility enforcement: shared corpus OR owned private notes.
+  // Also filter c.visibility (synced via trigger in migration 013) so PostgreSQL's planner
+  // can match the partial HNSW indexes (idx_chunks_embedding_shared_hnsw / private_hnsw).
   if (filters.visibility === 'private' && filters.userId && filters.userId !== 'anonymous') {
+    clauses.push(`c.visibility = 'private'`);
     clauses.push(`(d.visibility = 'private' AND d.owner_user_id = $${idx++})`);
     params.push(filters.userId);
   } else if (filters.userId && filters.userId !== 'anonymous') {
     clauses.push(`(d.visibility = 'shared' OR d.visibility IS NULL OR (d.visibility = 'private' AND d.owner_user_id = $${idx++}))`);
     params.push(filters.userId);
   } else {
+    clauses.push(`c.visibility = 'shared'`);
     clauses.push(`(d.visibility = 'shared' OR d.visibility IS NULL)`);
   }
 
@@ -191,6 +195,7 @@ export function buildSanitizedTsQuery(queryText) {
 export class PostgresPgvectorStore {
   constructor(dbQuery = pgQuery) {
     this.dbQuery = dbQuery;
+    this.dbReadQuery = dbQuery === pgQuery ? pgQueryRead : dbQuery;
   }
 
   async ensureSource({ sourceKey, name, sourceType, connectorType, uri, license = 'unspecified', attribution = '', sourceConfig = {} }) {
@@ -417,7 +422,7 @@ export class PostgresPgvectorStore {
       ORDER BY c.embedding <=> $1::vector ASC
       LIMIT $${nextIdx + 1}
     `;
-    const res = await this.dbQuery(sql, [vectorLiteral, ...params, minSimilarity, topK]);
+    const res = await this.dbReadQuery(sql, [vectorLiteral, ...params, minSimilarity, topK]);
     return res.rows;
   }
 
@@ -461,7 +466,7 @@ export class PostgresPgvectorStore {
       ORDER BY "lexicalScore" DESC
       LIMIT $${nextIdx}
     `;
-    const res = await this.dbQuery(sql, [tsQuery, ...params, topK]);
+    const res = await this.dbReadQuery(sql, [tsQuery, ...params, topK]);
     return res.rows;
   }
 
